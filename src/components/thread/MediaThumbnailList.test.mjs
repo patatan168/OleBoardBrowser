@@ -1,0 +1,288 @@
+/** 実際のサムネイル押下からビューアーへ渡る一覧と、取得保留の境界を検証する。 */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import ts from "typescript";
+import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import * as contrastColors from "../../constants/contrastColors.ts";
+import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
+import { countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
+
+const image = (url) => ({ url, previewUrl: url, type: "image", previewType: "image", openInApp: true });
+const album = { ...image("album"), openInApp: false, previewResolver: "imgurAlbum" };
+
+/** カードから渡されたプレビュー条件を要素として観測する。 */
+function MediaPreview() {}
+
+/** 外部Hook・端末Viewだけを置換し、サムネイルのイベント処理をそのまま実行する。 */
+function fixture(props) {
+  const url = new URL("./MediaThumbnailList.tsx", import.meta.url);
+  const source = ts.createSourceFile(
+    url.pathname,
+    readFileSync(url, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const dependencies = {};
+  for (const node of source.statements.filter(ts.isImportDeclaration)) {
+    dependencies[node.moduleSpecifier.text] = Object.fromEntries(
+      (node.importClause?.namedBindings?.elements ?? []).map((entry) => [entry.name.text, entry.name.text]),
+    );
+  }
+  let opened;
+  const videoCacheChecks = [];
+  let stopped = false;
+  const hooks = [];
+  const createdGestures = [];
+  let hookIndex = 0;
+  const jsx = (type, props) => ({ type, props });
+  const createGesture = (kind) => {
+    createdGestures.push(kind);
+    const gesture = { kind };
+    for (const method of [
+      "maxPointers",
+      "activeOffsetX",
+      "failOffsetY",
+      "shouldCancelWhenOutside",
+      "cancelsTouchesInView",
+      "runOnJS",
+      "onStart",
+      "onTouchesDown",
+      "onTouchesMove",
+      "onFinalize",
+    ]) {
+      gesture[method] = () => gesture;
+    }
+    return gesture;
+  };
+  Object.assign(dependencies, {
+    "@/constants/contrastColors": contrastColors,
+    react: {
+      memo: (component) => component,
+      useMemo: (fn) => fn(),
+      useCallback: (fn) => fn,
+      useContext: () => null,
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useRef: (current) => (hooks[hookIndex++] ??= { current }),
+      useState(initial) {
+        const index = hookIndex++;
+        if (!(index in hooks)) hooks[index] = typeof initial === "function" ? initial() : initial;
+        return [
+          hooks[index],
+          (value) => {
+            hooks[index] = typeof value === "function" ? value(hooks[index]) : value;
+          },
+        ];
+      },
+    },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native-gesture-handler": {
+      GestureDetector: "GestureDetector",
+      Gesture: {
+        Native: () => createGesture("native"),
+        Pan: () => createGesture("pan"),
+        Simultaneous: (...gestures) => ({ kind: "simultaneous", gestures }),
+      },
+    },
+    "@/components/common/useWindowDimensions": { useWindowDimensions: () => ({ width: 400 }) },
+    "react-native": {
+      ...dependencies["react-native"],
+      Platform: { OS: "android" },
+      StyleSheet: { create: (styles) => styles },
+    },
+    "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
+    "@/functions/media/mediaSettings": { getThumbnailWidth: () => 120, getMediaImageSizePolicy: () => ({}) },
+    "@/functions/media/mediaRequestUrl": { getMediaRequestUrl: (url) => url },
+    "@/functions/media/videoThumbnailMemory": {
+      hasVideoThumbnailCache: (url) => {
+        videoCacheChecks.push(url);
+        return props.videoCached?.has(url) ?? false;
+      },
+    },
+    "@/functions/media/mediaThumbnailLayout": mediaThumbnailLayout,
+    "@/functions/media/mediaViewerActivity": { useMediaViewerActive: () => false },
+    "@/components/media/MediaPreviewCacheProvider": { useCachedMediaPreviewUrls: () => props.cached ?? new Set() },
+    "@/components/media/MediaPreviewPressable": { MediaPreviewPressable: "Pressable" },
+    "@/components/media/MediaThumbnailPreview": { MediaPreview },
+    "@/components/media/useMediaBatchDownload": { useMediaBatchDownload: () => ({}) },
+    "@/components/media/useMediaThumbnailRefresh": { useMediaThumbnailRefresh: () => ({ refreshByUrl: new Map() }) },
+    "@/components/media/useMediaViewerSelection": {
+      useMediaViewerSelection: () => ({
+        selection: null,
+        open: (mediaItems, initialIndex) => {
+          opened = { mediaItems, initialIndex };
+        },
+        close: () => {},
+      }),
+    },
+  });
+  const { MediaThumbnailList: renderList } = loadTypeScriptModule(url, dependencies);
+  const element = renderList({ settings: { mosaicEnabled: false }, warningCount: 0, ...props });
+  const nodes = [];
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node?.props) return;
+    nodes.push(node);
+    walk(node.props.children);
+  };
+  /** 同じレスのHookを保持したまま、横移動後のカードを読み直す。 */
+  const render = () => {
+    hookIndex = 0;
+    nodes.length = 0;
+    walk(element.type(element.props));
+  };
+  render();
+  return {
+    videoCacheChecks,
+    gestures() {
+      const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
+      createdGestures.length = 0;
+      const { gesture } = row.type(row.props).props;
+      return { created: [...createdGestures], applied: gesture.gestures?.map((item) => item.kind) ?? [gesture.kind] };
+    },
+    mountedCards() {
+      return nodes.filter((node) => node.type === "Pressable" && node.props.delayLongPress === 450).length;
+    },
+    activePreviews() {
+      return nodes.filter((node) => node.type?.name === "MediaPreview" && node.props.loadPreview);
+    },
+    scrollTo(x) {
+      nodes
+        .find((node) => node.type?.name === "MediaGestureScrollView")
+        .props.onScroll({ nativeEvent: { contentOffset: { x } } });
+      render();
+    },
+    card(index) {
+      return nodes.filter((node) => node.type === "Pressable" && node.props.delayLongPress === 450)[index].props;
+    },
+    press(index) {
+      const cards = nodes.filter((node) => node.type === "Pressable" && node.props.delayLongPress === 450);
+      cards[index].props.onPress({
+        stopPropagation: () => {
+          stopped = true;
+        },
+      });
+      assert.equal(stopped, true);
+      return opened;
+    },
+  };
+}
+
+test("通常画像もアルバムも同じレスの一覧を同じ入口へ渡す", () => {
+  const mediaLinks = [image("first"), album, image("last")];
+  for (const index of [0, 1, 2]) {
+    const opened = fixture({ mediaLinks }).press(index);
+    assert.deepEqual(Array.from(opened.mediaItems), mediaLinks);
+    assert.equal(opened.initialIndex, index);
+  }
+});
+
+test("サムネイルの横送りと曲げ操作は、有効なジェスチャーだけを登録する", () => {
+  const first = image("first");
+  const second = image("second");
+  for (const [mediaLinks, enabled, expected] of [
+    [[first], false, ["native"]],
+    [[first, second], false, ["native", "pan"]],
+    [[first], true, ["native", "pan"]],
+    [[first, second], true, ["native", "pan", "pan"]],
+  ]) {
+    const gestures = fixture({ mediaLinks, gestureTouchHandlers: { enabled } }).gestures();
+    assert.deepEqual(gestures.created, expected);
+    assert.deepEqual(Array.from(gestures.applied), expected);
+  }
+});
+
+test("横スクロールに合わせ、20枚のレスでは現在位置周辺だけの画像Viewを有効にする", () => {
+  const mediaLinks = Array.from({ length: 20 }, (_, index) => image(String(index)));
+  const preview = fixture({ mediaLinks });
+  const active = () => preview.activePreviews().map((node) => node.props.media.url);
+  assert.deepEqual(active(), ["0", "1", "2", "3"]);
+  assert.equal(preview.mountedCards(), 5);
+  preview.scrollTo(1_300);
+  assert.deepEqual(active(), ["9", "10", "11", "12", "13", "14", "15"]);
+  preview.scrollTo(0);
+  assert.deepEqual(active(), ["0", "1", "2", "3", "4", "5"]);
+  preview.scrollTo(2_190);
+  assert.equal(preview.press(4).initialIndex, 18);
+});
+
+test("同じURLを2回貼った場合も押された位置を渡す", () => {
+  const repeated = image("same");
+  assert.equal(fixture({ mediaLinks: [repeated, album, repeated] }).press(2).initialIndex, 2);
+});
+
+test("注意画像の未公開アルバムをビューアー経由で取得しない", () => {
+  const mediaLinks = [album, image("visible")];
+  const props = {
+    mediaLinks,
+    settings: { mosaicEnabled: true, negativeThreshold: 1 },
+    warningCount: 1,
+    revealedWarningMediaUrls: new Set(["visible"]),
+  };
+  assert.equal(fixture(props).press(0), undefined);
+  const opened = fixture(props).press(1);
+  assert.deepEqual(Array.from(opened.mediaItems), [mediaLinks[1]]);
+  assert.equal(opened.initialIndex, 0);
+});
+
+for (const [initialWarnings, negativeThreshold] of [
+  [0, 1],
+  [1, 1],
+  [2, 1],
+  [1, 2],
+]) {
+  test(`注意報告${initialWarnings}件・しきい値${negativeThreshold}でタップした画像は「グロ」のレス追加後も隠さない`, () => {
+    const mediaLinks = [image("opened"), image("untouched")];
+    const revealedWarningMediaUrls = new Set();
+    const reports = Array.from({ length: initialWarnings }, (_, index) => ({
+      index: index + 2,
+      body: ">>1 グロ",
+      negativeWarningTargets: [1],
+    }));
+    const props = {
+      mediaLinks,
+      settings: { mosaicEnabled: true, negativeThreshold },
+      warningCount: countNegativeMediaWarnings(reports).get(1) ?? 0,
+      revealedWarningMediaUrls,
+      onRevealWarningMedia: (url) => revealedWarningMediaUrls.add(url),
+    };
+    fixture(props).press(0);
+    reports.push({ index: reports.length + 2, body: ">>1 グロ", negativeWarningTargets: [1] });
+    // DAT更新でセルとメディア一覧が作り直されても、共有した解除状態を使う。
+    const updated = fixture({
+      ...props,
+      mediaLinks: mediaLinks.map((media) => ({ ...media })),
+      warningCount: countNegativeMediaWarnings(reports).get(1),
+    });
+    assert.equal(updated.card(0).accessibilityLabel, "imageを開く");
+    assert.match(updated.card(1).accessibilityLabel, /注意報告/);
+    assert.deepEqual(Array.from(updated.press(0).mediaItems), [mediaLinks[0]]);
+  });
+}
+
+test("携帯回線で取得を保留したアルバムを次画像の準備で先読みしない", () => {
+  const mediaLinks = [album, image("cached")];
+  const props = { mediaLinks, deferPreviews: true, cached: new Set(["cached"]) };
+  assert.equal(fixture(props).press(0), undefined);
+  assert.deepEqual(Array.from(fixture(props).press(1).mediaItems), [mediaLinks[1]]);
+});
+
+const video = { ...image("https://media.example/movie.mp4"), type: "video", previewType: "video" };
+
+test("取得保留が無効な動画は描画・ビューアー表示のための同期ディスク照会を行わない", () => {
+  const f = fixture({ mediaLinks: [video], deferPreviews: false });
+  assert.deepEqual(f.videoCacheChecks, []);
+  assert.deepEqual(Array.from(f.press(0).mediaItems), [video]);
+  assert.deepEqual(f.videoCacheChecks, []);
+});
+
+test("取得保留が有効なら動画キャッシュを照会し、保存済み動画だけを直ちに開く", () => {
+  const cached = fixture({ mediaLinks: [video], deferPreviews: true, videoCached: new Set([video.previewUrl]) });
+  assert.deepEqual(cached.videoCacheChecks, [video.previewUrl]);
+  assert.deepEqual(Array.from(cached.press(0).mediaItems), [video]);
+  const absent = fixture({ mediaLinks: [video], deferPreviews: true });
+  assert.deepEqual(absent.videoCacheChecks, [video.previewUrl]);
+  assert.equal(absent.press(0), undefined);
+});

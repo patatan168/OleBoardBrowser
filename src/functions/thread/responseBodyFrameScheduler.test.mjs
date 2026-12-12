@@ -1,0 +1,94 @@
+/** 同一リストの長文追加がフレーム予算を共有し、反転・破棄に追従することを検証する。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createResponseBodyFrameScheduler, resolveResponseBodyTaskPriority } from "./responseBodyFrameScheduler.ts";
+
+function harness(priority = () => [0, 0]) {
+  const frames = new Map();
+  let id = 0;
+  const scheduler = createResponseBodyFrameScheduler({
+    requestFrame: (fn) => {
+      frames.set(++id, fn);
+      return id;
+    },
+    cancelFrame: (key) => frames.delete(key),
+    getPriority: priority,
+    maximumTasks: 4,
+  });
+  return {
+    scheduler,
+    frames,
+    flush() {
+      for (const [key, fn] of [...frames]) {
+        frames.delete(key);
+        fn();
+      }
+    },
+  };
+}
+
+test("長文20件の追加を共有4件へ制限し、同じ優先度では待ち順に進める", () => {
+  const h = harness();
+  const calls = [];
+  for (let i = 0; i < 20; i++) h.scheduler.enqueue(String(i), () => calls.push(i));
+  assert.equal(h.frames.size, 1);
+  h.flush();
+  assert.deepEqual(calls, [0, 1, 2, 3]);
+  for (let i = 0; i < 4; i++) h.flush();
+  assert.deepEqual(
+    calls,
+    Array.from({ length: 20 }, (_, i) => i),
+  );
+  assert.equal(h.frames.size, 0);
+});
+
+test("反転後は実行時点の可視・進行方向を優先し、再予約は次フレームへ送る", () => {
+  let target = "old";
+  const h = harness((key) => (key === target ? [0, 0] : [1, 0]));
+  const calls = [];
+  h.scheduler.enqueue("old", () => calls.push("old"));
+  h.scheduler.enqueue("new", () => {
+    calls.push("new");
+    h.scheduler.enqueue("new", () => calls.push("next"));
+  });
+  target = "new";
+  h.flush();
+  assert.deepEqual(calls, ["new", "old"]);
+  h.flush();
+  assert.deepEqual(calls, ["new", "old", "next"]);
+});
+
+test("境界と反転を論理位置で判定し、遠い進行方向も後方より優先する", () => {
+  assert.deepEqual(resolveResponseBodyTaskPriority(90, 110, 100, 200, 2), [0, 0]);
+  assert.deepEqual(resolveResponseBodyTaskPriority(0, 100, 100, 200, 2), [2, 0]);
+  assert.deepEqual(resolveResponseBodyTaskPriority(300, 400, 100, 200, 2), [1, 0]);
+  assert.deepEqual(resolveResponseBodyTaskPriority(0, 50, 100, 200, -2), [1, 50]);
+  assert.deepEqual(resolveResponseBodyTaskPriority(310, 400, 100, 200, -2), [2, 10]);
+  const h = harness((key) => (key === "ahead" ? [1, 1_000_000] : [2, 1]));
+  const calls = [];
+  h.scheduler.enqueue("behind", () => calls.push("behind"));
+  h.scheduler.enqueue("ahead", () => calls.push("ahead"));
+  h.flush();
+  assert.deepEqual(calls, ["ahead", "behind"]);
+});
+
+test("cleanupは同フレームの選択済み処理も止め、破棄後は旧本文を更新しない", () => {
+  const h = harness();
+  const calls = [];
+  let cancel;
+  h.scheduler.enqueue("first", () => {
+    cancel();
+    calls.push("first");
+  });
+  cancel = h.scheduler.enqueue("removed", () => calls.push("removed"));
+  h.flush();
+  assert.deepEqual(calls, ["first"]);
+  h.scheduler.enqueue("old", () => calls.push("old"));
+  h.scheduler.dispose();
+  assert.equal(h.frames.size, 0);
+  h.flush();
+  assert.deepEqual(calls, ["first"]);
+  h.scheduler.enqueue("remounted", () => calls.push("remounted"));
+  h.flush();
+  assert.deepEqual(calls, ["first", "remounted"]);
+});

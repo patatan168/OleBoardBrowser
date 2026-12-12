@@ -1,0 +1,64 @@
+export type DecodedDatChunk = { text: string; utf8: boolean };
+export type DecodeDatChunk = (bytes: Uint8Array, forceLegacy: boolean, firstChunk: boolean) => DecodedDatChunk;
+
+/** 同じ応答の完全行を差分変換し、最終DATにも変換済み文字列を再利用する。 */
+export class DatTextDecoder {
+  private readonly chunks: Uint8Array[] = [];
+  private receivedBytes = 0;
+  private decodedBytes = 0;
+  private text = "";
+  private utf8 = true;
+
+  private readonly decodeChunk: DecodeDatChunk;
+
+  constructor(decodeChunk: DecodeDatChunk) {
+    this.decodeChunk = decodeChunk;
+  }
+
+  /** 受信バイト列への参照を保持する。入力の内容は変更しない。 */
+  append(chunk: Uint8Array): void {
+    this.chunks.push(chunk);
+    this.receivedBytes += chunk.byteLength;
+  }
+
+  /** 未変換部分だけを結合する。文字コード判定が変わった場合は先頭から取り出せる。 */
+  private copyRange(start: number, end: number): Uint8Array {
+    const bytes = new Uint8Array(end - start);
+    let offset = 0;
+    for (const chunk of this.chunks) {
+      const nextOffset = offset + chunk.byteLength;
+      if (nextOffset > start && offset < end) {
+        const from = Math.max(start, offset);
+        const to = Math.min(end, nextOffset);
+        bytes.set(chunk.subarray(from - offset, to - offset), from - start);
+      }
+      offset = nextOffset;
+      if (offset >= end) break;
+    }
+    return bytes;
+  }
+
+  /**
+   * 完全行の末尾、または受信完了時の全文末尾まで変換する。
+   * UTF-8不正を初めて検出した時だけ先頭を旧来文字コードで再変換し、全文判定と一致させる。
+   * @param end 累積バイト位置。途中通知は必ずLF直後を指定する。
+   * @param receivedBody 受信完了時に既に結合されている応答バイト列。指定時は結合済みの範囲を直接使う。
+   */
+  decodeTo(end: number, receivedBody?: Uint8Array): string {
+    if (!Number.isSafeInteger(end) || end < this.decodedBytes || end > this.receivedBytes) {
+      throw new RangeError("DATの変換範囲が受信済みバイト列の範囲外です");
+    }
+    if (end === this.decodedBytes) return this.text;
+    const contiguous = receivedBody?.byteLength === end ? receivedBody : null;
+    const remaining = contiguous?.subarray(this.decodedBytes) ?? this.copyRange(this.decodedBytes, end);
+    const next = this.decodeChunk(remaining, !this.utf8, this.decodedBytes === 0);
+    if (this.utf8 && !next.utf8 && this.decodedBytes > 0) {
+      this.text = this.decodeChunk(contiguous ?? this.copyRange(0, end), true, true).text;
+    } else {
+      this.text += next.text;
+    }
+    this.utf8 = next.utf8;
+    this.decodedBytes = end;
+    return this.text;
+  }
+}

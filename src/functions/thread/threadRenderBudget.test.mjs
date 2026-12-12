@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { getThreadDrawDistance } from "./threadRenderBudget.ts";
+import { calculateVirtualizedRenderRange } from "./virtualizedRenderRange.ts";
+
+const GiB = 1024 ** 3;
+
+test("RAMが不明・少量の場合は従来の前後描画距離を維持する", () => {
+  for (const memory of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 3 * GiB, 4 * GiB - 1]) {
+    assert.equal(getThreadDrawDistance(750, memory), 1200);
+    assert.equal(getThreadDrawDistance(2000, memory), 1600);
+  }
+});
+
+test("OSが認識するRAMの境界で段階的に拡大し、タブレットでも上限を守る", () => {
+  assert.equal(getThreadDrawDistance(750, 4 * GiB), 1500);
+  assert.equal(getThreadDrawDistance(750, 6 * GiB - 1), 1500);
+  assert.equal(getThreadDrawDistance(750, 6 * GiB), 1800);
+  assert.equal(getThreadDrawDistance(2000, 4 * GiB), 2000);
+  assert.equal(getThreadDrawDistance(2000, 16 * GiB), 2400);
+});
+
+test("初回の未確定高や不正な高さで描画距離が不正にならない", () => {
+  for (const height of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 100]) {
+    assert.equal(getThreadDrawDistance(height, 8 * GiB), 800);
+  }
+});
+
+test("拡大後も短いレスの描画件数上限と可視範囲を維持する", () => {
+  for (const memory of [null, 4 * GiB, 8 * GiB]) {
+    const range = calculateVirtualizedRenderRange({
+      beforeItemLimit: 56,
+      drawDistance: getThreadDrawDistance(750, memory),
+      indexAtOffset: (offset) => Math.min(999, Math.floor(offset / 40)),
+      itemCount: 1000,
+      logicalOffset: 12000,
+      maxRenderedItems: 96,
+      viewportHeight: 750,
+    });
+    assert.ok(range.rendered.end - range.rendered.start + 1 <= 96);
+    assert.ok(range.rendered.start <= range.visible.start);
+    assert.ok(range.rendered.end >= range.visible.end);
+  }
+});

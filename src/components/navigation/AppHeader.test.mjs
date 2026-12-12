@@ -1,0 +1,72 @@
+/** 横画面の全ヘッダー操作に、広い押下領域と既存の押下処理を確保する。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+
+const jsx = (type, props) => ({ type, props });
+function renderHeader(width, height, calls, buttonHeight = 48) {
+  const { AppHeader } = loadTypeScriptModule(new URL("./AppHeader.tsx", import.meta.url), {
+    react: {
+      useCallback: (fn) => fn,
+      useLayoutEffect() {},
+      useRef: (current) => ({ current }),
+      useState: (initial) => [initial, () => {}],
+    },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "@/components/common/DecorativeSvg": { DecorativeSvg: "DecorativeSvg" },
+    "@/components/common/useWindowDimensions": { useWindowDimensions: () => ({ width, height }) },
+    "react-native": {
+      Animated: { Value: class {}, Text: "Text" },
+      Platform: { OS: "android" },
+      Pressable: "Pressable",
+      Text: "Text",
+      View: "View",
+      StyleSheet: { create: (styles) => styles },
+    },
+    "react-native-svg": {},
+    "@/components/theme/AppThemeProvider": {
+      useAppTheme: () => ({ isDark: false, palette: {} }),
+      useAppThemeSettings: () => ({ settings: { landscapeHeaderButtonHeight: buttonHeight } }),
+    },
+    "@/functions/settings/themeSettings": {},
+  });
+  return AppHeader({
+    title: "長いスレッドタイトルを表示する検証",
+    onBack: () => calls.push("back"),
+    onOpenMenu: () => calls.push("menu"),
+    onToggleSearch: () => calls.push("search"),
+    onOpenActions: () => calls.push("actions"),
+  });
+}
+function flatten(style) {
+  return Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+}
+test("横画面の4操作はすべて48以上の幅・高さを持ち、ヘッダーの高さを増やさない", () => {
+  const calls = [];
+  const landscape = renderHeader(900, 412, calls);
+  const portrait = renderHeader(412, 900, []);
+  assert.equal(flatten(landscape.props.style).height, flatten(portrait.props.style).height);
+  const buttons = landscape.props.children.flat(Infinity).filter((node) => node?.type === "Pressable");
+  assert.equal(buttons.length, 4);
+  for (const button of buttons) {
+    const box = flatten(button.props.style);
+    assert.ok(box.width >= 48, button.props.accessibilityLabel);
+    assert.ok(box.height >= 48, button.props.accessibilityLabel);
+    button.props.onPress();
+  }
+  assert.deepEqual(calls, ["menu", "back", "search", "actions"]);
+});
+
+test("横画面だけ上部ボタンの高さを変更し、大きい設定でもヘッダーに収める", () => {
+  for (const height of [36, 64, 96]) {
+    const landscape = renderHeader(900, 412, [], height);
+    const portrait = renderHeader(412, 900, [], height);
+    const buttons = landscape.props.children.flat(Infinity).filter((node) => node?.type === "Pressable");
+    for (const button of buttons) {
+      assert.equal(flatten(button.props.style).height, height);
+      assert.ok(flatten(landscape.props.style).height >= height + 10);
+    }
+    assert.equal(flatten(portrait.props.style).height, 58);
+    assert.equal(flatten(portrait.props.children[0].props.style).height, 44);
+  }
+});

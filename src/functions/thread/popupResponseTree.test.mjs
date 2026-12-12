@@ -1,0 +1,238 @@
+/** ポップアップ内の参照関係を、欠落・重複・循環なしに同じ会話の枝へまとめる。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+
+const { createResponseContextModel, createResponseContextTrees, createResponseTree } = loadProjectModule(
+  new URL("./createResponseTree.ts", import.meta.url),
+);
+const item = (index, anchorTargets = []) => ({ index, anchorTargets, body: "検証本文" });
+
+test("別の安価を開く場合も返信索引を共有し、NGで表示対象が変われば隠れたレスを除外する", () => {
+  const items = [item(1), item(2, [1]), item(3), item(4, [3])];
+  let indexBuildReads = 0;
+  const targets = new Map(items.map((row) => [row.index, row.anchorTargets]));
+  const getTargets = targets.get.bind(targets);
+  targets.get = (index) => {
+    if (index === 3) indexBuildReads += 1;
+    return getTargets(index);
+  };
+
+  const context = createResponseContextModel(items, targets);
+  assert.equal(context.hasResponse(2), true);
+  assert.equal(indexBuildReads, 0);
+  assert.deepEqual(
+    Array.from(context.createTree([1]), (row) => row.index),
+    [1, 2],
+  );
+  const firstReads = indexBuildReads;
+  assert.ok(firstReads > 0);
+  assert.deepEqual(
+    Array.from(context.createTree([1]), (row) => row.index),
+    [1, 2],
+  );
+  assert.equal(indexBuildReads, firstReads);
+  assert.deepEqual(
+    Array.from(context.createTree([3]), (row) => row.index),
+    [3, 4],
+  );
+
+  const filteredContext = createResponseContextModel([items[0], items[2], items[3]], targets);
+  assert.equal(filteredContext.hasResponse(2), false);
+  assert.deepEqual(
+    Array.from(filteredContext.createTree([1]), (row) => row.index),
+    [1],
+  );
+});
+
+test("重なる祖先が多い複数安価でも各枝と並びを保つ", () => {
+  const items = Array.from({ length: 4000 }, (_, i) => item(i + 1, i ? [i] : []));
+  const targets = Array.from({ length: 100 }, (_, i) => 4000 - i);
+  const tree = createResponseContextTrees(items, targets);
+  assert.deepEqual(
+    Array.from(tree, (row) => row.index),
+    items.map((row) => row.index),
+  );
+  assert.ok(tree.every((row) => row.treeParent === (row.index === 1 ? null : row.index - 1)));
+});
+
+test("大きいレス列から一部の枝を開いても元の列の兄弟順を保つ", () => {
+  const items = [item(2), item(8, [2]), item(5, [2]), ...Array.from({ length: 80 }, (_, i) => item(20 + i))];
+  const tree = createResponseContextModel(items).createTree([2]);
+  assert.deepEqual(
+    Array.from(tree, (row) => [row.index, row.treeParent]),
+    [
+      [2, null],
+      [8, 2],
+      [5, 2],
+    ],
+  );
+});
+
+test("返信として含めたレスでも新たな安価対象になったら未走査の祖先を補う", () => {
+  const items = [item(1), item(2), item(3, [1, 2]), item(4, [3])];
+  assert.deepEqual(
+    Array.from(createResponseContextTrees(items, [2, 4]), (row) => row.index).sort((a, b) => a - b),
+    [1, 2, 3, 4],
+  );
+});
+
+test("最初の参照先が表示対象外でも、ポップアップ内の別の返信先へつなぐ", () => {
+  const items = [item(1), item(2), item(3, [1, 2]), item(4, [3])];
+  const tree = createResponseContextTrees(items, [2]);
+  assert.deepEqual(
+    Array.from(tree, (row) => [row.index, row.treeParent, row.treeDepth]),
+    [
+      [2, null, 0],
+      [3, 2, 1],
+      [4, 3, 2],
+    ],
+  );
+});
+
+test("未来レスへの参照も、参照先の直後へ返信の枝としてまとめる", () => {
+  const items = [item(5, [8]), item(6, [5]), item(8)];
+  const tree = createResponseContextTrees(items, [8]);
+  assert.deepEqual(
+    Array.from(tree, (row) => [row.index, row.treeParent, row.treeDepth]),
+    [
+      [8, null, 0],
+      [5, 8, 1],
+      [6, 5, 2],
+    ],
+  );
+  assert.deepEqual(
+    Array.from(createResponseTree(items), (row) => row.index),
+    [5, 6, 8],
+    "通常一覧の並び方は維持する",
+  );
+});
+
+test("循環・自己参照・重複参照でもレスを一度ずつ表示し、親は必ず先に現れる", () => {
+  const items = [item(1, [1, 2, 2]), item(2, [1]), item(3, [2]), item(10), item(11, [10])];
+  const tree = createResponseContextTrees(items, [1, 10, 1]);
+  assert.deepEqual(
+    [...tree.map((row) => row.index)].sort((a, b) => a - b),
+    [1, 2, 3, 10, 11],
+  );
+  const seen = new Set();
+  for (const row of tree) {
+    if (row.treeParent !== null) assert.ok(seen.has(row.treeParent), `${row.index}の親が先にある`);
+    seen.add(row.index);
+  }
+  assert.equal(tree.filter((row) => row.treeDepth === 0).length, 2);
+});
+
+test("長い未来参照の連鎖でも実際の深さを保ち、一本道の字下げは10段で止める", () => {
+  const items = Array.from({ length: 10000 }, (_, i) => item(i + 1, i === 9999 ? [] : [i + 2]));
+  const tree = createResponseContextTrees(items, [10000]);
+  assert.equal(tree.length, 10000);
+  assert.equal(tree[0].index, 10000);
+  assert.equal(new Set(tree.map((row) => row.index)).size, 10000);
+  assert.equal(tree.at(-1).treeDepth, 9999);
+  assert.ok(tree.every((row, depth) => row.treeIndentLevel === Math.min(depth, 10)));
+});
+
+test("通常一覧とポップアップとも10段まで字下げし、枝を戻る行の返信先を保持する", () => {
+  const items = Array.from({ length: 16 }, (_, i) => item(i + 1, i ? [i] : []));
+  const branchParents = [14, 12, 10, 8, 6, 4, 2];
+  items.push(...branchParents.map((parent, offset) => item(17 + offset, [parent])));
+  const expected = [
+    [1, 0, null],
+    [2, 1, 1],
+    [3, 2, 2],
+    [4, 3, 3],
+    [5, 4, 4],
+    [6, 5, 5],
+    [7, 6, 6],
+    [8, 7, 7],
+    [9, 8, 8],
+    [10, 9, 9],
+    [11, 10, 10],
+    [12, 10, 11],
+    [13, 10, 12],
+    [14, 10, 13],
+    [15, 10, 14],
+    [16, 10, 15],
+    [17, 10, 14],
+    [18, 10, 12],
+    [19, 10, 10],
+    [20, 8, 8],
+    [21, 6, 6],
+    [22, 4, 4],
+    [23, 2, 2],
+  ];
+  for (const tree of [createResponseTree(items), createResponseContextTrees(items, [1])]) {
+    assert.deepEqual(
+      Array.from(tree, (row) => [row.index, row.treeIndentLevel, row.treeParent]),
+      expected,
+    );
+  }
+});
+
+test("親から返信の枝を読み切り、4の直後へ7を置く", () => {
+  const items = [item(1), item(2, [1]), item(3, [2]), item(4, [1]), item(5, [2]), item(6, [1]), item(7, [4])];
+  const tree = createResponseContextTrees(items, [1]);
+  assert.deepEqual(
+    Array.from(tree, (row) => row.index),
+    [1, 2, 3, 5, 4, 7, 6],
+  );
+  assert.deepEqual(
+    Array.from(createResponseTree(items), (row) => row.index),
+    [1, 2, 3, 5, 4, 7, 6],
+  );
+});
+
+test("複数安価でつながる根を同じ会話に集め、無関係な根を間に挟まない", () => {
+  const items = [item(1), item(10), item(20), item(21, [1, 20]), item(22, [1]), item(23, [10])];
+  const tree = createResponseContextTrees(items, [1, 10, 20]);
+  assert.deepEqual(
+    Array.from(tree, (row) => row.index),
+    [1, 21, 22, 20, 10, 23],
+  );
+  assert.deepEqual(
+    Array.from(tree, (row) => row.treeConversationRoot),
+    [1, 1, 1, 1, 10, 10],
+  );
+  assert.equal(tree.find((row) => row.index === 20).treeParent, null, "関連する根を偽の親子関係にしない");
+});
+
+test("深い枝全体が連続し、途中に別の親の返信を挟まない", () => {
+  const items = Array.from({ length: 2000 }, (_, i) => item(i + 1, i === 0 ? [] : [Math.floor((i + 1) / 2)]));
+  const tree = createResponseContextTrees(items, [1]);
+  const positions = new Map(),
+    seen = new Set();
+  for (const [position, row] of tree.entries()) {
+    if (row.treeParent !== null) assert.ok(seen.has(row.treeParent));
+    seen.add(row.index);
+    // 入力の二分木から祖先を求め、祖先ごとの枝が表示列で途切れないことを確かめる。
+    for (let ancestor = row.index; ancestor > 0; ancestor = Math.floor(ancestor / 2)) {
+      const descendants = positions.get(ancestor) ?? [];
+      descendants.push(position);
+      positions.set(ancestor, descendants);
+    }
+  }
+  assert.equal(seen.size, 2000);
+  for (const descendants of positions.values())
+    assert.equal(descendants.at(-1) - descendants[0] + 1, descendants.length);
+});
+
+test("実機用DATでも2の枝と4の枝を分け、4の直後へ7を置く", async () => {
+  const { createResponseLayoutTestContent, DEFAULT_RESPONSE_LAYOUT_TEST_OPTIONS } = loadProjectModule(
+    new URL("./responseLayoutTestData.ts", import.meta.url),
+  );
+  const { parseDat } = loadProjectModule(new URL("../dat/parseDat.ts", import.meta.url));
+  const content = createResponseLayoutTestContent(
+    { ...DEFAULT_RESPONSE_LAYOUT_TEST_OPTIONS, header: "normal", body: "conversation", repetitions: 20 },
+    "conversation-order",
+  );
+  const posts = await parseDat(content.datText);
+  assert.deepEqual(
+    Array.from(createResponseContextTrees(posts, [1]), (row) => row.index),
+    [1, 2, 3, 5, 4, 7, 6],
+  );
+  assert.deepEqual(
+    Array.from(createResponseContextTrees(posts, [8]), (row) => row.index),
+    [8, 9],
+  );
+});

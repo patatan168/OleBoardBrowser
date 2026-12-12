@@ -1,0 +1,9 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": [
+      "expo.modules.androidanimatedimage.AndroidAnimatedImageModule",
+      "expo.modules.androidanimatedimage.MediaCacheSettingsModule"
+    ]
+  }
+}

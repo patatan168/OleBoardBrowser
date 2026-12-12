@@ -1,0 +1,29 @@
+/** アプリと同じReact Native・Android Gradle Pluginを使い、生成物は.expoへ置く。 */
+buildscript {
+  def repositoryRoot = new File(project.property('oleRepositoryRoot').toString())
+  def catalog = new File(repositoryRoot, 'node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml').text
+  def agpVersion = (catalog =~ /(?m)^agp = "([^"]+)"/)[0][1]
+  repositories { google(); mavenCentral() }
+  dependencies { classpath "com.android.tools.build:gradle:${agpVersion}" }
+}
+apply plugin: 'com.android.application'
+
+def repositoryRoot = new File(project.property('oleRepositoryRoot').toString())
+def reactVersion = new groovy.json.JsonSlurper().parse(new File(repositoryRoot, 'node_modules/react-native/package.json')).version
+def catalog = new File(repositoryRoot, 'node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml').text
+def kotlinVersion = (catalog =~ /(?m)^kotlin = "([^"]+)"/)[0][1]
+layout.buildDirectory = new File(repositoryRoot, '.expo/android-response-text-layout/build')
+
+android {
+  namespace 'dev.ole.responsetextlayoutprobe'
+  compileSdk 36
+  defaultConfig { applicationId 'dev.ole.responsetextlayoutprobe'; minSdk 28; targetSdk 36; versionCode 1; versionName '1' }
+  buildTypes { release { signingConfig signingConfigs.debug } }
+  sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['.'] } }
+}
+dependencies { implementation "com.facebook.react:react-android:${reactVersion}" }
+configurations.configureEach {
+  resolutionStrategy.eachDependency {
+    if (requested.group == 'org.jetbrains.kotlin' && requested.name.startsWith('kotlin-stdlib')) useVersion kotlinVersion
+  }
+}

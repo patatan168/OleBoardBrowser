@@ -1,0 +1,101 @@
+{
+  "name": "ole-board-browser",
+  "main": "expo-router/entry",
+  "version": "2.10.5",
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "@expo/ui": "57.0.26",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "buffer": "6.0.3",
+    "expo": "57.0.34",
+    "expo-asset": "57.0.22",
+    "expo-audio": "57.0.5",
+    "expo-background-task": "57.0.24",
+    "expo-build-properties": "57.0.24",
+    "expo-clipboard": "57.0.2",
+    "expo-constants": "57.0.25",
+    "expo-crypto": "57.0.4",
+    "expo-device": "57.0.2",
+    "expo-document-picker": "57.0.3",
+    "expo-file-system": "57.0.7",
+    "expo-font": "57.0.4",
+    "expo-glass-effect": "57.0.5",
+    "expo-image": "57.0.5",
+    "expo-image-manipulator": "57.0.23",
+    "expo-image-picker": "57.0.22",
+    "expo-keep-awake": "57.0.2",
+    "expo-linking": "57.0.14",
+    "expo-media-library": "57.0.6",
+    "expo-navigation-bar": "57.0.3",
+    "expo-network": "57.0.3",
+    "expo-notifications": "57.0.26",
+    "expo-router": "57.0.32",
+    "expo-screen-orientation": "57.0.3",
+    "expo-secure-store": "57.0.4",
+    "expo-sharing": "57.0.27",
+    "expo-splash-screen": "57.0.12",
+    "expo-status-bar": "57.0.1",
+    "expo-symbols": "57.0.3",
+    "expo-system-ui": "57.0.4",
+    "expo-task-manager": "57.0.24",
+    "expo-video": "57.0.5",
+    "expo-web-browser": "57.0.3",
+    "iconv-lite": "0.7.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.86.3",
+    "react-native-gesture-handler": "2.32.0",
+    "react-native-reanimated": "4.5.1",
+    "react-native-safe-area-context": "5.7.0",
+    "react-native-screens": "4.26.2",
+    "react-native-svg": "15.15.4",
+    "react-native-web": "0.21.2",
+    "react-native-webview": "13.16.1",
+    "react-native-worklets": "0.10.1",
+    "string_decoder": "1.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "24.19.5",
+    "@types/react": "19.2.18",
+    "typescript": "6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "postinstall": "node ./scripts/patch-gesture-handler-web.mjs",
+    "licenses:generate": "node ./scripts/generate-third-party-licenses.mjs",
+    "licenses:check": "node ./scripts/generate-third-party-licenses.mjs --check",
+    "lib-upd": "bash ./scripts/update-expo-libraries.sh",
+    "test": "node ./scripts/run-tests.mjs",
+    "test:file": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test",
+    "android": "expo start --android",
+    "build:android:local": "bash ./scripts/build-android-apk.sh",
+    "build:android:aab": "bash ./scripts/build-android-aab.sh",
+    "ios": "expo start --ios",
+    "web": "expo start --web",
+    "lint": "biome check src scripts plugins",
+    "typecheck": "tsc --noEmit",
+    "check": "node ./scripts/check.mjs",
+    "test:android": "bash ./scripts/test-android-native.sh",
+    "cache-policy:generate": "node ./scripts/generate-media-cache-policy.mjs",
+    "architecture:check": "node ./scripts/check-architecture.mjs"
+  },
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-image"
+        ]
+      }
+    }
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.12"
+    },
+    "metro": {
+      "image-size": "2.0.3"
+    }
+  }
+}

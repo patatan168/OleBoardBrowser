@@ -1,0 +1,13 @@
+{
+  "storage": {
+    "androidPreferencesName": "MediaCacheLimits",
+    "asyncStorageKey": "media-cache-limits-v1"
+  },
+  "range": { "minimumMb": 200, "maximumMb": 8192 },
+  "caches": {
+    "imageMb": { "defaultMb": 300, "label": "画像" },
+    "videoMb": { "defaultMb": 600, "label": "動画" },
+    "animatedOriginalMb": { "defaultMb": 400, "label": "アニメーション画像の原本", "maximumEntries": 64 },
+    "videoThumbnailMb": { "defaultMb": 64, "label": "動画サムネイル", "fixed": true, "maximumEntries": 256 }
+  }
+}

@@ -1,0 +1,693 @@
+/** サムネイルの横並び表示・取得制御と、画像・動画ビューアーへの操作を提供する。 */
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewProps,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
+import { useWindowDimensions } from "@/components/common/useWindowDimensions";
+import { MediaBatchDownloadModal } from "@/components/media/MediaBatchDownloadModal";
+import { useCachedMediaPreviewUrls } from "@/components/media/MediaPreviewCacheProvider";
+import { MediaPreviewPressable } from "@/components/media/MediaPreviewPressable";
+import { invalidateLoadedImageDimensions, MediaPreview } from "@/components/media/MediaThumbnailPreview";
+import { MediaViewerModal } from "@/components/media/MediaViewerModal";
+import { useMediaBatchDownload } from "@/components/media/useMediaBatchDownload";
+import { useMediaThumbnailRefresh } from "@/components/media/useMediaThumbnailRefresh";
+import { useMediaViewerSelection } from "@/components/media/useMediaViewerSelection";
+import { IgnoreHistorySwipeContext } from "@/components/navigation/useHistorySwipe";
+import { useAppTheme } from "@/components/theme/AppThemeProvider";
+import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
+import { openExternalUrl } from "@/functions/common/openExternalUrl";
+import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
+import { getMediaImageSizePolicy, getThumbnailWidth, type MediaDisplaySettings } from "@/functions/media/mediaSettings";
+import {
+  getMediaBlankTargetWidth,
+  getMediaPreviewWindow,
+  hasMediaPreviewViewportChanged,
+} from "@/functions/media/mediaThumbnailLayout";
+import type { MediaLink } from "@/functions/media/mediaUrl";
+import { setMediaViewerActive, useMediaViewerActive } from "@/functions/media/mediaViewerActivity";
+import { hasVideoThumbnailCache } from "@/functions/media/videoThumbnailMemory";
+import { disallowAndroidAncestorTouchInterception } from "@/functions/thread/androidTouchInterception";
+import {
+  EDGE_NAVIGATION_CORNER_VERTICAL_TOLERANCE,
+  EDGE_NAVIGATION_HORIZONTAL_DISTANCE,
+} from "@/functions/thread/edgeNavigationGesture";
+import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
+import { ResponseFlickGestureSurface } from "./ResponseFlickGestureSurface";
+
+type Props = {
+  mediaLinks: readonly MediaLink[];
+  settings: MediaDisplaySettings;
+  warningCount: number;
+  revealedWarningMediaUrls?: ReadonlySet<string>;
+  onRevealWarningMedia?: (url: string) => void;
+  onBackgroundPress?: () => void;
+  onBackgroundLongPress?: (event: ResponseActionFlickPointerInput) => void;
+  onBackgroundLongPressMove?: (event: ResponseActionFlickPointerInput) => void;
+  onBackgroundLongPressEnd?: (event: ResponseActionFlickPointerInput) => void;
+  onBackgroundLongPressCancel?: () => void;
+  gestureTouchHandlers?: MediaThumbnailGestureTouchHandlers;
+  deferPreviews?: boolean;
+  preserveReadyPreviewsWhenSuspended?: boolean;
+  suspendPreviews?: boolean;
+  /** 縦の先読み範囲外では、表示済み・キャッシュ済みでもプレビューViewを解放する。 */
+  releasePreviews?: boolean;
+  /** 高速通過中の新規デコード・取得だけを待たせる。 */
+  deferStartingPreviews?: boolean;
+  /** 可視範囲に入ったレスの画像読み込みを先読みより優先する。 */
+  prioritizePreviews?: boolean;
+};
+
+export type MediaThumbnailGestureTouchHandlers = {
+  enabled: boolean;
+  onStart: (absoluteX: number, absoluteY: number) => void;
+  onMove: (absoluteX: number, absoluteY: number) => void;
+  onFinalize: (recognized: boolean) => void;
+  shouldSuppressPress?: () => boolean;
+};
+
+type MediaGestureScrollViewProps = ScrollViewProps & {
+  gestureTouchHandlers?: MediaThumbnailGestureTouchHandlers;
+  horizontalSwipeEnabled: boolean;
+};
+
+const THUMBNAIL_HORIZONTAL_OWNERSHIP_DISTANCE = 8;
+const THUMBNAIL_VERTICAL_RELEASE_DISTANCE = 16;
+
+/** 横送りと競合せず、明示的に成立した曲げ軌道だけを並行認識する。 */
+function MediaGestureScrollView({
+  gestureTouchHandlers,
+  horizontalSwipeEnabled,
+  ...scrollViewProps
+}: MediaGestureScrollViewProps) {
+  const scrollViewRef = useRef<ScrollView>(null);
+  const ignoreHistorySwipe = useContext(IgnoreHistorySwipeContext);
+  const nativeScrollGesture = useMemo(() => {
+    const scrollGesture = Gesture.Native();
+    return ignoreHistorySwipe ? scrollGesture.onTouchesDown(ignoreHistorySwipe) : scrollGesture;
+  }, [ignoreHistorySwipe]);
+  const horizontalOwnershipGesture = useMemo(() => {
+    if (Platform.OS !== "android" || !horizontalSwipeEnabled) return null;
+    return Gesture.Pan()
+      .maxPointers(1)
+      .activeOffsetX([-THUMBNAIL_HORIZONTAL_OWNERSHIP_DISTANCE, THUMBNAIL_HORIZONTAL_OWNERSHIP_DISTANCE])
+      .failOffsetY([-THUMBNAIL_VERTICAL_RELEASE_DISTANCE, THUMBNAIL_VERTICAL_RELEASE_DISTANCE])
+      .shouldCancelWhenOutside(false)
+      .cancelsTouchesInView(false)
+      .runOnJS(true)
+      .onStart(() => disallowAndroidAncestorTouchInterception(scrollViewRef.current));
+  }, [horizontalSwipeEnabled]);
+  const composedGesture = useMemo(() => {
+    const gestures: GestureType[] = [nativeScrollGesture];
+    if (horizontalOwnershipGesture) gestures.push(horizontalOwnershipGesture);
+    if (gestureTouchHandlers?.enabled) {
+      gestures.push(
+        Gesture.Pan()
+          .maxPointers(1)
+          .activeOffsetX(EDGE_NAVIGATION_HORIZONTAL_DISTANCE)
+          .failOffsetY([-EDGE_NAVIGATION_CORNER_VERTICAL_TOLERANCE, EDGE_NAVIGATION_CORNER_VERTICAL_TOLERANCE])
+          .shouldCancelWhenOutside(false)
+          .cancelsTouchesInView(false)
+          .runOnJS(true)
+          .onTouchesDown((event) => {
+            const touch = event.numberOfTouches === 1 ? event.allTouches[0] : undefined;
+            if (!touch) return;
+            gestureTouchHandlers.onStart(touch.absoluteX, touch.absoluteY);
+          })
+          .onTouchesMove((event) => {
+            const touch = event.numberOfTouches === 1 ? event.allTouches[0] : undefined;
+            if (!touch) return;
+            gestureTouchHandlers.onMove(touch.absoluteX, touch.absoluteY);
+          })
+          .onFinalize((_event, recognized) => gestureTouchHandlers.onFinalize(recognized)),
+      );
+    }
+    return gestures.length === 1 ? nativeScrollGesture : Gesture.Simultaneous(...gestures);
+  }, [gestureTouchHandlers, horizontalOwnershipGesture, nativeScrollGesture]);
+
+  return (
+    <GestureDetector gesture={composedGesture}>
+      <ScrollView ref={scrollViewRef} {...scrollViewProps} />
+    </GestureDetector>
+  );
+}
+
+const THUMBNAIL_LONG_PRESS_GUARD = 750;
+const THUMBNAIL_GAP = 10;
+const EMPTY_CACHE_CHECK_URLS: readonly string[] = [];
+
+/** 設定からサムネイル帯の確定寸法を返し、測定セルと通常セルの高さを一致させる。 */
+function getThumbnailDimensions(thumbnailSize: MediaDisplaySettings["thumbnailSize"]) {
+  const width = getThumbnailWidth(thumbnailSize);
+  return { width, height: Math.round(width * 0.65) };
+}
+
+/**
+ * レス本文中の画像・動画を横並びのサムネイルとして表示する。
+ * 注意報告が設定した件数に達したメディアは、最初のタップまで隠す。
+ * タップ済みURLは報告件数が増えても再び隠さず、同じスレッド内で表示許可を共有する。
+ * 携帯回線で取得を保留する設定の場合は枠だけ表示し、タップされたメディアだけ取得する。
+ * 仮想リストが画面外セルを破棄した場合は、未完了の画像取得も解放する。
+ * @param props メディア一覧、表示設定、注意報告数、携帯回線の取得保留。
+ * @returns 対応メディアがない場合はnull。
+ */
+const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailList({
+  mediaLinks,
+  settings,
+  warningCount,
+  revealedWarningMediaUrls,
+  onRevealWarningMedia,
+  onBackgroundPress,
+  onBackgroundLongPress,
+  onBackgroundLongPressMove,
+  onBackgroundLongPressEnd,
+  onBackgroundLongPressCancel,
+  gestureTouchHandlers,
+  deferPreviews = false,
+  preserveReadyPreviewsWhenSuspended = false,
+  suspendPreviews = false,
+  releasePreviews = false,
+  deferStartingPreviews = false,
+  prioritizePreviews = true,
+}: Props) {
+  const { isDark } = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const imageMediaLinks = useMemo(() => mediaLinks.filter((media) => media.type === "image"), [mediaLinks]);
+  const [locallyRevealedUrls, setLocallyRevealedUrls] = useState<Set<string>>(() => new Set());
+  const [requestedPreviewUrls, setRequestedPreviewUrls] = useState<Set<string>>(() => new Set());
+  const viewer = useMediaViewerSelection(mediaLinks, getThumbnailWidth(settings.thumbnailSize));
+  const viewerVisible = viewer.selection !== null;
+  const anyViewerVisible = useMediaViewerActive();
+  const readyPreviewUrlsRef = useRef(new Set<string>());
+  const observesReadyPreviews =
+    deferPreviews || viewerVisible || anyViewerVisible || (preserveReadyPreviewsWhenSuspended && suspendPreviews);
+  const [readyRevision, setReadyRevision] = useState(0);
+  const readyPreviewUrls = useMemo(() => {
+    void readyRevision;
+    return observesReadyPreviews ? new Set(readyPreviewUrlsRef.current) : null;
+  }, [observesReadyPreviews, readyRevision]);
+  const localStateIdentityRef = useRef({ mediaLinks, width: getThumbnailWidth(settings.thumbnailSize) });
+  const lastLongPressRef = useRef<{ url: string; at: number } | null>(null);
+  const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
+  const {
+    batchSelectionVisible,
+    setBatchSelectionVisible,
+    batchBusy,
+    batchSaving,
+    batchCompletedCount,
+    batchMessage,
+    setBatchMessage,
+    downloadImages,
+  } = useMediaBatchDownload(mediaLinks, settings);
+  const imageSizePolicy = useMemo(() => getMediaImageSizePolicy(settings), [settings]);
+  const { refreshByUrl, refreshThumbnail } = useMediaThumbnailRefresh(
+    mediaLinks,
+    width,
+    imageSizePolicy,
+    invalidateLoadedImageDimensions,
+  );
+  const previewViewportWidthRef = useRef(windowWidth);
+  const [, setPreviewViewportRevision] = useState(0);
+  const [firstVisiblePreviewIndex, setFirstVisiblePreviewIndex] = useState(0);
+  const previewScrollOffsetRef = useRef(0);
+  const [horizontalScrollStarted, setHorizontalScrollStarted] = useState(Platform.OS !== "android");
+  const previewViewportWidth = previewViewportWidthRef.current;
+  const mediaBlankTargetWidth = getMediaBlankTargetWidth(previewViewportWidth, mediaLinks.length, width, THUMBNAIL_GAP);
+  const mediaPreviewWindow = getMediaPreviewWindow(
+    firstVisiblePreviewIndex,
+    previewViewportWidth,
+    mediaLinks.length,
+    width,
+    THUMBNAIL_GAP,
+    horizontalScrollStarted,
+  );
+  // 横送りで次にフォーカスできるカードを両端に残し、離れた画像は幅だけ確保する。
+  const cardStart = Platform.OS === "android" ? Math.max(0, mediaPreviewWindow.start - 1) : 0;
+  const cardEnd =
+    Platform.OS === "android" ? Math.min(mediaLinks.length - 1, mediaPreviewWindow.end + 1) : mediaLinks.length - 1;
+  const stride = width + THUMBNAIL_GAP;
+  const shouldHide = settings.mosaicEnabled && warningCount >= settings.negativeThreshold;
+  const shouldSuppressGesturePress = gestureTouchHandlers?.shouldSuppressPress;
+  const hasActiveMediaAction = viewerVisible || batchSelectionVisible || batchBusy;
+
+  useEffect(() => {
+    if (!hasActiveMediaAction) return;
+    const owner = Symbol("media-viewer-owner");
+    setMediaViewerActive(owner, true);
+    return () => setMediaViewerActive(owner, false);
+  }, [hasActiveMediaAction]);
+  const cacheChecksEnabled = !suspendPreviews && !releasePreviews && deferPreviews;
+  const cacheCheckUrls = useMemo(() => {
+    if (!cacheChecksEnabled) return EMPTY_CACHE_CHECK_URLS;
+    return mediaLinks.flatMap((media) => {
+      if (media.previewResolver || media.previewType !== "image") return [];
+      return [media.previewUrl];
+    });
+  }, [mediaLinks, cacheChecksEnabled]);
+  const cachedPreviewUrls = useCachedMediaPreviewUrls(cacheCheckUrls, cacheChecksEnabled);
+
+  /** 画面外へ解放したプレビューを、再表示時の保持対象から外す。 */
+  const clearReadyPreviews = useCallback(() => {
+    if (readyPreviewUrlsRef.current.size === 0) return;
+    readyPreviewUrlsRef.current.clear();
+    setReadyRevision((revision) => revision + 1);
+  }, []);
+  useEffect(() => {
+    if (releasePreviews) clearReadyPreviews();
+  }, [clearReadyPreviews, releasePreviews]);
+
+  useEffect(() => {
+    const previousIdentity = localStateIdentityRef.current;
+    localStateIdentityRef.current = { mediaLinks, width };
+    if (previousIdentity.mediaLinks === mediaLinks && previousIdentity.width === width) return;
+    setLocallyRevealedUrls(new Set());
+    setRequestedPreviewUrls(new Set());
+    clearReadyPreviews();
+  }, [clearReadyPreviews, mediaLinks, width]);
+
+  /** ビューアー表示中も保持できるよう、描画まで完了したサムネイルだけを記録する。 */
+  const markPreviewReady = useCallback(
+    (url: string) => {
+      if (readyPreviewUrlsRef.current.has(url)) return;
+      readyPreviewUrlsRef.current.add(url);
+      if (observesReadyPreviews) setReadyRevision((revision) => revision + 1);
+    },
+    [observesReadyPreviews],
+  );
+
+  /** 実測幅を保存し、表示に使うカード範囲や操作余白が変わる場合だけ描画へ戻す。 */
+  const handlePreviewViewportLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const previousWidth = previewViewportWidthRef.current;
+      const measuredWidth = event.nativeEvent.layout.width;
+      if (!Number.isFinite(measuredWidth)) return;
+      const nextWidth = Math.max(1, Math.round(measuredWidth));
+      previewViewportWidthRef.current = nextWidth;
+      const firstIndex = Math.floor(previewScrollOffsetRef.current / (width + THUMBNAIL_GAP));
+      if (
+        hasMediaPreviewViewportChanged(
+          previousWidth,
+          nextWidth,
+          firstIndex,
+          mediaLinks.length,
+          width,
+          THUMBNAIL_GAP,
+          horizontalScrollStarted,
+        )
+      ) {
+        setPreviewViewportRevision((revision) => revision + 1);
+      }
+    },
+    [horizontalScrollStarted, mediaLinks.length, width],
+  );
+
+  /** カードの境界を越えたときだけ、横方向の画像Viewの範囲を更新する。 */
+  const handlePreviewScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const previousOffset = previewScrollOffsetRef.current;
+      const nextOffset = Math.max(0, event.nativeEvent.contentOffset.x);
+      previewScrollOffsetRef.current = nextOffset;
+      if (nextOffset > 0 && !horizontalScrollStarted) setHorizontalScrollStarted(true);
+      const stride = width + THUMBNAIL_GAP;
+      const nextIndex = Math.floor(nextOffset / stride);
+      if (nextIndex !== Math.floor(previousOffset / stride)) setFirstVisiblePreviewIndex(nextIndex);
+    },
+    [horizontalScrollStarted, width],
+  );
+  useLayoutEffect(() => {
+    setFirstVisiblePreviewIndex(Math.floor(previewScrollOffsetRef.current / (width + THUMBNAIL_GAP)));
+  }, [width]);
+
+  /** サムネイルとビューアーで、注意画像の公開状態と携帯回線の取得保留を共有する。 */
+  const getPreviewVisibility = (media: MediaLink) => {
+    const hidden = shouldHide && !locallyRevealedUrls.has(media.url) && !revealedWarningMediaUrls?.has(media.url);
+    const previewDeferred =
+      deferPreviews &&
+      !requestedPreviewUrls.has(media.url) &&
+      !readyPreviewUrls?.has(media.url) &&
+      // 動画のディスク照会は、取得保留の判断に必要な場合だけ行う。
+      !(media.previewType === "video"
+        ? hasVideoThumbnailCache(getMediaRequestUrl(media.previewUrl))
+        : cachedPreviewUrls.has(media.previewUrl));
+    return { hidden, previewDeferred };
+  };
+
+  /** 表示を許可した画像・動画を本文順にまとめ、タップした位置から開く。 */
+  const openViewer = (mediaIndex: number) => {
+    let selectedIndex = -1;
+    const allowedLinks: MediaLink[] = [];
+    mediaLinks.forEach((media, index) => {
+      const { hidden, previewDeferred } = getPreviewVisibility(media);
+      if (hidden || previewDeferred) return;
+      if (index === mediaIndex) selectedIndex = allowedLinks.length;
+      allowedLinks.push(media);
+    });
+    void viewer.open(allowedLinks, selectedIndex);
+  };
+
+  if (mediaLinks.length === 0) return null;
+
+  return (
+    <>
+      <View style={[styles.mediaScrollerContainer, { height }]}>
+        <MediaGestureScrollView
+          gestureTouchHandlers={gestureTouchHandlers}
+          horizontalSwipeEnabled={mediaLinks.length > 1}
+          horizontal
+          directionalLockEnabled
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          onLayout={handlePreviewViewportLayout}
+          onScrollBeginDrag={horizontalScrollStarted ? undefined : () => setHorizontalScrollStarted(true)}
+          onScroll={mediaLinks.length > 1 ? handlePreviewScroll : undefined}
+          scrollEventThrottle={16}
+          style={[styles.scroller, { height }]}
+          contentContainerStyle={styles.content}
+        >
+          {cardStart > 0 ? <View style={{ width: cardStart * stride - THUMBNAIL_GAP }} /> : null}
+          {mediaLinks.slice(cardStart, cardEnd + 1).map((media, offset) => {
+            const mediaIndex = cardStart + offset;
+            const { hidden, previewDeferred } = getPreviewVisibility(media);
+            const refresh = refreshByUrl.get(media.url);
+            const refreshVersion = refresh?.version ?? 0;
+            const refreshing = refresh?.refreshing ?? false;
+            const keepReadyPreview =
+              ((preserveReadyPreviewsWhenSuspended && suspendPreviews) || viewerVisible || anyViewerVisible) &&
+              Boolean(readyPreviewUrls?.has(media.url));
+            return (
+              <MediaPreviewPressable
+                key={`${media.url}:${mediaIndex}`}
+                accessibilityRole={
+                  hidden || previewDeferred || media.openInApp || media.previewResolver ? "button" : "link"
+                }
+                accessibilityLabel={
+                  hidden
+                    ? `注意報告${warningCount}件。タップして取得`
+                    : previewDeferred
+                      ? `${media.type}のサムネイルを取得`
+                      : `${media.type}を開く`
+                }
+                accessibilityHint={!previewDeferred && !hidden ? "長押しで再取得" : undefined}
+                accessibilityState={{ busy: refreshing || viewer.openingUrl === media.url }}
+                delayLongPress={450}
+                onLongPress={
+                  previewDeferred || hidden || refreshing
+                    ? undefined
+                    : (event) => {
+                        event.stopPropagation();
+                        if (shouldSuppressGesturePress?.()) return;
+                        void refreshThumbnail(media, () => {
+                          lastLongPressRef.current = { url: media.url, at: Date.now() };
+                          if (deferPreviews) setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                        });
+                      }
+                }
+                onPress={(event) => {
+                  event.stopPropagation();
+                  if (shouldSuppressGesturePress?.()) return;
+                  const lastLongPress = lastLongPressRef.current;
+                  if (lastLongPress?.url === media.url && Date.now() - lastLongPress.at < THUMBNAIL_LONG_PRESS_GUARD) {
+                    return;
+                  }
+                  if (refreshing) return;
+                  // 通常表示中のタップも記録し、後から注意報告が増えても表示許可を維持する。
+                  setLocallyRevealedUrls((current) =>
+                    current.has(media.url) ? current : new Set(current).add(media.url),
+                  );
+                  onRevealWarningMedia?.(media.url);
+                  if (hidden) {
+                    if (previewDeferred) {
+                      setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                    }
+                    return;
+                  }
+                  if (previewDeferred) {
+                    setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                    return;
+                  }
+                  if (media.openInApp || media.previewResolver === "imgurAlbum") {
+                    openViewer(mediaIndex);
+                    return;
+                  }
+                  viewer.close();
+                  void openExternalUrl(media.url);
+                }}
+                style={[styles.card, { width, height }]}
+              >
+                {previewDeferred ? (
+                  <View style={[styles.deferredPreview, isDark && styles.placeholderDark, { width, height }]}>
+                    <Text style={[styles.deferredPreviewIcon, isDark && styles.placeholderTextDark]}>
+                      {media.previewType === "video" ? "▶" : "▧"}
+                    </Text>
+                    <Text style={[styles.deferredPreviewText, isDark && styles.placeholderTextDark]}>携帯回線</Text>
+                    <Text style={[styles.deferredPreviewHint, isDark && styles.placeholderTextDark]}>
+                      タップして取得
+                    </Text>
+                  </View>
+                ) : (
+                  <MediaPreview
+                    key={`${media.url}-preview-${refreshVersion}`}
+                    media={media}
+                    width={width}
+                    height={height}
+                    blurred={hidden}
+                    refreshVersion={refreshVersion}
+                    dark={isDark}
+                    imageSizePolicy={imageSizePolicy}
+                    deferStartingPreview={deferStartingPreviews}
+                    prioritizePreview={prioritizePreviews}
+                    onReady={markPreviewReady}
+                    loadPreview={
+                      !releasePreviews &&
+                      mediaIndex >= mediaPreviewWindow.start &&
+                      mediaIndex <= mediaPreviewWindow.end &&
+                      !hidden &&
+                      ((!suspendPreviews && !viewerVisible && !anyViewerVisible) || keepReadyPreview)
+                    }
+                  />
+                )}
+                {refreshing ? (
+                  <View style={[styles.refreshingOverlay, styles.noPointerEvents]}>
+                    <ActivityIndicator color="#fff" size="small" />
+                    <Text style={styles.refreshingText}>再取得中</Text>
+                  </View>
+                ) : null}
+                {hidden && (
+                  <View style={styles.mosaic}>
+                    <Text accessible={false} style={styles.mosaicPattern}>
+                      {"▓▒░▓▒░▓▒░▓▒░\n░▓▒░▓▒░▓▒░▓▒\n▒░▓▒░▓▒░▓▒░▓\n▓▒░▓▒░▓▒░▓▒░"}
+                    </Text>
+                    <Text style={styles.mosaicIcon}>▦</Text>
+                    <Text style={styles.mosaicText}>注意報告 {warningCount}件</Text>
+                    <Text style={styles.mosaicHint}>タップして表示</Text>
+                  </View>
+                )}
+              </MediaPreviewPressable>
+            );
+          })}
+          {cardEnd + 1 < mediaLinks.length ? (
+            <View style={{ width: (mediaLinks.length - cardEnd - 1) * stride - THUMBNAIL_GAP }} />
+          ) : null}
+        </MediaGestureScrollView>
+        {mediaBlankTargetWidth > 0 && (onBackgroundPress || onBackgroundLongPress) ? (
+          <ResponseFlickGestureSurface
+            accessibilityLabel={
+              onBackgroundPress ? "このレスの安価ツリーを表示。長押しでレスメニュー" : "長押しでレスメニュー"
+            }
+            onLongPressStart={(pointer) => {
+              if (shouldSuppressGesturePress?.()) return;
+              onBackgroundLongPress?.(pointer);
+            }}
+            onLongPressMove={(pointer) => onBackgroundLongPressMove?.(pointer)}
+            onLongPressEnd={(pointer) => onBackgroundLongPressEnd?.(pointer)}
+            onLongPressCancel={() => onBackgroundLongPressCancel?.()}
+            onPress={onBackgroundPress}
+            style={[styles.mediaBlankTapTarget, { width: mediaBlankTargetWidth }]}
+          />
+        ) : null}
+      </View>
+      {imageMediaLinks.length > 0 ? (
+        <View style={styles.batchSection}>
+          <View style={styles.batchActions}>
+            <Text style={[styles.batchCount, isDark && styles.batchCountDark]}>画像 {imageMediaLinks.length}件</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                imageMediaLinks.length === 1 ? "画像を保存" : `${imageMediaLinks.length}件の画像をすべて保存`
+              }
+              disabled={batchBusy}
+              onPress={(event) => {
+                event.stopPropagation();
+                void downloadImages(imageMediaLinks);
+              }}
+              style={[styles.batchButton, batchBusy && styles.batchButtonDisabled]}
+            >
+              {batchSaving ? (
+                <View style={styles.batchSavingRow}>
+                  <ActivityIndicator color="#fff" size="small" />
+                  <Text style={styles.batchButtonText}>
+                    保存中 {batchCompletedCount}/{imageMediaLinks.length}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.batchButtonText}>{imageMediaLinks.length === 1 ? "保存" : "全部保存"}</Text>
+              )}
+            </Pressable>
+            {imageMediaLinks.length > 1 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="保存する画像を選択"
+                disabled={batchBusy}
+                onPress={(event) => {
+                  event.stopPropagation();
+                  setBatchMessage(null);
+                  setBatchSelectionVisible(true);
+                }}
+                style={[
+                  styles.selectButton,
+                  isDark && styles.selectButtonDark,
+                  batchBusy && styles.batchButtonDisabled,
+                ]}
+              >
+                <Text style={[styles.selectButtonText, isDark && styles.selectButtonTextDark]}>選択して保存</Text>
+              </Pressable>
+            ) : null}
+            {onBackgroundLongPress ? (
+              <ResponseFlickGestureSurface
+                accessibilityLabel="画像保存欄の余白。長押しでレスメニュー"
+                onLongPressStart={onBackgroundLongPress}
+                onLongPressMove={(pointer) => onBackgroundLongPressMove?.(pointer)}
+                onLongPressEnd={(pointer) => onBackgroundLongPressEnd?.(pointer)}
+                onLongPressCancel={() => onBackgroundLongPressCancel?.()}
+                onPress={onBackgroundPress}
+                style={styles.batchBlankTapTarget}
+              />
+            ) : null}
+          </View>
+          {batchMessage ? (
+            <Text style={[styles.batchMessage, isDark && styles.batchMessageDark]}>{batchMessage}</Text>
+          ) : null}
+        </View>
+      ) : null}
+      {viewer.error ? (
+        <Text style={[styles.batchMessage, isDark && styles.batchMessageDark]}>{viewer.error}</Text>
+      ) : null}
+      {viewer.selection && (
+        <MediaViewerModal
+          mediaItems={viewer.selection.mediaItems}
+          initialIndex={viewer.selection.initialIndex}
+          saveImmediately={settings.saveMediaImmediately}
+          saveDirectoryUri={settings.saveDirectoryUri}
+          imageSizePolicy={imageSizePolicy}
+          onClose={viewer.close}
+        />
+      )}
+      {batchSelectionVisible ? (
+        <MediaBatchDownloadModal
+          items={imageMediaLinks}
+          previewsHidden={shouldHide}
+          deferPreviews={deferPreviews}
+          saving={batchSaving}
+          completedCount={batchCompletedCount}
+          imageSizePolicy={imageSizePolicy}
+          onSave={(items) => void downloadImages(items)}
+          onClose={() => setBatchSelectionVisible(false)}
+        />
+      ) : null}
+    </>
+  );
+});
+
+/** 操作可能なメディアプレビューを表示する。 */
+export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props) {
+  if (props.mediaLinks.length === 0) return null;
+  return <InteractiveMediaThumbnailList {...props} />;
+});
+
+const styles = StyleSheet.create({
+  noPointerEvents: { pointerEvents: "none" },
+  mediaScrollerContainer: { position: "relative", marginTop: 10 },
+  scroller: { flex: 1 },
+  content: { flexGrow: 1, gap: THUMBNAIL_GAP },
+  mediaBlankTapTarget: { position: "absolute", top: 0, right: 0, bottom: 0 },
+  batchSection: { marginTop: 8, gap: 5 },
+  batchActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 7 },
+  batchBlankTapTarget: { flexGrow: 1, flexBasis: 1, minWidth: 1, minHeight: 34, alignSelf: "stretch" },
+  batchCount: { color: "#475569", fontSize: 12, fontWeight: "700" },
+  batchCountDark: { color: "#a8b3c4" },
+  batchButton: {
+    minHeight: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: "#2563eb",
+  },
+  batchButtonText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  batchSavingRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  selectButton: {
+    minHeight: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: "#93c5fd",
+    borderRadius: 8,
+    backgroundColor: "#eff6ff",
+  },
+  selectButtonText: { color: "#1d4ed8", fontSize: 12, fontWeight: "700" },
+  selectButtonDark: { borderColor: "#60a5fa", backgroundColor: "#172554" },
+  selectButtonTextDark: { color: "#dbeafe" },
+  batchButtonDisabled: { opacity: 0.5 },
+  batchMessage: { color: "#475569", fontSize: 11 },
+  batchMessageDark: { color: "#a8b3c4" },
+  card: { position: "relative", overflow: "hidden", borderRadius: 9, backgroundColor: "#cbd5e1" },
+  placeholderDark: { borderColor: "#475569", backgroundColor: "#202631" },
+  placeholderTextDark: { color: "#cbd5e1" },
+  refreshingOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: "rgba(15, 23, 42, 0.68)",
+  },
+  refreshingText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  deferredPreview: {
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: LIGHT_MODE_CONTRAST_COLORS.controlBorder,
+    backgroundColor: "#f1f5f9",
+  },
+  deferredPreviewIcon: { color: "#64748b", fontSize: 28, lineHeight: 34 },
+  deferredPreviewText: { marginTop: 3, color: "#475569", fontSize: 12, fontWeight: "700" },
+  deferredPreviewHint: { marginTop: 2, color: "#64748b", fontSize: 10 },
+  mosaic: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 8,
+    backgroundColor: "rgba(51, 65, 85, 0.92)",
+  },
+  mosaicPattern: {
+    position: "absolute",
+    color: "rgba(148, 163, 184, 0.22)",
+    fontSize: 30,
+    lineHeight: 32,
+    letterSpacing: 2,
+    textAlign: "center",
+  },
+  mosaicIcon: { color: "#cbd5e1", fontSize: 30, lineHeight: 36 },
+  mosaicText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  mosaicHint: { marginTop: 3, color: "#e2e8f0", fontSize: 11 },
+});

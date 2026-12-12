@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import { createAsciiArtLayoutCache } from "../../functions/thread/asciiArtLayoutCore.ts";
+import { getCollapsedResponseBody } from "../../functions/thread/longResponseCollapse.ts";
+import {
+  estimateInitialResponseBodyHeight,
+  estimateResponseBodyHeight,
+} from "../../functions/thread/responseHeightEstimate.ts";
+import { getTextarAdvanceRatio } from "../../functions/thread/textarAdvance.ts";
+import { getResponseTreeIndent } from "./responseCellLayout.ts";
+
+/**
+ * 実装のキャッシュ・高さコールバックを、同じ本文と計測条件で実行する。
+ * @param file コールバックを所有するソースファイル。
+ * @param name 検証するコールバック。
+ * @param context レイアウト関数と描画条件を共有する実行環境。
+ */
+function loadCallback(file, name, context) {
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(new URL(file, import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  let initializer;
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) initializer = node.initializer;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(initializer, name);
+  const code = ts.transpileModule(`(${initializer.getText(source)})`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return vm.runInContext(code, context);
+}
+
+test("可視AAの配置準備は本文を解析せず実表示の縮小行高を使う", () => {
+  const cache = createAsciiArtLayoutCache(getTextarAdvanceRatio);
+  let preparations = 0;
+  let formats = 0;
+  let mediaExtractions = 0;
+  const body = Array(36).fill("  │ ／＼ │  ").join("\n");
+  const context = vm.createContext({
+    useCallback: (fn) => fn,
+    getResponseAsciiArtEnabled: (item) => item.aa !== false,
+    getResponseDisplay: (item) => {
+      formats += 1;
+      return { asciiArtEnabled: item.aa !== false, body: item.body };
+    },
+    getCollapsedResponseBody,
+    getBodyTokenCacheEntry: () => {
+      preparations += 1;
+      return { chunks: [[]] };
+    },
+    getMediaLinks: () => {
+      mediaExtractions += 1;
+      return [];
+    },
+    expandedLongResponses: new Set(),
+    interactionSettings: {
+      longResponseCollapseEnabled: false,
+      responseBodyFontSize: 16,
+      responseBodyLineHeight: 26,
+      responseBodyTopMargin: 4,
+      responseHorizontalPadding: 12,
+    },
+    responseRenderModels: new Map(),
+    knownBoardUrlSet: new Set(),
+    knownBodyWacchois: new Set(),
+    rememberThreadLazyCacheEntry: (entries, key, value) => {
+      entries.set(key, value);
+      return value;
+    },
+    estimateResponseBodyHeight,
+    estimateInitialResponseBodyHeight,
+    getAsciiArtLayout: cache.getLayout,
+    EMPTY_MEDIA_LINKS: [],
+    ngMatchesByIndex: new Map(),
+    revealedNgIndexes: new Set(),
+    getResponseTreeIndent,
+    viewportWidth: 35,
+    getResponseContentWidth: (width) => width,
+  });
+  context.estimateResponseHeight = (item) =>
+    50 + estimateInitialResponseBodyHeight(item.body, context.viewportWidth, 16, 26, 4);
+  const getModel = loadCallback("./useThreadPresentation.tsx", "getResponseRenderModel", context);
+  context.getResponseRenderModel = getModel;
+  const getPrepared = loadCallback("./useThreadResponseLayout.ts", "getPreparedItemHeight", context);
+  const item = { hash: "aa", body, index: 1 };
+  const narrowHeight = getPrepared(item);
+  assert.equal(narrowHeight, 50 + 4 + 36 * cache.getLayout(body, 35).lineHeight);
+  assert.equal(preparations, 0, "高さだけを求める間は描画用の解析を行わない");
+  const narrow = getModel(item, 35);
+  assert.equal(narrow.estimatedBodyHeight, 0, "AAは全文を1つの本文ブロックとして描画する");
+  assert.equal(getModel(item, 35), narrow);
+  assert.equal(preparations, 1);
+  context.viewportWidth = 300;
+  const wideHeight = getPrepared(item);
+  assert.equal(wideHeight, 50 + 4 + 36 * 18);
+  assert.ok(narrowHeight < wideHeight);
+  context.interactionSettings.responseBodyFontSize = 24;
+  const largerHeight = getPrepared(item);
+  assert.equal(largerHeight, 50 + 4 + 36 * 27, "配置準備もAAの設定文字サイズを反映する");
+  assert.ok(largerHeight > wideHeight);
+  const before = preparations;
+  const beforeFormats = formats;
+  assert.equal(getPrepared({ hash: "ordinary", body: "通常の本文です。", index: 2, aa: false }), undefined);
+  assert.equal(preparations, before, "通常文の準備で本文トークンを前倒ししない");
+  assert.equal(formats, beforeFormats, "通常文は高さ調整のために整形しない");
+  context.interactionSettings.longResponseCollapseEnabled = true;
+  context.interactionSettings.longResponseThreshold = 20;
+  assert.equal(getPrepared(item), undefined, "折りたたみ中はAA用の高さに置き換えない");
+  context.expandedLongResponses.add(item.hash);
+  assert.equal(getPrepared(item), largerHeight, "展開するとAA用の高さを使う");
+  assert.equal(preparations, 1);
+  assert.equal(mediaExtractions, 1, "メディアの抽出も描画モデルを作る時だけ行う");
+});

@@ -1,0 +1,227 @@
+import type { NgMatch } from "@/functions/ng/ngRules";
+import type { TreeResponse } from "@/functions/thread/createResponseTree";
+import type { ResponseIdentityIndex, ResponseIdentityOccurrence } from "@/functions/thread/responseIdentity";
+
+const RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT = 4;
+const RESPONSE_LAYOUT_ITEM_CACHE_LIMIT = 12_000;
+const RESPONSE_LAYOUT_HASH_BUCKET_LIMIT = 4;
+
+export type ResponseLayoutMarker = "normal" | "marker-before" | "marker-after";
+
+type ResponseLayoutKeySequenceInput = Readonly<{
+  items: readonly TreeResponse[];
+  contextKey: string;
+  asciiArtOverrides: ReadonlyMap<string, boolean>;
+  expandedLongResponses: ReadonlySet<string>;
+  ngMatchesByIndex: ReadonlyMap<number, NgMatch>;
+  revealedNgIndexes: ReadonlySet<number>;
+  readMarkerResponseNumber: number | null;
+  readMarkerAfterResponseNumber: number | null;
+  responseIdentityIndex: ResponseIdentityIndex;
+  responseReferenceCounts: ReadonlyMap<number, number>;
+}>;
+
+export type ResponseLayoutKeySequence = Readonly<{
+  input: ResponseLayoutKeySequenceInput;
+  keys: readonly string[];
+}>;
+
+/**
+ * 同じ位置にあるレスの高さ条件が一致すれば、通常一覧の既存キーを使う。
+ * @param previous この画面で直近に算出した通常一覧。検索結果では上書きしない。
+ * @param input 今回のレス配列と高さ条件。配列・Mapは変更時に参照を更新する。
+ * @param getKey 追加されたレスまたは高さ条件が変わったレスのキーを算出する処理。
+ */
+export function getOrCreateResponseLayoutKeySequence(
+  previous: ResponseLayoutKeySequence | null,
+  input: ResponseLayoutKeySequenceInput,
+  getKey: (item: TreeResponse) => string,
+): ResponseLayoutKeySequence {
+  if (!previous) return { input, keys: input.items.map(getKey) };
+  const before = previous.input;
+  if (
+    before.contextKey !== input.contextKey ||
+    before.asciiArtOverrides !== input.asciiArtOverrides ||
+    before.expandedLongResponses !== input.expandedLongResponses ||
+    before.revealedNgIndexes !== input.revealedNgIndexes ||
+    (before.ngMatchesByIndex !== input.ngMatchesByIndex &&
+      (before.ngMatchesByIndex.size !== 0 || input.ngMatchesByIndex.size !== 0))
+  ) {
+    return { input, keys: input.items.map(getKey) };
+  }
+  const sameMarker =
+    before.readMarkerResponseNumber === input.readMarkerResponseNumber &&
+    before.readMarkerAfterResponseNumber === input.readMarkerAfterResponseNumber;
+  const beforeIdentities = before.responseIdentityIndex;
+  const nextIdentities = input.responseIdentityIndex;
+  const sameIds = beforeIdentities.idOccurrences === nextIdentities.idOccurrences;
+  const sameSecondaryIds = beforeIdentities.secondaryIdOccurrences === nextIdentities.secondaryIdOccurrences;
+  const sameWacchois = beforeIdentities.wacchoiOccurrences === nextIdentities.wacchoiOccurrences;
+  const sameReferences = before.responseReferenceCounts === input.responseReferenceCounts;
+  if (before.items === input.items && sameMarker && sameIds && sameSecondaryIds && sameWacchois && sameReferences) {
+    return previous;
+  }
+  const keys = input.items.map((item, position) => {
+    const index = item.index;
+    if (
+      before.items[position] === item &&
+      (sameMarker ||
+        getResponseLayoutMarker(index, before.readMarkerResponseNumber, before.readMarkerAfterResponseNumber) ===
+          getResponseLayoutMarker(index, input.readMarkerResponseNumber, input.readMarkerAfterResponseNumber)) &&
+      (sameIds || beforeIdentities.idOccurrences.get(index) === nextIdentities.idOccurrences.get(index)) &&
+      (sameSecondaryIds ||
+        beforeIdentities.secondaryIdOccurrences.get(index) === nextIdentities.secondaryIdOccurrences.get(index)) &&
+      (sameWacchois ||
+        beforeIdentities.wacchoiOccurrences.get(index) === nextIdentities.wacchoiOccurrences.get(index)) &&
+      (sameReferences || before.responseReferenceCounts.get(index) === input.responseReferenceCounts.get(index))
+    ) {
+      return previous.keys[position];
+    }
+    return getKey(item);
+  });
+  return { input, keys };
+}
+
+/** 既読線の前後が重なった場合は、描画時と同じ順序で配置を決める。 */
+export function getResponseLayoutMarker(
+  index: number,
+  beforeResponseNumber: number | null,
+  afterResponseNumber: number | null,
+): ResponseLayoutMarker {
+  if (index === beforeResponseNumber) return "marker-before";
+  if (index === afterResponseNumber) return "marker-after";
+  return "normal";
+}
+
+type ResponseLayoutCacheKeyInput = Readonly<{
+  contextKey: string;
+  item: TreeResponse;
+  marker: ResponseLayoutMarker;
+  expanded?: boolean;
+  referenceCount: number;
+  idOccurrence?: ResponseIdentityOccurrence;
+  secondaryIdOccurrence?: ResponseIdentityOccurrence;
+  wacchoiOccurrence?: ResponseIdentityOccurrence;
+  ngHidden: boolean;
+  asciiArtOverride?: boolean;
+}>;
+
+type CachedResponseLayoutKey = Readonly<{
+  asciiArtOverride: boolean | undefined;
+  idOrdinal: number;
+  idTotal: number;
+  index: number;
+  key: string;
+  marker: ResponseLayoutMarker;
+  expanded: boolean;
+  ngHidden: boolean;
+  parent: number | null;
+  referenceCount: number;
+  secondaryIdOrdinal: number;
+  secondaryIdTotal: number;
+  treeIndentLevel: number;
+  wacchoiOrdinal: number;
+  wacchoiTotal: number;
+}>;
+
+type ResponseLayoutContextCache = {
+  entries: Map<string, CachedResponseLayoutKey[]>;
+  oldest?: MapIterator<string>;
+};
+
+const responseLayoutKeyCache = new Map<string, ResponseLayoutContextCache>();
+
+/** バックグラウンド移行時に、再生成可能なレス配置キーをすべて破棄する。 */
+export function clearResponseLayoutCacheKeys(): void {
+  responseLayoutKeyCache.clear();
+}
+
+/** 高さに影響するレス固有条件がキャッシュ生成時と一致するか判定する。 */
+function matchesCachedLayoutKey(cached: CachedResponseLayoutKey, input: ResponseLayoutCacheKeyInput): boolean {
+  const treeIndentLevel = input.item.treeIndentLevel ?? 0;
+  const treeParent = input.item.treeParent ?? null;
+  return (
+    cached.index === input.item.index &&
+    cached.treeIndentLevel === treeIndentLevel &&
+    cached.parent === treeParent &&
+    cached.referenceCount === input.referenceCount &&
+    cached.idOrdinal === (input.idOccurrence?.ordinal ?? 0) &&
+    cached.idTotal === (input.idOccurrence?.total ?? 0) &&
+    cached.secondaryIdOrdinal === (input.secondaryIdOccurrence?.ordinal ?? 0) &&
+    cached.secondaryIdTotal === (input.secondaryIdOccurrence?.total ?? 0) &&
+    cached.wacchoiOrdinal === (input.wacchoiOccurrence?.ordinal ?? 0) &&
+    cached.wacchoiTotal === (input.wacchoiOccurrence?.total ?? 0) &&
+    cached.ngHidden === input.ngHidden &&
+    cached.asciiArtOverride === input.asciiArtOverride &&
+    cached.marker === input.marker &&
+    cached.expanded === (input.expanded === true)
+  );
+}
+
+/** 共通条件ごとのレスキーバケットを取得し、保持上限を超えた古い条件を破棄する。 */
+function getContextCache(contextKey: string): ResponseLayoutContextCache {
+  const cached = responseLayoutKeyCache.get(contextKey);
+  if (cached) return cached;
+  const created: ResponseLayoutContextCache = { entries: new Map() };
+  responseLayoutKeyCache.set(contextKey, created);
+  while (responseLayoutKeyCache.size > RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT) {
+    const oldestContextKey = responseLayoutKeyCache.keys().next().value;
+    if (oldestContextKey === undefined) break;
+    responseLayoutKeyCache.delete(oldestContextKey);
+  }
+  return created;
+}
+
+/**
+ * レス高キャッシュ用の短いキーを生成し、同じ表示条件では画面再オープン後も再利用する。
+ *
+ * @param input 共通条件ハッシュと、高さへ影響するレス固有状態。
+ * @returns 高さ推定・実測高の共有に使用するキャッシュキー。
+ */
+export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
+  const contextCache = getContextCache(input.contextKey);
+  const bucket = contextCache.entries.get(input.item.hash);
+  const cached = bucket?.find((entry) => matchesCachedLayoutKey(entry, input));
+  if (cached) return cached.key;
+
+  const treeIndentLevel = input.item.treeIndentLevel ?? 0;
+  const treeParent = input.item.treeParent ?? null;
+  const idOrdinal = input.idOccurrence?.ordinal ?? 0;
+  const idTotal = input.idOccurrence?.total ?? 0;
+  const secondaryIdOrdinal = input.secondaryIdOccurrence?.ordinal ?? 0;
+  const secondaryIdTotal = input.secondaryIdOccurrence?.total ?? 0;
+  const wacchoiOrdinal = input.wacchoiOccurrence?.ordinal ?? 0;
+  const wacchoiTotal = input.wacchoiOccurrence?.total ?? 0;
+  // JS・nativeのスナップショット照合は末尾の既読線だけを正規化する。
+  const key = `${input.contextKey}:${input.item.hash}:${input.item.index}:${treeIndentLevel}:${treeParent ?? 0}:${input.referenceCount}:${idOrdinal}-${idTotal}:${secondaryIdOrdinal}-${secondaryIdTotal}:${wacchoiOrdinal}-${wacchoiTotal}:${input.ngHidden ? 1 : 0}:${input.asciiArtOverride === undefined ? "a" : input.asciiArtOverride ? "y" : "n"}:${input.expanded ? 1 : 0}:${input.marker}`;
+  const entry: CachedResponseLayoutKey = {
+    asciiArtOverride: input.asciiArtOverride,
+    idOrdinal,
+    idTotal,
+    index: input.item.index,
+    key,
+    marker: input.marker,
+    expanded: input.expanded === true,
+    ngHidden: input.ngHidden,
+    parent: treeParent,
+    referenceCount: input.referenceCount,
+    secondaryIdOrdinal,
+    secondaryIdTotal,
+    treeIndentLevel,
+    wacchoiOrdinal,
+    wacchoiTotal,
+  };
+  if (bucket) {
+    if (bucket.length >= RESPONSE_LAYOUT_HASH_BUCKET_LIMIT) bucket.shift();
+    bucket.push(entry);
+    return key;
+  }
+  if (contextCache.entries.size >= RESPONSE_LAYOUT_ITEM_CACHE_LIMIT) {
+    // 挿入順を引き継ぎ、長いスレッドで毎回削除済みの先頭から探索し直すのを防ぐ。
+    contextCache.oldest ??= contextCache.entries.keys();
+    const oldestHash = contextCache.oldest.next().value;
+    if (oldestHash !== undefined) contextCache.entries.delete(oldestHash);
+  }
+  contextCache.entries.set(input.item.hash, [entry]);
+  return key;
+}

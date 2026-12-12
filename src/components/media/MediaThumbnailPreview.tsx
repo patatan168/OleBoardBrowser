@@ -1,0 +1,484 @@
+/** 画像・動画のサムネイル表示と、取得枠および画像寸法の再利用を扱う。 */
+import { Image, type ImageLoadEventData } from "expo-image";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, View } from "react-native";
+import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
+import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
+import { getAnimatedImageThumbnailSource } from "@/functions/media/animatedImageThumbnail";
+import { loadImgurAlbumPreviewUrl } from "@/functions/media/imgurAlbum";
+import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
+import {
+  checkMediaPreviewCache,
+  getMediaPreviewImageSource,
+  hasMediaPreviewCache,
+  rememberMediaPreviewCache,
+} from "@/functions/media/mediaPreviewCache";
+import {
+  forgetMediaPreviewFailure,
+  hasMediaPreviewFailure,
+  rememberMediaPreviewFailure,
+} from "@/functions/media/mediaPreviewFailureMemory";
+import { type MediaPreviewLoadTicket, mediaPreviewLoadQueue } from "@/functions/media/mediaPreviewLoadQueue";
+import { isAnimatedImageUrl, type MediaLink } from "@/functions/media/mediaUrl";
+import { nativeAdaptiveThumbnailFit } from "@/functions/media/nativeThumbnailFit";
+import {
+  getAdaptiveThumbnailZoom,
+  getStableThumbnailDimensions,
+  getThumbnailZoomLayout,
+  isYouTubeThumbnailUrl,
+} from "@/functions/media/thumbnailFit";
+import { CachedMediaImage } from "./CachedMediaImage";
+import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
+import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
+
+type PreviewFrame = {
+  dark: boolean;
+  width: number;
+  height: number;
+};
+
+type AlbumPreviewProps = PreviewFrame & {
+  media: MediaLink;
+  blurred: boolean;
+  prioritizePreview?: boolean;
+  onReady?: () => void;
+  imageSizePolicy: MediaImageSizePolicy;
+};
+
+type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
+  blurred: boolean;
+  fullScale?: boolean;
+  onReady?: () => void;
+  transition?: number;
+  prioritizePreview?: boolean;
+  url: string;
+  imageSizePolicy: MediaImageSizePolicy;
+};
+
+/** キャッシュ済み画像を優先し、未キャッシュ画像だけ共有キューから読み込み枠を取得する。 */
+function useMediaPreviewLoadPermit(url: string, prioritizePreview: boolean) {
+  const [permittedUrl, setPermittedUrl] = useState<string | null>(() =>
+    hasMediaPreviewCache(url) || hasMediaPreviewFailure(url) ? url : null,
+  );
+  const ticketRef = useRef<MediaPreviewLoadTicket | null>(null);
+  const priorityRef = useRef(prioritizePreview);
+  useLayoutEffect(() => {
+    priorityRef.current = prioritizePreview;
+    ticketRef.current?.setPriority(prioritizePreview);
+  }, [prioritizePreview]);
+
+  useEffect(() => {
+    let active = true;
+    let ticket: MediaPreviewLoadTicket | null = null;
+    const permit = () => {
+      if (active) setPermittedUrl(url);
+    };
+    if (hasMediaPreviewCache(url) || hasMediaPreviewFailure(url)) {
+      permit();
+    } else {
+      void checkMediaPreviewCache(url).then((cached) => {
+        if (!active) return;
+        if (cached) {
+          permit();
+          return;
+        }
+        ticket = mediaPreviewLoadQueue.request(permit, priorityRef.current);
+        ticketRef.current = ticket;
+      });
+    }
+    return () => {
+      active = false;
+      ticket?.cancel();
+      if (ticketRef.current === ticket) ticketRef.current = null;
+    };
+  }, [url]);
+
+  const settle = useCallback(() => {
+    ticketRef.current?.finish();
+    ticketRef.current = null;
+  }, []);
+  return { permitted: permittedUrl === url, settle };
+}
+
+type LoadedImageDimensions = {
+  height: number;
+  url: string;
+  width: number;
+};
+
+const LOADED_IMAGE_DIMENSIONS_CACHE_LIMIT = 2_048;
+const loadedImageDimensionsCache = new Map<string, LoadedImageDimensions>();
+
+/** バックグラウンド移行時に、再取得可能な画像寸法キャッシュを破棄する。 */
+function clearLoadedImageDimensionsCache(): void {
+  loadedImageDimensionsCache.clear();
+}
+
+registerRuntimeMemoryCleanup("media-loaded-image-dimensions", clearLoadedImageDimensionsCache);
+
+/**
+ * 修復したキャッシュの画像を、次回表示時に新しい寸法で読み込ませる。
+ * @param url 修復したプレビュー画像のURL。
+ */
+export function invalidateLoadedImageDimensions(url: string) {
+  loadedImageDimensionsCache.delete(url);
+}
+
+/** 表示済み画像の寸法を上限付きで再利用し、仮想リストへの再登場時に倍率を変化させない。 */
+function rememberLoadedImageDimensions(url: string, width: number, height: number) {
+  const dimensions = getStableThumbnailDimensions(loadedImageDimensionsCache.get(url) ?? null, url, width, height);
+  if (!dimensions) return null;
+  loadedImageDimensionsCache.delete(url);
+  loadedImageDimensionsCache.set(url, dimensions);
+  while (loadedImageDimensionsCache.size > LOADED_IMAGE_DIMENSIONS_CACHE_LIMIT) {
+    const oldestUrl = loadedImageDimensionsCache.keys().next().value;
+    if (oldestUrl === undefined) break;
+    loadedImageDimensionsCache.delete(oldestUrl);
+  }
+  return dimensions;
+}
+
+/** Androidで再表示する静止画は、取得・進捗用の部品を作らずキャッシュから描画する。 */
+function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
+  const cacheReady = useMediaPreviewCacheReady();
+  const displayedUrl = useRef<string | null>(null);
+  const [cachedUrl, setCachedUrl] = useState(() =>
+    nativeAdaptiveThumbnailFit && cacheReady && !isAnimatedImageUrl(props.url) && hasMediaPreviewCache(props.url)
+      ? props.url
+      : null,
+  );
+  const activeUrl = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeUrl.current = cachedUrl === props.url ? cachedUrl : null;
+    return () => {
+      activeUrl.current = null;
+    };
+  }, [cachedUrl, props.url]);
+  if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url) return <LoadingMediaThumbnail {...props} />;
+  /** Androidが先に通知した表示または読込成功を一度だけ列へ伝える。 */
+  const markDisplayed = () => {
+    if (activeUrl.current !== props.url || displayedUrl.current === props.url) return;
+    displayedUrl.current = props.url;
+    forgetMediaPreviewFailure(props.url);
+    rememberMediaPreviewCache(props.url);
+    props.onReady?.();
+  };
+  return (
+    <Image
+      allowDownscaling
+      autoplay={false}
+      blurRadius={props.blurred ? 30 : 0}
+      cachePolicy="memory-disk"
+      contentFit={(props.fullScale ?? isYouTubeThumbnailUrl(props.url)) ? "cover" : nativeAdaptiveThumbnailFit}
+      enforceEarlyResizing
+      onDisplay={markDisplayed}
+      onLoad={markDisplayed}
+      onError={() => {
+        if (activeUrl.current !== props.url) return;
+        activeUrl.current = null;
+        setCachedUrl(null);
+      }}
+      priority="low"
+      recyclingKey={props.url}
+      source={getMediaPreviewImageSource(props.url)}
+      style={[styles.preview, { width: props.width, height: props.height }]}
+      transition={props.transition}
+    />
+  );
+}
+
+/** 元画像と枠の縦横比に応じ、表示倍率50%を下限として画像だけを引いたサムネイルを表示する。 */
+function LoadingMediaThumbnail({
+  blurred,
+  dark,
+  prioritizePreview = true,
+  fullScale: explicitFullScale,
+  height,
+  imageSizePolicy,
+  onReady,
+  transition,
+  url,
+  width,
+}: AdaptiveCachedMediaThumbnailProps) {
+  const [loadedDimensions, setLoadedDimensions] = useState<LoadedImageDimensions | null>(
+    () => loadedImageDimensionsCache.get(url) ?? null,
+  );
+  const fullScale = typeof explicitFullScale === "boolean" ? explicitFullScale : isYouTubeThumbnailUrl(url);
+  const measuresImageDimensions = !fullScale && nativeAdaptiveThumbnailFit === undefined;
+  const currentDimensions =
+    loadedDimensions?.url === url ? loadedDimensions : (loadedImageDimensionsCache.get(url) ?? null);
+  const zoom =
+    measuresImageDimensions && currentDimensions
+      ? getAdaptiveThumbnailZoom(currentDimensions.width, currentDimensions.height, width, height)
+      : 1;
+  const cachedPreview = hasMediaPreviewCache(url);
+  const { permitted, settle } = useMediaPreviewLoadPermit(url, prioritizePreview);
+  const contentFit = fullScale ? "cover" : (nativeAdaptiveThumbnailFit ?? "contain");
+  const handleLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      const next = rememberLoadedImageDimensions(url, event.source.width, event.source.height);
+      if (!next) return;
+      setLoadedDimensions((current) => getStableThumbnailDimensions(current, url, next.width, next.height));
+    },
+    [url],
+  );
+
+  if (!permitted) {
+    return (
+      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+        <Text style={[styles.previewLoadingText, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
+      </View>
+    );
+  }
+
+  return (
+    <CachedMediaImage
+      key={url}
+      url={url}
+      retryImgurPreview
+      autoplay={false}
+      allowDownscaling
+      cachePolicy="memory-disk"
+      contentFit={contentFit}
+      enforceEarlyResizing
+      imageStyle={[
+        measuresImageDimensions && !currentDimensions && styles.previewAwaitingDimensions,
+        zoom > 1 && getThumbnailZoomLayout(width, height, zoom),
+      ]}
+      imageSizePolicy={imageSizePolicy}
+      priority="low"
+      onLoad={measuresImageDimensions ? handleLoad : undefined}
+      onPreviewReady={onReady}
+      onPreviewSettled={settle}
+      showLoadingProgress
+      showLoadingStatus={!cachedPreview}
+      sourceResolver={isAnimatedImageUrl(url) ? getAnimatedImageThumbnailSource : undefined}
+      statusVariant={dark ? "dark" : "light"}
+      transition={transition}
+      blurRadius={blurred ? 30 : 0}
+      style={[styles.preview, { width, height }]}
+    />
+  );
+}
+
+/** 動画キャッシュを迂回して再取得させるため、操作ごとのクエリをURLへ加える。 */
+function getRefreshedVideoUrl(url: string, refreshVersion: number) {
+  if (refreshVersion <= 0) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("ole_preview_reload", String(refreshVersion));
+    return parsed.toString();
+  } catch {
+    const separator = url.includes("?") ? "&" : "?";
+    return `${url}${separator}ole_preview_reload=${refreshVersion}`;
+  }
+}
+
+/** Imgurアルバムの先頭画像を遅延解決して表示する。 */
+function ImgurAlbumPreview({
+  media,
+  width,
+  height,
+  blurred,
+  onReady,
+  dark,
+  imageSizePolicy,
+  prioritizePreview,
+}: AlbumPreviewProps) {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null | undefined>(() =>
+    hasMediaPreviewFailure(media.url) ? null : undefined,
+  );
+
+  useEffect(() => {
+    if (hasMediaPreviewFailure(media.url)) {
+      setResolvedUrl(null);
+      return;
+    }
+    let active = true;
+    setResolvedUrl(undefined);
+    void loadImgurAlbumPreviewUrl(media.url).then((url) => {
+      if (!active) return;
+      if (url) {
+        forgetMediaPreviewFailure(media.url);
+      } else {
+        rememberMediaPreviewFailure(media.url);
+      }
+      setResolvedUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [media.url]);
+
+  if (resolvedUrl) {
+    return (
+      <AdaptiveCachedMediaThumbnail
+        url={resolvedUrl}
+        width={width}
+        height={height}
+        blurred={blurred}
+        dark={dark}
+        imageSizePolicy={imageSizePolicy}
+        onReady={onReady}
+        prioritizePreview={prioritizePreview}
+      />
+    );
+  }
+
+  return (
+    <View style={[styles.albumPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+      {resolvedUrl === undefined ? (
+        <Text style={[styles.albumLoading, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
+      ) : (
+        <PreviewErrorText dark={dark} />
+      )}
+    </View>
+  );
+}
+
+/** 代表画像の解決失敗と画像の取得失敗で同じメッセージを表示する。 */
+function PreviewErrorText({ dark }: Pick<PreviewFrame, "dark">) {
+  return (
+    <>
+      <Text style={[styles.albumErrorIcon, dark && styles.errorTextDark]}>!</Text>
+      <Text style={[styles.albumError, dark && styles.errorTextDark]}>画像を表示できません</Text>
+      <Text style={[styles.albumErrorDetail, dark && styles.errorTextDark]}>削除済み、または取得失敗</Text>
+    </>
+  );
+}
+
+/** 動画リンクであることを、取得結果にかかわらず同じ位置に表示する。 */
+function VideoBadge() {
+  return (
+    <View style={[styles.videoBadge, styles.noPointerEvents]}>
+      <Text style={styles.videoBadgeText}>▶ VIDEO</Text>
+    </View>
+  );
+}
+
+/** 取得失敗が確定した画像を、画像用Hookやネイティブ画像Viewを作らず固定高で表示する。 */
+function FailedMediaPreview({ dark, height, media, width }: PreviewFrame & Pick<AlbumPreviewProps, "media">) {
+  return (
+    <View style={[styles.preview, { width, height }]}>
+      <View style={[styles.albumPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+        <PreviewErrorText dark={dark} />
+      </View>
+      {media.type === "video" ? <VideoBadge /> : null}
+    </View>
+  );
+}
+
+type MediaPreviewProps = Omit<AlbumPreviewProps, "onReady"> & {
+  refreshVersion: number;
+  loadPreview?: boolean;
+  deferStartingPreview?: boolean;
+  onReady?: (url: string) => void;
+};
+
+/**
+ * メディア種別に応じたプレビューを、表示範囲と先読み状態に従って生成する。
+ * @param props 画像・動画の表示設定と、読み込み開始および完了通知の条件。
+ */
+export const MediaPreview = memo(function MediaPreview({
+  media,
+  width,
+  height,
+  blurred,
+  refreshVersion,
+  loadPreview = true,
+  deferStartingPreview = false,
+  prioritizePreview,
+  onReady: onMediaReady,
+  dark,
+  imageSizePolicy,
+}: MediaPreviewProps) {
+  const onReady = useCallback(() => onMediaReady?.(media.url), [media.url, onMediaReady]);
+  const previewMountedRef = useRef(false);
+  const shouldLoadPreview = loadPreview && (!deferStartingPreview || previewMountedRef.current);
+  useLayoutEffect(() => {
+    previewMountedRef.current = shouldLoadPreview;
+  }, [shouldLoadPreview]);
+  if (!shouldLoadPreview) {
+    return (
+      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+        <Text style={[styles.previewPlaceholderIcon, dark && styles.placeholderTextDark]}>
+          {media.previewType === "video" ? "▶" : "▧"}
+        </Text>
+      </View>
+    );
+  }
+  if (media.previewResolver === "imgurAlbum") {
+    return (
+      <ImgurAlbumPreview
+        media={media}
+        width={width}
+        height={height}
+        blurred={blurred}
+        dark={dark}
+        imageSizePolicy={imageSizePolicy}
+        onReady={onReady}
+        prioritizePreview={prioritizePreview}
+      />
+    );
+  }
+  if (media.previewType === "image" && hasMediaPreviewFailure(media.previewUrl)) {
+    return <FailedMediaPreview media={media} width={width} height={height} dark={dark} />;
+  }
+  if (media.previewType === "video") {
+    const previewUrl = getRefreshedVideoUrl(media.previewUrl, refreshVersion);
+    return (
+      <View style={[styles.preview, { width, height }]}>
+        <VideoThumbnailPreview url={previewUrl} width={width} height={height} dark={dark} onReady={onReady} />
+        <VideoBadge />
+      </View>
+    );
+  }
+  const thumbnail = (
+    <AdaptiveCachedMediaThumbnail
+      url={media.previewUrl}
+      width={width}
+      height={height}
+      blurred={blurred}
+      dark={dark}
+      imageSizePolicy={imageSizePolicy}
+      onReady={onReady}
+      prioritizePreview={prioritizePreview}
+      fullScale={isYouTubeThumbnailUrl(media.url)}
+      transition={Platform.OS === "android" ? 0 : 120}
+    />
+  );
+  if (media.type !== "video") return thumbnail;
+  return (
+    <View style={[styles.preview, { width, height }]}>
+      {thumbnail}
+      <VideoBadge />
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  noPointerEvents: { pointerEvents: "none" },
+  preview: { backgroundColor: "#000" },
+  previewAwaitingDimensions: { opacity: 0 },
+  previewLoadingText: { color: "#64748b", fontSize: 10, fontWeight: "700", textAlign: "center" },
+  albumPlaceholder: { alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: "#e2e8f0" },
+  albumLoading: { color: "#475569", fontSize: 10, fontWeight: "700" },
+  albumErrorIcon: { color: "#b91c1c", fontSize: 18, fontWeight: "900" },
+  albumError: { paddingHorizontal: 8, color: "#991b1b", fontSize: 10, fontWeight: "800", textAlign: "center" },
+  albumErrorDetail: { color: "#b91c1c", fontSize: 9, textAlign: "center" },
+  previewPlaceholder: { alignItems: "center", justifyContent: "center", backgroundColor: "#e2e8f0" },
+  previewPlaceholderIcon: { color: "#64748b", fontSize: 30 },
+  placeholderDark: { borderColor: "#475569", backgroundColor: "#202631" },
+  placeholderTextDark: { color: "#cbd5e1" },
+  errorTextDark: { color: FEEDBACK_COLORS.dark.error },
+  videoBadge: {
+    position: "absolute",
+    right: 7,
+    bottom: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 5,
+    backgroundColor: "rgba(15, 23, 42, 0.78)",
+  },
+  videoBadgeText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+});

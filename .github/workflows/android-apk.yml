@@ -1,0 +1,135 @@
+# バージョンタグのコミットから署名済みRelease APKを生成する。
+name: Android APK
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify release tag matches app version
+        run: |
+          version=$(jq -er '.expo.version' app.json)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version for this app version."
+            exit 1
+          fi
+
+      - name: Check EAS authentication is configured
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "$EXPO_TOKEN" ]]; then
+            echo "::error::Add EXPO_TOKEN to the repository's Actions secrets."
+            exit 1
+          fi
+
+      - name: Make room for the Android native build
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/system-images
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+
+      - name: Install dependencies
+        run: mise exec -- npm ci
+
+      - name: Install Android SDK components
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          with Path("node_modules/react-native/gradle/libs.versions.toml").open("rb") as source:
+              versions = tomllib.load(source)["versions"]
+          sdkmanager = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/sdkmanager"
+          subprocess.run([
+              sdkmanager, "platform-tools", f"platforms;android-{versions['compileSdk']}",
+              f"build-tools;{versions['buildTools']}", f"ndk;{versions['ndkVersion']}", "cmake;3.22.1",
+          ], check=True)
+          PY
+
+      - name: Build and verify signed APK
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ORE_ANDROID_ABI_APK_DIRECTORY: builds/abi
+          EAS_CLI_PACKAGE: eas-cli@28.2.0
+          ORE_ANDROID_BUILD_MAX_WORKERS: '1'
+          GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=2048m" -Dorg.gradle.daemon=false -Dorg.gradle.parallel=false'
+        run: |
+          # KotlinをGradleのJVM内で実行し、別デーモンのヒープ確保を避ける。
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home"
+          printf '\nkotlin.compiler.execution.strategy=in-process\n' >> "$gradle_home/gradle.properties"
+
+          # ランナーが途中で応答しなくなっても直前のリソース状況をログに残す。
+          (
+            while true; do
+              date -u
+              free -m
+              df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+              cat /proc/loadavg
+              sleep 30
+            done
+          ) &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          mise exec -- npm run build:android:local
+
+      - name: Upload APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ole-board-browser-${{ github.ref_name }}
+          path: builds/abi/ole-board-browser-*.apk
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: ole-board-browser-${{ github.ref_name }}
+          path: apks
+
+      - name: Publish APKs to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=()
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            apk="apks/ole-board-browser-${abi}.apk"
+            test -s "$apk"
+            assets+=("$apk")
+          done
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            if [[ "$draft" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Ole Board Browser $GITHUB_REF_NAME" \
+              --notes "多くのAndroidスマートフォンには arm64-v8a 版を選んでください。[CPU別APKの選び方](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#githubでapkを取得する)"
+          fi

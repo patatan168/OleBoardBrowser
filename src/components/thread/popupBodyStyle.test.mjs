@@ -1,0 +1,180 @@
+/** 通常本文とポップアップの本文へ、指定したスタイルが実際に渡ることを検証する。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+import { createResponseIdentityIndex } from "../../functions/thread/responseIdentity.ts";
+import { createResponseBodyStyle } from "./responseBodyStyle.ts";
+
+const { createResponseContextModel } = loadProjectModule(
+  new URL("../../functions/thread/createResponseTree.ts", import.meta.url),
+);
+
+for (const name of ["Popup", "IdentityPostsPopup"]) {
+  for (const isDark of [false, true]) {
+    test(`${name}は本文スタイルを渡し、タップ元を共通の暖色で強調する（dark=${isDark}）`, () => {
+      const f = componentFixture();
+      const actions = [];
+      const flick = {
+        begin: (item, event) => actions.push(["longPress", item.index, event]),
+        moveResponder: (event) => actions.push(["move", event]),
+      };
+      const native = new Proxy(
+        {
+          StyleSheet: { create: (styles) => styles },
+          Platform: { OS: "android", select: (choices) => choices.android ?? choices.default },
+          useWindowDimensions: () => ({ width: 400, height: 800 }),
+        },
+        { get: (target, key) => target[key] ?? key },
+      );
+      const children = Object.fromEntries(
+        [
+          ["@/components/common/SearchHighlightedText", "SearchHighlightedText"],
+          ["./DonguriBadge", "DonguriBadge"],
+          ["./ResponseAliasMarker", "ResponseAliasMarker"],
+          ["./PopupResponseBody", "PopupResponseBody"],
+          ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
+          ["./PopupResponseMedia", "PopupResponseMedia"],
+          ["./PopupResponseSeparator", "PopupResponseSeparator"],
+          ["./IdentityPopupList", "IdentityPopupList"],
+          ["./RenderBody", "ResponseBody"],
+        ].map(([path, symbol]) => [path, { [symbol]: symbol }]),
+      );
+      const module = loadProjectModule(
+        new URL(`./${name}.tsx`, import.meta.url),
+        {
+          ...children,
+          "@/global.css": {},
+          "../global.css": {},
+          react: f.react,
+          "react/jsx-runtime": f.jsx,
+          "react-native": native,
+          "react-native-gesture-handler": { GestureHandlerRootView: "GestureHandlerRootView" },
+          "react-native-safe-area-context": {
+            SafeAreaView: "SafeAreaView",
+            useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+          },
+          "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark }) },
+          "./ResponseFlickGestureSurface": { ResponseHeaderFlickBackground: "ResponseHeaderFlickBackground" },
+          "./ResponseHeaderFlow": { ResponseHeaderFlow: "ResponseHeaderFlow" },
+          "./ResponseJumpButton": { ResponseJumpButton: "ResponseJumpButton", RESPONSE_JUMP_BUTTON_WIDTH: 20 },
+          "./usePopupResponseLongPressFlick": { usePopupResponseLongPressFlick: () => flick },
+        },
+        { requestAnimationFrame: () => 1, cancelAnimationFrame() {} },
+      );
+      const item = {
+        index: 1,
+        name: "検証名",
+        body: "検証本文",
+        date: "2026/01/01",
+        id: "TEST",
+        hash: "synthetic",
+        wacchoi: "",
+        secondaryId: "",
+        donguri: "",
+      };
+      const style = createResponseBodyStyle(
+        { responseBodyFontSize: 21, responseBodyLineHeight: 32, responseBodyTopMargin: 9 },
+        false,
+        { color: "#123456" },
+      );
+      const props = {
+        items: [item],
+        contextModel: createResponseContextModel([item]),
+        targets: [1],
+        position: { x: 100, y: 100 },
+        sourceResponseNumber: 1,
+        kind: "id",
+        value: "TEST",
+        mediaSettings: {},
+        responseBodyStyle: style,
+        responseHeaderFontSize: 12,
+        responseHeaderLineHeight: 20,
+        getResponseDisplay: () => ({ body: item.body, hidden: false, asciiArtEnabled: false }),
+        getResponseAlias: () => null,
+        getResponseDisplayName: () => item.name,
+        getBodyTokens: () => [{ type: "text", text: item.body }],
+        warningCounts: new Map(),
+        revealedWarningMediaUrls: new Set(),
+        ownPostIndexes: new Set(),
+        replyToOwnPostIndexes: new Set(),
+        responseReferenceCounts: new Map([[1, 2]]),
+        responseAnchorTargetIndexes: new Map(),
+        responseIdentityIndex: createResponseIdentityIndex([item]),
+        onAnchorPress: (targets, source) => actions.push(["anchor", Array.from(targets), source]),
+        onIdentityPress: (kind, key, value, source) => actions.push(["identity", kind, key, value, source]),
+        onClose: () => {},
+      };
+      let nodes = f.nodes(f.render(module[name], props));
+      if (name === "Popup") {
+        const panel = nodes.find((node) => typeof node.type === "function");
+        assert.ok(panel, "返信ツリーのパネルが生成される");
+        nodes = f.nodes(f.render(panel.type, panel.props));
+        const element = nodes.find((node) => node.props.item?.index === 1);
+        assert.ok(element);
+        const row = f.render(element.type, element.props);
+        nodes = f.nodes(row);
+        const rowStyle = Object.assign({}, ...row.props.style.filter(Boolean));
+        assert.equal(
+          rowStyle.backgroundColor,
+          isDark ? "#433622" : "#fff3dd",
+          "引用先と重なってもタップ元の暖色を保つ",
+        );
+      } else {
+        const list = nodes.find((node) => node.type === "IdentityPopupList");
+        assert.ok(list);
+        const pair = [25, 26].map((index) => ({ ...item, index }));
+        const pairNodes = f.nodes(
+          f.render(module[name], {
+            ...props,
+            items: pair,
+            sourceResponseNumber: 26,
+            responseIdentityIndex: createResponseIdentityIndex(pair),
+          }),
+        );
+        const pairList = pairNodes.find((node) => node.type === "IdentityPopupList");
+        assert.equal(pairList.props.initialIndex, 1);
+        assert.equal(pairList.props.items.length, 2);
+        const element = list.props.renderItem({ item, index: 0 });
+        const row = f.render(element.type, element.props);
+        const rowStyle = Object.assign({}, ...row.props.style.filter(Boolean));
+        assert.equal(rowStyle.backgroundColor, isDark ? "#433622" : "#fff3dd", "タップ元のレスを強調する");
+        nodes = f.nodes(row);
+        const header = nodes.find((node) => node.type?.name === "PopupResponseHeader");
+        assert.ok(header);
+        const headerNodes = f.nodes(f.render(header.type, header.props));
+        assert.ok(
+          headerNodes.some(
+            (node) =>
+              node.type === "Text" && node.props.children === 1 && node.props.style?.textDecorationLine === "underline",
+          ),
+          "タップ元のレス番号を強調する",
+        );
+      }
+      const body = nodes.find((node) => node.type === "ResponseBody");
+      assert.ok(body, "本文部品が生成される");
+      const text = nodes.find((node) => node.type === "PopupResponseBody" && node.props.style === style);
+      assert.ok(text, "指定スタイルを持つ本文表示が生成される");
+      assert.equal(body.props.tokens[0].text, "検証本文");
+      const media = nodes.find((node) => node.type === "PopupResponseMedia");
+      const row = nodes.find((node) => node.props.onResponderMove === flick.moveResponder);
+      const event = { stopPropagation: () => actions.push(["stopPropagation"]) };
+      text.props.onPress(event);
+      media.props.onBackgroundPress();
+      text.props.onLongPress(event);
+      row.props.onResponderMove(event);
+      body.props.onPress([3, 4]);
+      body.props.onIdentityPress("name", "検証名");
+      assert.deepEqual(actions, [
+        ["stopPropagation"],
+        ["anchor", [1], 1],
+        ["anchor", [1], 1],
+        ["stopPropagation"],
+        ["longPress", 1, event],
+        ["move", event],
+        ["anchor", [3, 4], 1],
+        ["identity", "name", "検証名", "検証名", 1],
+      ]);
+    });
+  }
+}

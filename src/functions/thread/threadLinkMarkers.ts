@@ -1,0 +1,216 @@
+/** 表示中のレスから、スクロールバーに描くリンクの位置と種別を求める。 */
+import type { typeParseDat } from "../dat/parseDat.ts";
+import { MEDIA_LAYOUT_IMAGE, mayBeMediaUrl } from "../media/mediaUrl.ts";
+import { matchHttpUrls } from "../url/httpUrl.ts";
+import { classifyResponseLinkMarkerUrl, mayContainResponseSocialUrl, type ResponseUrlKind } from "./responseUrl.ts";
+
+/** 一覧の表示順を縦軸にした、レスごとのリンクマーカー。 */
+export type ThreadLinkMarker = { responseKey: string; position: number; kind: ResponseUrlKind };
+
+type ResponseLinkSource = Pick<typeParseDat, "body" | "bodyHasUrlScheme" | "hash" | "index" | "mediaLayoutHint">;
+
+/** リンクの種別と位置を計算する対象スレッドと表示条件。 */
+export type ThreadLinkMarkerRequest = {
+  threadUrl: string;
+  items: readonly ResponseLinkSource[];
+  knownBoardUrls: ReadonlySet<string>;
+  isContentVisible: (item: ResponseLinkSource) => boolean;
+};
+
+type ClassifiedThreadLinkMarker = ThreadLinkMarker & { listIndex: number };
+
+/** 分類済みの丸印と、分類に使ったレス一覧。 */
+export type ThreadLinkMarkerResult = {
+  request: ThreadLinkMarkerRequest;
+  markers: readonly ClassifiedThreadLinkMarker[];
+};
+
+const LINK_MARKER_BATCH_BUDGET_MS = 6;
+const MIN_LINK_LOOKAHEAD_LENGTH = 128;
+const STANDALONE_X_LINK_PATTERN =
+  /(?:^|\s)(h?ttps?:\/\/(?:www\.)?(?:mobile\.)?(?:x\.com|twitter\.com)(?=[/?#:\s]|$)[^\s<>"']*)/i;
+
+/** 板URL集合が同じ間は、レスごとに優先リンクの分類を再利用する。 */
+const linkKindsByKnownBoards = new WeakMap<ReadonlySet<string>, WeakMap<ResponseLinkSource, ResponseUrlKind | null>>();
+
+/** 丸印へ反映できる本文だけを比較へ渡す。 */
+function getLinkMarkerBody(request: ThreadLinkMarkerRequest, item: ResponseLinkSource): string | undefined {
+  return item.bodyHasUrlScheme !== false && request.isContentVisible(item) ? item.body : undefined;
+}
+
+/** 以前の分類を利用できるスレッドと板URL集合か確認する。 */
+function hasSameThreadLinkMarkerScope(previous: ThreadLinkMarkerRequest, next: ThreadLinkMarkerRequest): boolean {
+  return previous.threadUrl === next.threadUrl && previous.knownBoardUrls === next.knownBoardUrls;
+}
+
+/** 同じレスの丸印を表示順の変化やメタデータ補完をまたいで対応付ける。 */
+function getLinkMarkerResponseKey(item: ResponseLinkSource): string {
+  return `${item.index}:${item.hash}`;
+}
+
+/**
+ * アンカー情報などの補完でレスの参照が変わっても、丸印の種別と座標を再利用できるか判定する。
+ * @param previous 計算中または計算済みの表示条件。
+ * @param next 現在の表示条件。
+ * @returns 同一スレッドで板URL集合と各位置の表示本文が一致する場合はtrue。
+ */
+export function hasSameThreadLinkMarkerRequest(
+  previous: ThreadLinkMarkerRequest | null,
+  next: ThreadLinkMarkerRequest | null,
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || !hasSameThreadLinkMarkerScope(previous, next)) return false;
+  return (
+    previous.items.length === next.items.length &&
+    next.items.every((item, index) => {
+      const previousItem = previous.items[index];
+      const body = getLinkMarkerBody(next, item);
+      return (
+        body === getLinkMarkerBody(previous, previousItem) &&
+        (body === undefined || (item.index === previousItem.index && item.hash === previousItem.hash))
+      );
+    })
+  );
+}
+
+/**
+ * 新着レスの分類中も、分類済みで現在表示できる本文の丸印を最新のレス順で描く。
+ * @param result 最新の分類済み結果。
+ * @param request 現在の画面の表示条件。
+ * @returns 現在の位置に配置した丸印。表示対象外または分類済み結果がない場合はundefined。
+ */
+export function getVisibleThreadLinkMarkers(
+  result: ThreadLinkMarkerResult | null,
+  request: ThreadLinkMarkerRequest | null,
+): readonly ClassifiedThreadLinkMarker[] | undefined {
+  if (!result || !request || !hasSameThreadLinkMarkerScope(result.request, request)) return undefined;
+  if (hasSameThreadLinkMarkerRequest(result.request, request)) return result.markers;
+  if (result.markers.length === 0) return result.markers;
+
+  const kindsByBody = new Map<string, ResponseUrlKind>();
+  for (const { listIndex, kind } of result.markers) {
+    kindsByBody.set(result.request.items[listIndex].body, kind);
+  }
+  const maxIndex = Math.max(1, request.items.length - 1);
+  const markers: ClassifiedThreadLinkMarker[] = [];
+  for (const [index, item] of request.items.entries()) {
+    const body = getLinkMarkerBody(request, item);
+    const kind = body === undefined ? undefined : kindsByBody.get(body);
+    if (kind)
+      markers.push({ responseKey: getLinkMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
+  }
+  return markers;
+}
+
+/** 本文の出現順に関係なく、優先順位が最も高いリンク種別を返す。 */
+function findHighestPriorityLink(
+  body: string,
+  knownBoardUrls: ReadonlySet<string>,
+  ignoredPriority = 0,
+): ResponseUrlKind | null {
+  let highestKind: ResponseUrlKind | null = null;
+  let highestPriority = ignoredPriority;
+  for (const match of matchHttpUrls(body)) {
+    const url = match[0];
+    const link = classifyResponseLinkMarkerUrl(url, knownBoardUrls, highestPriority);
+    if (!link) continue;
+    if (link.kind === "x") return link.kind;
+    const priority = link.kind === "youtube" ? 3 : link.mediaType === "image" ? 2 : 1;
+    if (priority <= highestPriority) continue;
+    // 上位候補が残る場合だけ、後続の本文をURL単位で分類する。
+    const remainingStart = match.index + url.length;
+    if (priority === 2 || (priority === 1 && body.length - remainingStart >= MIN_LINK_LOOKAHEAD_LENGTH)) {
+      const remaining = body.slice(remainingStart);
+      if ((priority === 2 || !mayBeMediaUrl(remaining)) && !mayContainResponseSocialUrl(remaining)) return link.kind;
+    }
+    highestPriority = priority;
+    highestKind = link.kind;
+  }
+  return highestKind;
+}
+
+/** 画像の高さヒントがあるレスは上位候補を先に探し、見つからなければ通常の優先順で判定する。 */
+function resolveLinkMarkerKind(item: ResponseLinkSource, knownBoardUrls: ReadonlySet<string>): ResponseUrlKind | null {
+  if (hasStandaloneHighestPriorityLink(item.body, knownBoardUrls)) return "x";
+  if (item.mediaLayoutHint === MEDIA_LAYOUT_IMAGE) {
+    const preferred = findHighestPriorityLink(item.body, knownBoardUrls, 1);
+    if (preferred) return preferred;
+  }
+  return findHighestPriorityLink(item.body, knownBoardUrls);
+}
+
+/** 長い本文の空白で区切られたX候補だけを検証し、前方のリンクの分類を省く。 */
+function hasStandaloneHighestPriorityLink(body: string, knownBoardUrls: ReadonlySet<string>): boolean {
+  if (body.length < MIN_LINK_LOOKAHEAD_LENGTH) return false;
+  const firstScheme = body.indexOf("://");
+  if (firstScheme < 0 || body.indexOf("://", firstScheme + 3) < 0) return false;
+
+  // 空白をまたぐURLはないため、候補の語だけを共通の抽出器へ渡せる。
+  const candidate = STANDALONE_X_LINK_PATTERN.exec(body)?.[1];
+  if (candidate === undefined) return false;
+  const match = matchHttpUrls(candidate).next().value;
+  return match !== undefined && classifyResponseLinkMarkerUrl(match[0], knownBoardUrls, 3)?.kind === "x";
+}
+
+/**
+ * 検索結果やツリーの表示順に合わせ、リンクを含むレスにつき丸印を1つ作る。
+ * @param items 現在の表示順に並んだ、不変のレス一覧。
+ * @param knownBoardUrls 本文リンクの判定に使う、正規化済みの板URL集合。
+ * @param isContentVisible レス本文がNG設定などで隠れていなければtrueを返す判定。
+ * @param signal 表示条件が切り替わったときに処理を止めるSignal。
+ * @param yieldControl バッチ間に描画や入力へ制御を返す処理。
+ * @param options 現在の表示順で計算済みの丸印と、新しい丸印を含む途中結果の通知。
+ * @returns 安価マーカーと同じ0〜1の位置と分類元の一覧インデックスを持つ丸印。中断時はnull。
+ */
+export async function createThreadLinkMarkers(
+  items: readonly ResponseLinkSource[],
+  knownBoardUrls: ReadonlySet<string>,
+  isContentVisible: (item: ResponseLinkSource) => boolean,
+  signal?: AbortSignal,
+  yieldControl = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+  options?: {
+    reusableMarkers: readonly ClassifiedThreadLinkMarker[];
+    onPartial: (markers: readonly ClassifiedThreadLinkMarker[]) => void;
+  },
+): Promise<ClassifiedThreadLinkMarker[] | null> {
+  if (signal?.aborted) return null;
+  let linkKindByResponse = linkKindsByKnownBoards.get(knownBoardUrls);
+  if (!linkKindByResponse) {
+    linkKindByResponse = new WeakMap();
+    linkKindsByKnownBoards.set(knownBoardUrls, linkKindByResponse);
+  }
+  const maxIndex = Math.max(1, items.length - 1);
+  const markers: ClassifiedThreadLinkMarker[] = [];
+  const reusableMarkers = options?.reusableMarkers ?? [];
+  let nextReusableIndex = 0;
+  let publishPartial = options?.onPartial;
+  let deadline = performance.now() + LINK_MARKER_BATCH_BUDGET_MS;
+  for (const [index, item] of items.entries()) {
+    const reusableMarker = reusableMarkers[nextReusableIndex];
+    if (reusableMarker?.listIndex === index) {
+      markers.push(reusableMarker);
+      nextReusableIndex += 1;
+      continue;
+    }
+    if (item.bodyHasUrlScheme === false || !isContentVisible(item)) continue;
+    const cachedKind = linkKindByResponse.get(item);
+    const kind = cachedKind === undefined ? resolveLinkMarkerKind(item, knownBoardUrls) : cachedKind;
+    if (kind)
+      markers.push({ responseKey: getLinkMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
+    if (cachedKind === undefined) {
+      linkKindByResponse.set(item, kind);
+      if (index + 1 < items.length && performance.now() >= deadline) {
+        if (publishPartial && markers.length > nextReusableIndex) {
+          // 後方の分類済みマーカーも含め、描画を一度だけ先行させる。
+          publishPartial(markers.concat(reusableMarkers.slice(nextReusableIndex)));
+          publishPartial = undefined;
+        }
+        // 本文量によって1レスの解析時間が違うため、件数ではなく時間で区切る。
+        await yieldControl();
+        if (signal?.aborted) return null;
+        deadline = performance.now() + LINK_MARKER_BATCH_BUDGET_MS;
+      }
+    }
+  }
+  return markers;
+}

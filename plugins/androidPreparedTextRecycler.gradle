@@ -1,0 +1,90 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import groovy.transform.CompileStatic
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
+/** 組版済みTextViewを再利用する前にアクセシビリティ状態を初期値へ戻す。 */
+@CompileStatic
+abstract class OlePreparedTextRecyclerResetFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+  @Override
+  boolean isInstrumentable(ClassData data) {
+    return data.className == 'com.facebook.react.views.text.PreparedLayoutTextView'
+  }
+
+  @Override
+  ClassVisitor createClassVisitor(ClassContext context, ClassVisitor delegate) {
+    return new ClassVisitor(Opcodes.ASM9, delegate) {
+      @Override
+      MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+        MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions)
+        if (name != 'recycleView' || descriptor != '()V') return original
+        println('Ole prepared text recycling: reset accessibility in PreparedLayoutTextView.recycleView')
+        return new MethodVisitor(Opcodes.ASM9, original) {
+          @Override
+          void visitCode() {
+            super.visitCode()
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setContentDescription', '(Ljava/lang/CharSequence;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setAccessibilityDelegate', '(Landroid/view/View$AccessibilityDelegate;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setStateDescription', '(Ljava/lang/CharSequence;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ICONST_0)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setImportantForAccessibility', '(I)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ICONST_0)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setAccessibilityLiveRegion', '(I)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ICONST_0)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setScreenReaderFocusable', '(Z)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ICONST_0)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setSelected', '(Z)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitInsn(Opcodes.ICONST_1)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setEnabled', '(Z)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.GETSTATIC, 'com/facebook/react/R$id', 'role', 'I')
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setTag', '(ILjava/lang/Object;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.GETSTATIC, 'com/facebook/react/R$id', 'accessibility_collection', 'I')
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setTag', '(ILjava/lang/Object;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.GETSTATIC, 'com/facebook/react/R$id', 'accessibility_collection_item', 'I')
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setTag', '(ILjava/lang/Object;)V', false)
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.GETSTATIC, 'com/facebook/react/R$id', 'accessibility_links', 'I')
+            visitInsn(Opcodes.ACONST_NULL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/view/View', 'setTag', '(ILjava/lang/Object;)V', false)
+          }
+
+          @Override
+          void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(Math.max(maxStack, 3), maxLocals)
+          }
+        }
+      }
+    }
+  }
+}
+
+project(':app') { app ->
+  app.pluginManager.withPlugin('com.android.application') {
+    def components = app.extensions.getByName('androidComponents')
+    components.onVariants(components.selector()) { variant ->
+      variant.instrumentation.transformClassesWith(OlePreparedTextRecyclerResetFactory, InstrumentationScope.ALL) { }
+    }
+  }
+}

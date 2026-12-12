@@ -1,0 +1,169 @@
+/** 返信先ごとの並びと字下げで、スクロール・メディア座標・ジャンプ先を保持する。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+import { createResponseIdentityIndex } from "../../functions/thread/responseIdentity.ts";
+
+const { createResponseContextModel } = loadProjectModule(
+  new URL("../../functions/thread/createResponseTree.ts", import.meta.url),
+);
+
+for (const initialScrollToEnd of [false, true]) {
+  test(
+    initialScrollToEnd
+      ? "自分のレス一覧を実測コンテンツの一番下から開く"
+      : "返信先順で字下げを表示し、元レスの絶対座標で初期移動・ジャンプする",
+    () => {
+      const f = componentFixture(),
+        refs = [],
+        layouts = [],
+        scrolls = [],
+        jumps = [],
+        frames = [];
+      const useRef = f.react.useRef;
+      let initialMediaPosition;
+      class MediaVisibility {
+        constructor(count, initialIndex) {
+          initialMediaPosition = [count, initialIndex];
+        }
+        setItemCount() {}
+        dispose() {}
+        setRowLayout(...args) {
+          layouts.push(args);
+        }
+        setViewportHeight() {}
+        setScrollOffset() {}
+        resumeUpdates() {}
+      }
+      const children = Object.fromEntries(
+        [
+          ["@/components/common/SearchHighlightedText", "SearchHighlightedText"],
+          ["./DonguriBadge", "DonguriBadge"],
+          ["./ResponseAliasMarker", "ResponseAliasMarker"],
+          ["./PopupResponseBody", "PopupResponseBody"],
+          ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
+          ["./PopupResponseMedia", "PopupResponseMedia"],
+          ["./PopupResponseSeparator", "PopupResponseSeparator"],
+          ["./RenderBody", "ResponseBody"],
+        ].map(([path, name]) => [path, { [name]: name }]),
+      );
+      const { Popup } = loadProjectModule(
+        new URL("./Popup.tsx", import.meta.url),
+        {
+          ...children,
+          "../global.css": {},
+          "@/global.css": {},
+          react: {
+            ...f.react,
+            useRef: (initial) => {
+              const ref = useRef(initial);
+              refs.push(ref);
+              return ref;
+            },
+          },
+          "react/jsx-runtime": f.jsx,
+          "react-native": new Proxy(
+            {
+              StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
+              Platform: { OS: "android", select: (choices) => choices.android ?? choices.default },
+              useWindowDimensions: () => ({ width: 400, height: 800 }),
+            },
+            { get: (target, key) => target[key] ?? key },
+          ),
+          "react-native-gesture-handler": { GestureHandlerRootView: "GestureHandlerRootView" },
+          "react-native-safe-area-context": {
+            SafeAreaView: "SafeAreaView",
+            useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+          },
+          "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
+          "./ResponseFlickGestureSurface": { ResponseHeaderFlickBackground: "ResponseHeaderFlickBackground" },
+          "./ResponseHeaderFlow": { ResponseHeaderFlow: "ResponseHeaderFlow" },
+          "./ResponseJumpButton": { ResponseJumpButton: "ResponseJumpButton", RESPONSE_JUMP_BUTTON_WIDTH: 20 },
+          "./usePopupResponseLongPressFlick": { usePopupResponseLongPressFlick: () => ({}) },
+          "./PopupMediaVisibility": { PopupMediaVisibilityController: MediaVisibility },
+        },
+        {
+          requestAnimationFrame: (fn) => {
+            frames.push(fn);
+            return frames.length;
+          },
+          cancelAnimationFrame() {},
+        },
+      );
+      const items = [
+        [1, []],
+        [2, [1]],
+        [3, [2]],
+        [4, [1]],
+        [10, []],
+      ].map(([index, anchorTargets]) => ({
+        index,
+        anchorTargets,
+        name: "検証名",
+        body: `本文${index}`,
+        date: "2026/01/01",
+        id: "TEST",
+        hash: String(index),
+        wacchoi: "",
+        secondaryId: "",
+        donguri: "",
+      }));
+      const responseAnchorTargetIndexes = new Map(items.map((item) => [item.index, item.anchorTargets]));
+      const props = {
+        contextModel: createResponseContextModel(items, responseAnchorTargetIndexes),
+        targets: [1, 10],
+        sourceResponseNumber: 4,
+        initialScrollToEnd,
+        position: { x: 100, y: 100 },
+        mediaSettings: {},
+        responseBodyStyle: { fontSize: 16 },
+        responseHeaderFontSize: 12,
+        responseHeaderLineHeight: 20,
+        getResponseDisplay: (item) => ({ body: item.body, hidden: false, asciiArtEnabled: false }),
+        getResponseAlias: () => null,
+        getResponseDisplayName: () => "検証名",
+        getBodyTokens: (item) => [{ type: "text", text: item.body }],
+        warningCounts: new Map(),
+        revealedWarningMediaUrls: new Set(),
+        ownPostIndexes: new Set(),
+        replyToOwnPostIndexes: new Set(),
+        responseReferenceCounts: new Map(),
+        responseAnchorTargetIndexes,
+        responseIdentityIndex: createResponseIdentityIndex(items),
+        onClose() {},
+        onJumpToResponse: (index) => jumps.push(index),
+      };
+      const popup = f.nodes(f.render(Popup, props));
+      const panel = popup.find((node) => typeof node.type === "function");
+      assert.equal(panel.props.focusedResponseNumber, 4);
+      refs.length = 0;
+      const nodes = f.nodes(f.render(panel.type, panel.props));
+      const scroll = nodes.find((node) => node.type === "ScrollView");
+      const content = scroll.props.children;
+      const rows = content.props.children;
+      assert.deepEqual(initialMediaPosition, [5, initialScrollToEnd ? 4 : 3]);
+      refs[0].current = { scrollTo: (value) => scrolls.push(value) };
+      rows[3].props.onLayout({ nativeEvent: { layout: { y: 200, height: 80 } } });
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 100 } } });
+      content.props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+      while (frames.length) frames.shift()();
+      assert.deepEqual(layouts, [[3, 200, 80]]);
+      assert.equal(scrolls.at(-1).y, initialScrollToEnd ? 300 : 190);
+      const renderedRows = Array.from(rows, (row) => f.render(row.type, row.props));
+      const style = (row) => Object.assign({}, ...row.props.style.flat(Infinity).filter(Boolean));
+      assert.deepEqual(
+        renderedRows.map((row) => style(row).marginLeft ?? 0),
+        [0, 8, 16, 8, 0],
+      );
+      const focusedHeader = f.nodes(renderedRows[3]).find((node) => node.type?.name === "PopupResponseHeader");
+      assert.equal(focusedHeader.props.item.index, 4);
+      const header = f.nodes(f.render(focusedHeader.type, focusedHeader.props));
+      const parent = header.find((node) => node.props.accessibilityLabel === "返信先 レス 1");
+      assert.equal(parent.props.children.join(""), "↳ 1");
+      assert.equal(style(parent).backgroundColor, undefined, "別の枝に移った行も返信先番号だけを表示する");
+      header.find((node) => node.type === "ResponseJumpButton").props.onPress();
+      assert.deepEqual(jumps, [4]);
+    },
+  );
+}
