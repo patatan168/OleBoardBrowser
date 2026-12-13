@@ -72,7 +72,7 @@ Android SDK・NDK・JDK（CIでは17）・Python 3と、署名に使うEASプロ
 | Androidに直接インストール | `mise exec -- npm run build:android:local` | `ole-board-browser.apk` |
 | Google Playへ提出 | `mise exec -- npm run build:android:aab` | `ole-board-browser.aab` |
 
-GitHub Releasesと同じCPU別APKをローカルで作るには、次を実行します。通常のAPKと署名が一致し、指定したABIだけが含まれることを確認した4ファイルが `builds/abi/` に出力されます。[端末に合うAPKの選び方](../README.md#githubでapkを取得する)
+GitHub Releasesと同じCPU別APKをローカルで作るには、次を実行します。共通APKとCPU別APKをGradleの1回の実行で生成します。共通APKと署名が一致し、指定したABIだけが含まれることを確認した4ファイルが `builds/abi/` に出力されます。[端末に合うAPKの選び方](../README.md#githubでapkを取得する)
 
 ```bash
 ORE_ANDROID_ABI_APK_DIRECTORY=builds/abi mise exec -- npm run build:android:local
@@ -91,7 +91,7 @@ git tag v2.10.5
 git push origin v2.10.5
 ```
 
-この配布を設定するメンテナーは、既存のEASプロジェクトとAndroid署名情報にアクセスできるアカウントで [Expoアクセストークン](https://docs.expo.dev/accounts/programmatic-access/) を作成します。GitHubリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前を `EXPO_TOKEN` として登録してください。ビルドはGitHubのUbuntuランナー上で実行し、署名には既存のEAS `preview` プロファイルを使います。 設定の詳細は [Android APKワークフロー](../.github/workflows/android-apk.yml) にあります。
+この配布を設定するメンテナーは、既存のEASプロジェクトとAndroid署名情報にアクセスできるアカウントで [Expoアクセストークン](https://docs.expo.dev/accounts/programmatic-access/) を作成します。GitHubリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前を `EXPO_TOKEN` として登録してください。ビルドはGitHubのUbuntuランナー上で実行し、署名にはEASの `preview` を継承した `preview-abi` プロファイルを使います。 設定の詳細は [Android APKワークフロー](../.github/workflows/android-apk.yml) にあります。
 
 ### Kotlinテスト
 

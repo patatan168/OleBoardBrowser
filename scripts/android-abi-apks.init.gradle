@@ -1,4 +1,4 @@
-// 配布用ビルドに限り、各APKを単体インストールできるABI別の出力に切り替える。
+// 配布用ビルドに限り、各APKを共通APKと単体インストールできるABI別APKを同時に生成する。
 gradle.beforeProject { project ->
     if (project.path == ':app') {
         project.plugins.withId('com.android.application') {
@@ -6,7 +6,7 @@ gradle.beforeProject { project ->
                 enable true
                 reset()
                 include 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'
-                universalApk false
+                universalApk true
             }
         }
     }

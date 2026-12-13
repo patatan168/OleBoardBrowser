@@ -23,9 +23,14 @@ readonly bundletool_url="https://github.com/google/bundletool/releases/download/
 case "${artifact_type}" in
   apk)
     readonly artifact_label="APK"
-    readonly build_profile="preview"
     readonly gradle_task=":app:assembleRelease"
-    readonly gradle_artifact_relative_path="android/app/build/outputs/apk/release/app-release.apk"
+    if [[ -n "${ORE_ANDROID_ABI_APK_DIRECTORY:-}" ]]; then
+      readonly build_profile="preview-abi"
+      readonly gradle_artifact_relative_path="android/app/build/outputs/apk/release/app-universal-release.apk"
+    else
+      readonly build_profile="preview"
+      readonly gradle_artifact_relative_path="android/app/build/outputs/apk/release/app-release.apk"
+    fi
     readonly default_output_artifact="ole-board-browser.apk"
     ;;
   aab)
@@ -262,6 +267,8 @@ build_with_cached_android_project() {
     )
     if [[ "${artifact_type}" == "aab" ]]; then
       gradle_arguments+=("-Pandroid.enableMinifyInReleaseBuilds=true")
+    elif [[ "${build_profile}" == "preview-abi" ]]; then
+      gradle_arguments+=(--init-script "../scripts/android-abi-apks.init.gradle")
     fi
     EAS_BUILD_WORKINGDIR="${build_cache_project_directory}" ./gradlew "${gradle_arguments[@]}"
   )
@@ -297,8 +304,8 @@ build_with_fresh_eas_project() {
       --output "${output_artifact}"
 }
 
-# 同じ署名設定とコンパイル結果を使い、単体でインストールできるABI別APKを生成する。
-build_abi_apks() {
+# 同じGradle実行で生成したABI別APKの署名と対象ABIを検証し、配布先へコピーする。
+verify_and_copy_abi_apks() {
   local -r destination="$1"
   local -r release_directory="${build_cache_project_directory}/android/app/build/outputs/apk/release"
   local -r apksigner="${android_build_tools_directory}/apksigner"
@@ -306,12 +313,6 @@ build_abi_apks() {
   local abi apk certificate reference_certificate native_code
   reference_certificate="$("${apksigner}" verify --print-certs "${output_artifact}" | sed -n '/certificate SHA-256 digest:/p')"
   [[ -n "${reference_certificate}" ]]
-  (
-    cd "${build_cache_project_directory}/android"
-    EAS_BUILD_WORKINGDIR="${build_cache_project_directory}" ./gradlew :app:assembleRelease \
-      --init-script "${script_directory}/android-abi-apks.init.gradle" \
-      --build-cache --no-daemon --max-workers="${ORE_ANDROID_BUILD_MAX_WORKERS:-2}"
-  )
   mkdir -p -- "${destination}"
   for abi in arm64-v8a armeabi-v7a x86_64 x86; do
     apk="${release_directory}/app-${abi}-release.apk"
@@ -466,7 +467,7 @@ if [[ "${artifact_type}" == "apk" ]]; then
   "${android_build_tools_directory}/apksigner" verify --verbose "${output_artifact}"
   "${android_build_tools_directory}/aapt" dump badging "${output_artifact}" | sed -n '1p'
   if [[ -n "${ORE_ANDROID_ABI_APK_DIRECTORY:-}" ]]; then
-    build_abi_apks "${ORE_ANDROID_ABI_APK_DIRECTORY}"
+    verify_and_copy_abi_apks "${ORE_ANDROID_ABI_APK_DIRECTORY}"
   fi
 else
   prepare_bundletool

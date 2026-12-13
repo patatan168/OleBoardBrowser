@@ -10,6 +10,13 @@
         "buildType": "apk"
       }
     },
+    "preview-abi": {
+      "extends": "preview",
+      "android": {
+        "gradleCommand": ":app:assembleRelease --init-script ../scripts/android-abi-apks.init.gradle",
+        "applicationArchivePath": "android/app/build/outputs/apk/release/app-universal-release.apk"
+      }
+    },
     "production": {
       "environment": "production",
       "android": {
