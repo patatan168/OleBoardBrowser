@@ -107,6 +107,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ole-board-browser-${{ github.ref_name }}
@@ -122,14 +126,24 @@ jobs:
             test -s "$apk"
             assets+=("$apk")
           done
+          notes="$RUNNER_TEMP/release-notes.md"
+          changes=$(git show -s --format=%b HEAD)
+          {
+            if [[ -n "$changes" ]]; then
+              printf '## 更新内容\n\n%s\n\n' "$changes"
+            fi
+            printf '多くのAndroidスマートフォンには arm64-v8a 版を選んでください。[CPU別APKの選び方](https://github.com/%s/blob/%s/README.md#githubでapkを取得する)\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          } > "$notes"
           if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            edit_args=(--notes-file "$notes")
             if [[ "$draft" == true ]]; then
-              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+              edit_args+=(--draft=false)
             fi
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${edit_args[@]}"
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Ole Board Browser $GITHUB_REF_NAME" \
-              --notes "多くのAndroidスマートフォンには arm64-v8a 版を選んでください。[CPU別APKの選び方](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#githubでapkを取得する)"
+              --notes-file "$notes"
           fi
