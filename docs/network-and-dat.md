@@ -56,7 +56,9 @@ flowchart TD
 
 ### ストリームの文字コード処理
 
-[`fetchText.ts`](../src/functions/common/fetchText.ts)と[`datTextDecoder.ts`](../src/functions/dat/datTextDecoder.ts)は、バイト列を文字列へ変換します。UTF-8として妥当な応答を扱いながら、サービスやContent-Typeに応じたShift_JIS・EUC-JPも扱います。Androidには専用変換モジュールがあります。
+[`fetchText.ts`](../src/functions/common/fetchText.ts)と[`datTextDecoder.ts`](../src/functions/dat/datTextDecoder.ts)は、バイト列を文字列へ変換します。UTF-8のBOM、HTTPで明示された文字コードの順で判定します。指定がないしたらばはEUC-JP、その他はISO-2022-JPの指示列、UTF-8の妥当性、Shift_JIS（CP932）の順です。DATは判定結果と取得済みバイト数を一緒に保存し、文字コード指定のない差分にも引き継ぎます。ASCIIだけで判定できなかった場合は次の応答で再判定します。
+
+端末のDATを開くときは「DATアーカイブ」の「取り込み文字コード」で自動または4方式のいずれかを選べます。通常形式のEUC-JPも推定対象です。同じバイト列が複数の方式で読める場合は、作成元の文字コードを指定して取り込んでください。
 
 分割受信では完全な行までを段階表示用に変換し、まだ届いていない行末を確定しません。途中でUTF-8の多バイト文字が分断されても、受信チャンクをそのまま独立した全文としてデコードしません。先頭BOMの扱い、差分範囲、末尾の未完行を分けます。一部のCP932応答に現れる未割り当ての`FC FC`ペアは、表示時の不要な置換文字を避けるため変換前に除去します。
 

@@ -1,11 +1,13 @@
 /** スレッド本文の全文・差分取得と、DAT非公開時の閲覧HTML取得を担当する。 */
+
 import { getBbsThreadLocation } from "@/functions/board/bbsThreadLocation";
 import { getEddistDatUrl } from "@/functions/board/eddist";
 import { getMachiOfflawUrl } from "@/functions/board/machi";
 import { getShitarabaRawModeUrl } from "@/functions/board/shitaraba";
+import { canRememberEncoding, type EncodingHint, getDeclaredEncoding } from "@/functions/common/boardEncoding";
 import {
   createDatTextDecoder,
-  decodeTextBuffer,
+  decodeBoardText,
   fetchResource,
   fetchStreamingResource,
   getDatTransferMetadata,
@@ -38,6 +40,7 @@ const DAT_COMPRESSION_PROBE_TIMEOUT_MS = 1_000;
 export type { FullDatPreviewHandler } from "@/functions/dat/fullDatPreview";
 
 export type DatUpdate = {
+  encoding?: EncodingHint;
   mode: "full" | "partial" | "not-modified";
   datText: string;
   byteLength: number;
@@ -86,9 +89,10 @@ async function fetchReadCgiFallback(
   const buffer = await readResponseBytes(page, signal);
   assertCompleteDatBody(page, buffer.byteLength);
   if (beforeDecode) await waitForDatDecode(beforeDecode, signal);
-  const html = decodeTextBuffer(buffer, getLegacyTextEncoding(readUrl, page.headers.get("content-type")));
+  const hint = getLegacyTextEncoding(readUrl, page.headers.get("content-type"));
+  const { text: html, encoding } = decodeBoardText(buffer, hint);
   // 変換後DATには上流DATのバイト位置がないため、次回も全文取得にする。
-  return { mode: "full", datText: readCgiHtmlToDat(html), byteLength: 0 };
+  return { mode: "full", datText: readCgiHtmlToDat(html), byteLength: 0, encoding };
 }
 
 /**
@@ -166,19 +170,25 @@ function readDatResponseBytes(response: Response, signal?: AbortSignal, onChunk?
 
 function decodeDatBytes(
   buffer: Uint8Array,
-  encoding: NonNullable<Parameters<typeof decodeTextBuffer>[1]>,
+  encoding: EncodingHint,
   partial: boolean,
   decoder: DatTextDecoder | null = null,
 ) {
   traceThreadLayout("dat-bytes-ready", { byteLength: buffer.byteLength, partial });
   const startedAt = performance.now();
-  const datText = decoder ? decoder.decodeTo(buffer.byteLength, buffer) : decodeTextBuffer(buffer, encoding);
+  const { text: datText, encoding: resolved } =
+    decoder && buffer.byteLength > 0
+      ? {
+          text: decoder.decodeTo(buffer.byteLength, buffer),
+          encoding: decoder.detectedEncoding,
+        }
+      : decodeBoardText(buffer, encoding);
   traceThreadLayout("dat-decode-complete", {
     byteLength: buffer.byteLength,
     durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
     partial,
   });
-  return datText;
+  return { datText, encoding: canRememberEncoding(buffer, encoding, resolved, datText) ? resolved : ("auto" as const) };
 }
 
 /** DAT全文を取得して、本文とバイト数を返す。 */
@@ -234,7 +244,7 @@ async function readFullDatResponse(
   if (beforeDecode) await waitForDatDecode(beforeDecode, signal);
   return {
     mode: "full",
-    datText: decodeDatBytes(buffer, encoding, false, decoder),
+    ...decodeDatBytes(buffer, encoding, false, decoder),
     byteLength: buffer.byteLength,
   };
 }
@@ -327,6 +337,12 @@ function getLastNumberedResponseNumber(datText: string) {
   return 0;
 }
 
+/** 上流が異なる文字コードを明示した差分は、古い文字列へ連結せず全文で再判定する。 */
+function hasChangedEncoding(response: Response, cached?: EncodingHint): boolean {
+  const declared = getDeclaredEncoding(response.headers.get("content-type"));
+  return !!cached && cached !== "auto" && !!declared && declared !== cached;
+}
+
 /** raw取得CGIのレス番号範囲を使って新着分だけ取得する。 */
 async function fetchNumberedDatUpdate(
   datUrl: string,
@@ -336,6 +352,7 @@ async function fetchNumberedDatUpdate(
   signal?: AbortSignal,
   onFullDatPreview?: FullDatPreviewHandler,
   beforeDecode?: Promise<void>,
+  cachedEncoding?: EncodingHint,
 ) {
   const lastResponseNumber = getLastNumberedResponseNumber(cachedDatText);
   if (lastResponseNumber <= 0) return fetchFullDat(datUrl, signal, onFullDatPreview, beforeDecode);
@@ -351,20 +368,27 @@ async function fetchNumberedDatUpdate(
     RESPONSE_HEADER_INACTIVITY_TIMEOUT_MS,
   );
   if (!response.ok) throw new Error(`取得に失敗しました (HTTP ${response.status})`);
+  if (hasChangedEncoding(response, cachedEncoding)) {
+    await response.body?.cancel().catch(() => undefined);
+    return fetchFullDat(datUrl, signal, onFullDatPreview, beforeDecode);
+  }
   const buffer = await readResponseBytes(response, signal);
   assertCompleteDatBody(response, buffer.byteLength);
   if (buffer.byteLength === 0) {
     return { mode: "not-modified" as const, datText: "", byteLength: cachedByteLength };
   }
   if (beforeDecode) await waitForDatDecode(beforeDecode, signal);
-  const decodedText = decodeDatBytes(
+  const decoded = decodeDatBytes(
     buffer,
-    getLegacyTextEncoding(updateUrl, response.headers.get("content-type")),
+    getDeclaredEncoding(response.headers.get("content-type")) ??
+      cachedEncoding ??
+      getLegacyTextEncoding(updateUrl, null),
     true,
   );
   return {
     mode: "partial" as const,
-    datText: cachedDatText.endsWith("\n") ? decodedText : `\n${decodedText}`,
+    encoding: decoded.encoding,
+    datText: cachedDatText.endsWith("\n") ? decoded.datText : `\n${decoded.datText}`,
     byteLength: cachedByteLength + buffer.byteLength,
   };
 }
@@ -395,6 +419,7 @@ async function fetchDatUpdateFromNetwork(
   signal?: AbortSignal,
   onFullDatPreview?: FullDatPreviewHandler,
   beforeDecode?: Promise<void>,
+  cachedEncoding?: EncodingHint,
 ): Promise<DatUpdate> {
   const datUrl = toDatUrl(url);
   if (!Number.isSafeInteger(cachedByteLength) || cachedByteLength <= 0) {
@@ -409,6 +434,7 @@ async function fetchDatUpdateFromNetwork(
       signal,
       onFullDatPreview,
       beforeDecode,
+      cachedEncoding,
     );
   }
   if (getMachiOfflawUrl(datUrl)) {
@@ -420,6 +446,7 @@ async function fetchDatUpdateFromNetwork(
       signal,
       onFullDatPreview,
       beforeDecode,
+      cachedEncoding,
     );
   }
 
@@ -462,7 +489,11 @@ async function fetchDatUpdateFromNetwork(
       cachedByteLength,
       (totalByteLength ?? 0) - cachedByteLength,
     );
-    if (validRange === null || (contentEncoding && contentEncoding !== "identity")) {
+    if (
+      validRange === null ||
+      hasChangedEncoding(response, cachedEncoding) ||
+      (contentEncoding && contentEncoding !== "identity")
+    ) {
       rangeController.abort();
       return fetchFullDat(datUrl, signal, onFullDatPreview, beforeDecode);
     }
@@ -506,7 +537,7 @@ async function fetchDatUpdateFromNetwork(
   if (beforeDecode) await waitForDatDecode(beforeDecode, signal);
   if (response.status !== 206) {
     assertCompleteDatBody(response, buffer.byteLength);
-    return { mode: "full", datText: decodeDatBytes(buffer, fullEncoding, false), byteLength: buffer.byteLength };
+    return { mode: "full", ...decodeDatBytes(buffer, fullEncoding, false), byteLength: buffer.byteLength };
   }
 
   const nextByteLength = resolvePartialDatByteLength(
@@ -520,7 +551,11 @@ async function fetchDatUpdateFromNetwork(
 
   return {
     mode: "partial",
-    datText: decodeDatBytes(buffer, getLegacyTextEncoding(datUrl, response.headers.get("content-type")), true),
+    ...decodeDatBytes(
+      buffer,
+      getDeclaredEncoding(response.headers.get("content-type")) ?? cachedEncoding ?? fullEncoding,
+      true,
+    ),
     byteLength: nextByteLength,
   };
 }
@@ -542,6 +577,15 @@ export function fetchDatUpdate(
   signal?: AbortSignal,
   onFullDatPreview?: FullDatPreviewHandler,
   beforeDecode?: Promise<void>,
+  cachedEncoding?: EncodingHint,
 ): Promise<DatUpdate> {
-  return fetchDatUpdateFromNetwork(url, cachedByteLength, cachedDatText, signal, onFullDatPreview, beforeDecode);
+  return fetchDatUpdateFromNetwork(
+    url,
+    cachedByteLength,
+    cachedDatText,
+    signal,
+    onFullDatPreview,
+    beforeDecode,
+    cachedEncoding,
+  );
 }

@@ -13,6 +13,7 @@ import {
   type ThreadHistoryInput,
   updateThreadHistoryIndex,
 } from "@/functions/thread/threadHistoryIndex";
+import { BOARD_ENCODINGS, type EncodingHint } from "../common/boardEncoding.ts";
 
 export type { ThreadHistoryEntry, ThreadHistoryInput } from "@/functions/thread/threadHistoryIndex";
 
@@ -91,6 +92,7 @@ export type ThreadDatCache = {
   datText: string;
   /** 上流DATの取得済みバイト数。HTMLから復元したDATは0で全文再取得する。 */
   byteLength: number;
+  encoding?: EncodingHint;
   updatedAt: number;
   /** 次回起動時に全文DAT解析を省くための解析済みレス。 */
   posts?: typeParseDat[];
@@ -198,6 +200,8 @@ async function loadThreadCacheFromStorage(threadUrl: string, canRemember: () => 
   if (!value) return null;
   try {
     const cache = JSON.parse(value) as Partial<StoredThreadDatCache & StoredThreadDatFileCache> & { posts?: unknown };
+    const encoding =
+      cache.encoding === "auto" || BOARD_ENCODINGS.some((e) => e === cache.encoding) ? cache.encoding : undefined;
     if (cache.storage === "file") {
       if (
         cache.formatVersion !== CACHE_FORMAT_VERSION ||
@@ -214,6 +218,7 @@ async function loadThreadCacheFromStorage(threadUrl: string, canRemember: () => 
       const normalized = {
         datText,
         byteLength: cache.byteLength as number,
+        ...(encoding ? { encoding } : { requiresFullRefresh: true }),
         updatedAt: cache.updatedAt ?? 0,
       };
       if (canRemember()) rememberThreadDatMemoryValue(threadUrl, normalized);
@@ -226,9 +231,10 @@ async function loadThreadCacheFromStorage(threadUrl: string, canRemember: () => 
         ? {
             datText: cache.datText,
             byteLength: cache.byteLength as number,
+            ...(encoding ? { encoding } : {}),
             updatedAt: cache.updatedAt ?? 0,
             posts: normalizeStoredPosts(cache.posts),
-            requiresFullRefresh: cache.formatVersion !== CACHE_FORMAT_VERSION,
+            requiresFullRefresh: !encoding || cache.formatVersion !== CACHE_FORMAT_VERSION,
             requiresStorageMigration: shouldUseThreadFileCache(THREAD_FILE_CACHE_SUPPORTED),
           }
         : null;
@@ -394,6 +400,7 @@ async function persistThreadCache(threadUrl: string, cache: ThreadDatCache): Pro
   const metadata = {
     formatVersion: CACHE_FORMAT_VERSION,
     byteLength: cache.byteLength,
+    encoding: cache.encoding,
     updatedAt: cache.updatedAt,
   };
   const parsedCacheValue = cache.posts ? serializeThreadParsedCache(threadUrl, cache.posts) : undefined;

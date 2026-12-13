@@ -1,6 +1,7 @@
 /** 投稿フレームのDOM送信・文字コード・離脱処理を本番コントローラーと連結して検証する。 */
 import assert from "node:assert/strict";
 import test from "node:test";
+import iconv from "iconv-lite";
 import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
 import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 
@@ -9,7 +10,7 @@ const dat = (body) => `name<>mail<>date<>${body}<>title\n`;
 function EmptyHost() {
   return null;
 }
-function fixture({ failure = false, read = async () => dat("old") + dat("new") } = {}) {
+function fixture({ message = "new", failure = false, read = async () => dat("old") + dat("new") } = {}) {
   const f = componentFixture(),
     forms = [],
     sent = [],
@@ -36,6 +37,7 @@ function fixture({ failure = false, read = async () => dat("old") + dat("new") }
     new URL("./BrowserPostPanels.tsx", import.meta.url),
     {
       react: { ...f.react, useLayoutEffect: f.react.useEffect, createElement: (type, props) => ({ type, props }) },
+      "iconv-lite": iconv,
       "react/jsx-runtime": f.jsx,
       "react-native": { View: "View", Text: "Text", Pressable: "Pressable", StyleSheet: { create: (v) => v } },
       "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
@@ -59,7 +61,7 @@ function fixture({ failure = false, read = async () => dat("old") + dat("new") }
     endpoint: "https://example.test/bbs.cgi",
     formUrl: "https://example.test/thread/l1",
     preloadUrl: "https://example.test/thread/",
-    fields: { key: "1", MESSAGE: "new", mail: "sage" },
+    fields: { key: "1", MESSAGE: message, mail: "sage" },
   };
   const render = () =>
     f.nodes(f.render(api.BrowserPostFrame, { request, onBack() {}, onComplete: (details) => completed.push(details) }));
@@ -88,7 +90,7 @@ test("はるひ公式投稿は公式URLを確認してから本文をコピー�
 });
 
 test("公式フォームは指定先とShift_JISで一度だけ送信し、一時DOMを残さない", async () => {
-  const f = fixture();
+  const f = fixture({ message: "新☯️¥" });
   assert.equal(
     f.render().find((n) => n.type === "iframe"),
     undefined,
@@ -109,7 +111,7 @@ test("公式フォームは指定先とShift_JISで一度だけ送信し、一�
     form.children.map((n) => [n.name, n.value]),
     [
       ["key", "1"],
-      ["MESSAGE", "new"],
+      ["MESSAGE", "新&#9775;&#65039;&#165;"],
       ["mail", "sage"],
     ],
   );

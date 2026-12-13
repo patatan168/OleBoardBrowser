@@ -2,7 +2,6 @@
 
 import { Buffer } from "buffer";
 import * as Device from "expo-device";
-import iconv from "iconv-lite";
 import { Platform } from "react-native";
 import { getBbsThreadLocation } from "@/functions/board/bbsThreadLocation";
 import type { BoardPostInput } from "@/functions/board/boardPostForm";
@@ -16,6 +15,7 @@ import { createMachiPostRequest } from "@/functions/board/machi";
 import { createOpen2chPostRequest } from "@/functions/board/open2ch";
 import { createShitarabaPostRequest } from "@/functions/board/shitaraba";
 import { decodeHtmlEntities } from "@/functions/common/decodeHtmlEntities";
+import { encodeLegacyText } from "@/functions/common/encodeLegacyText";
 import { parseExternalHttpUrl } from "@/functions/common/externalUrlPolicy";
 import { deleteSensitiveValue, loadSensitiveValue, saveSensitiveValue } from "@/functions/common/sensitiveStorage";
 import { fetchDat } from "@/functions/dat/fetchDat";
@@ -28,6 +28,10 @@ import { createBbsCookieConfirmationFields } from "@/functions/post/bbsPostConfi
 import { formatDonguriPostMessage, isDonguriPostRetryRequired } from "@/functions/post/donguriPost";
 import { clearHaruhiAuthSession, loadHaruhiAuthSession } from "@/functions/post/haruhiAuthStorage";
 import { createPostUserAgent } from "@/functions/post/postUserAgent";
+import { getBoardPostEncoding } from "../board/boardPostEncoding.ts";
+import { type BoardEncoding, getDeclaredEncoding, resolveBoardEncoding } from "../common/boardEncoding.ts";
+import { decodeTextBuffer } from "../common/fetchText";
+import { encodeIso2022Jp } from "../common/iso2022jp.ts";
 
 const deviceModelIdentifier = typeof Device.modelId === "string" ? Device.modelId : Device.modelName;
 const POST_USER_AGENT = createPostUserAgent(Platform.OS, Device.osVersion, deviceModelIdentifier);
@@ -36,6 +40,7 @@ const POST_REJECTION_MESSAGE =
   /(?:書き込[みむ]|書きこ[みむ]|投稿)(?:が|は|に)?(?:できません|できない|失敗)|書き[込こ]めません|書き[込こ]まれません/u;
 
 export type PostInput = BoardPostInput & {
+  encoding?: BoardEncoding;
   /** 投稿画面を閉じた場合に、jpnknの投稿前のDAT取得と投稿通信を中止する。 */
   signal?: AbortSignal;
 };
@@ -74,28 +79,18 @@ export type BrowserPostRequest = {
  * @param encoding フォームの文字コード。
  * @returns 指定文字コードでパーセントエンコードしたフォーム本文。
  */
-function encodeForm(fields: Record<string, string>, encoding: "Shift_JIS" | "EUC-JP") {
+function encodeForm(fields: Record<string, string>, encoding: BoardEncoding) {
   return Object.entries(fields)
-    .map(
-      ([key, value]) =>
-        `${encodeURIComponent(key)}=${percentEncode(iconv.encode(toLegacyEncodingSafeText(value, encoding), encoding))}`,
-    )
+    .map(([key, value]) => {
+      const bytes =
+        encoding === "UTF-8"
+          ? Buffer.from(value, "utf8")
+          : encoding === "ISO-2022-JP"
+            ? encodeIso2022Jp(value)
+            : encodeLegacyText(value, encoding);
+      return `${encodeURIComponent(key)}=${percentEncode(bytes)}`;
+    })
     .join("&");
-}
-
-/**
- * 指定文字コードで表現できない文字をHTML数値参照へ置き換える。
- * 絵文字や一部のUnicode文字を疑問符へ変換せず投稿先へ渡すために使用する。
- * @param value フォームへ入力されたUnicode文字列。
- * @param encoding 投稿先の文字コード。
- * @returns 指定文字コードで損失なく送信できる文字列。
- */
-function toLegacyEncodingSafeText(value: string, encoding: "Shift_JIS" | "EUC-JP") {
-  return Array.from(value, (character) => {
-    const encoded = iconv.encode(character, encoding);
-    const wasReplaced = character !== "?" && encoded.length === 1 && encoded[0] === 0x3f;
-    return wasReplaced ? `&#${character.codePointAt(0)};` : character;
-  }).join("");
 }
 
 /**
@@ -103,7 +98,7 @@ function toLegacyEncodingSafeText(value: string, encoding: "Shift_JIS" | "EUC-JP
  * @param buffer エンコード対象のバイト列。
  * @returns URLフォーム形式の文字列。
  */
-function percentEncode(buffer: Buffer) {
+function percentEncode(buffer: Uint8Array) {
   return Array.from(buffer)
     .map((byte) => {
       const character = String.fromCharCode(byte);
@@ -146,20 +141,6 @@ function extractMessage(html: string) {
     return `${title}\n${message}`;
   }
   return message || title || "投稿先から詳細のない応答が返されました";
-}
-
-/**
- * 投稿応答をUTF-8優先で判定し、失敗時は投稿先の文字コードでデコードする。
- * @param buffer 投稿先が返したバイト列。
- * @param legacyEncoding UTF-8でない場合の文字コード。
- * @returns デコード済みの応答本文。
- */
-function decodeResponse(buffer: Buffer, legacyEncoding: "Shift_JIS" | "EUC-JP") {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-  } catch {
-    return iconv.decode(buffer, legacyEncoding);
-  }
 }
 
 /** jpnknの返信先を板と照合し、公式の閲覧・投稿準備URLを組み立てる。 */
@@ -305,7 +286,11 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
   const cookieKey = getBbsCookieStorageKey(boardUrl);
   let cookie = (await loadSensitiveValue(cookieKey)) ?? "";
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(endpoint)}` : endpoint;
-  const formEncoding = shitarabaRequest ? "EUC-JP" : "Shift_JIS";
+  const formEncoding = shitarabaRequest
+    ? "EUC-JP"
+    : jpnkn
+      ? "Shift_JIS"
+      : (input.encoding ?? (specializedRequest ? "Shift_JIS" : getBoardPostEncoding(boardUrl)));
   const refererUrl = thread ?? boardUrl;
   const postReferer = specializedRequest?.referer ?? `${refererUrl.origin}${refererUrl.pathname}`;
   /** 同一投稿先へ、現在のCookieと指定フィールドを使って1回送信する。 */
@@ -332,7 +317,9 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
       else await deleteSensitiveValue(cookieKey);
     }
     const buffer = Buffer.from(await response.arrayBuffer());
-    return { response, body: decodeResponse(buffer, formEncoding) };
+    const declared = getDeclaredEncoding(response.headers.get("content-type"));
+    const guessed = declared ?? resolveBoardEncoding(buffer, "auto");
+    return { response, body: decodeTextBuffer(buffer, declared ?? (guessed === "Shift_JIS" ? formEncoding : guessed)) };
   };
 
   /** Androidのjpnkn返信はDATを読み直してから送信し、確認後の再送は利用者の操作を待つ。 */

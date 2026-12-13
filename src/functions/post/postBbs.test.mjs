@@ -402,3 +402,36 @@ test("HTTP専用板とエッヂの返信先を保ち、参照元からクエリ�
     assert.equal(new URLSearchParams(f.requests[0].body).get("key"), "123");
   }
 });
+
+test("Shift_JIS投稿で異体字セレクターや別の文字へ変換される記号も保持する", async () => {
+  const f = fixture([{ body: "OK" }]);
+  await f.postBbs({ ...input, message: "☯️¥‾?" });
+  assert.equal(new URLSearchParams(f.requests[0].body).get("MESSAGE"), "&#9775;&#65039;&#165;&#8254;?");
+});
+
+test("Web・Androidの投稿バイト列を各charsetで読み、絵文字とJISローマ字を復元できる", async () => {
+  const { formatDatBody } = await import("../dat/formatDatBody.ts");
+  const message = "日本語☯️ ☯ 🇯🇵 1️⃣ 🧑🏽‍💻 ¥‾";
+  for (const os of ["web", "android"]) {
+    for (const encoding of ["UTF-8", "Shift_JIS", "EUC-JP", "ISO-2022-JP"]) {
+      const f = fixture(
+        [
+          {
+            body: Buffer.concat([Buffer.from("ERROR: "), Buffer.from("1b2442467c4b5c1b2842", "hex")]),
+            headers: { "content-type": "text/plain; charset=ISO-2022-JP" },
+          },
+        ],
+        os,
+      );
+      const result = await f.postBbs({ ...input, encoding, message });
+      assert.match(result.message, /日本/u);
+      assert.equal(f.requests[0].headers["Content-Type"], `application/x-www-form-urlencoded; charset=${encoding}`);
+      const field = f.requests[0].body.match(/(?:^|&)MESSAGE=([^&]*)/)[1];
+      const bytes = Buffer.from(
+        field.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))),
+        "latin1",
+      );
+      assert.equal(formatDatBody(new TextDecoder(encoding).decode(bytes)), message);
+    }
+  }
+});

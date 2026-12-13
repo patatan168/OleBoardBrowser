@@ -1,4 +1,6 @@
-export type DatTextEncoding = "UTF-8" | "Shift_JIS" | "EUC-JP";
+import { BOARD_ENCODINGS, type BoardEncoding } from "../common/boardEncoding.ts";
+
+export type DatTextEncoding = BoardEncoding;
 
 export type ThreadArchiveEntry = {
   id: string;
@@ -28,6 +30,6 @@ export function normalizeThreadArchiveEntries(value: unknown): ThreadArchiveEntr
       typeof (item as ThreadArchiveEntry).responseCount === "number" &&
       typeof (item as ThreadArchiveEntry).byteLength === "number" &&
       typeof (item as ThreadArchiveEntry).importedAt === "number" &&
-      ["UTF-8", "Shift_JIS", "EUC-JP"].includes((item as ThreadArchiveEntry).encoding),
+      BOARD_ENCODINGS.includes((item as ThreadArchiveEntry).encoding),
   );
 }

@@ -39,10 +39,10 @@ export function ThreadListActionMenu({
   const popupLayout = usePopupLayout();
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
 
-  /** 選択中スレッドのタイトルと通常URLをまとめてクリップボードへコピーする。 */
-  const copyThreadInfo = () => {
+  /** 選択中スレッドの閲覧URLを指定の形式でクリップボードへコピーする。 */
+  const copyThreadInfo = (target: "url" | "titleAndUrl") => {
     if (!thread || busy) return;
-    void Clipboard.setStringAsync(formatThreadForClipboard(thread)).catch(() => undefined);
+    void Clipboard.setStringAsync(formatThreadForClipboard(thread, target)).catch(() => undefined);
     onClose();
   };
 
@@ -63,7 +63,12 @@ export function ThreadListActionMenu({
     {
       title: "スレッドタイトルとURLをコピー",
       description: "タイトルと通常のスレッドURLを2行でコピーします",
-      onPress: copyThreadInfo,
+      onPress: () => copyThreadInfo("titleAndUrl"),
+    },
+    {
+      title: "スレッドのURLだけコピー",
+      description: "このスレッドを開くURLをコピーします",
+      onPress: () => copyThreadInfo("url"),
     },
     {
       title: "次スレを検索",

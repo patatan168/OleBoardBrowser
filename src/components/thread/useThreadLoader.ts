@@ -522,6 +522,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           controller.signal,
           undefined,
           beforeDecode,
+          cache.encoding,
         );
         void updateRequest.catch(() => undefined);
       };
@@ -763,6 +764,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
             saveThreadCache(cacheHistoryInput, {
               datText,
               byteLength: update.byteLength,
+              encoding: update.encoding,
               updatedAt: Date.now(),
               posts: enrichedPosts,
             }),
@@ -786,7 +788,15 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
         if (!isCurrentRequest()) return null;
         try {
           let update = await (updateRequest ??
-            fetchDatUpdate(url, cachedByteLength, cachedDatText, controller.signal, fullDatPreviewHandler));
+            fetchDatUpdate(
+              url,
+              cachedByteLength,
+              cachedDatText,
+              controller.signal,
+              fullDatPreviewHandler,
+              undefined,
+              loadedCache?.encoding,
+            ));
           fullDatReceived = update.mode === "full";
           await previewParseQueue.catch(() => undefined);
           if (!isCurrentRequest()) return null;

@@ -1,3 +1,5 @@
+import type { BoardEncoding } from "../common/boardEncoding";
+
 export type DecodedDatChunk = { text: string; utf8: boolean };
 export type DecodeDatChunk = (bytes: Uint8Array, forceLegacy: boolean, firstChunk: boolean) => DecodedDatChunk;
 
@@ -11,12 +13,27 @@ export class DatTextDecoder {
 
   private readonly decodeChunk: DecodeDatChunk;
 
-  constructor(decodeChunk: DecodeDatChunk) {
+  private readonly decodeWhole?: (bytes: Uint8Array) => { text: string; encoding: BoardEncoding };
+  private wholeEncoding?: BoardEncoding;
+  private needsWhole = false;
+
+  constructor(
+    decodeChunk: DecodeDatChunk,
+    decodeWhole?: (bytes: Uint8Array) => { text: string; encoding: BoardEncoding },
+  ) {
+    this.decodeWhole = decodeWhole;
     this.decodeChunk = decodeChunk;
+  }
+
+  /** 直前に復号した本文の文字コードを返す。 */
+  get detectedEncoding(): BoardEncoding {
+    return this.wholeEncoding ?? (this.utf8 ? "UTF-8" : "Shift_JIS");
   }
 
   /** 受信バイト列への参照を保持する。入力の内容は変更しない。 */
   append(chunk: Uint8Array): void {
+    if (this.decodeWhole && (chunk.includes(0x1b) || (!this.receivedBytes && chunk[0] === 0xef)))
+      this.needsWhole = true;
     this.chunks.push(chunk);
     this.receivedBytes += chunk.byteLength;
   }
@@ -50,6 +67,13 @@ export class DatTextDecoder {
     }
     if (end === this.decodedBytes) return this.text;
     const contiguous = receivedBody?.byteLength === end ? receivedBody : null;
+    if (this.needsWhole && this.decodeWhole) {
+      const decoded = this.decodeWhole(contiguous ?? this.copyRange(0, end));
+      this.text = decoded.text;
+      this.wholeEncoding = decoded.encoding;
+      this.decodedBytes = end;
+      return this.text;
+    }
     const remaining = contiguous?.subarray(this.decodedBytes) ?? this.copyRange(this.decodedBytes, end);
     const next = this.decodeChunk(remaining, !this.utf8, this.decodedBytes === 0);
     if (this.utf8 && !next.utf8 && this.decodedBytes > 0) {

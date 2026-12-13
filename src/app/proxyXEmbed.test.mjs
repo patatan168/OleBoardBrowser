@@ -343,7 +343,7 @@ test("5ch全レス閲覧ページだけをGET中継し、HTMLは実行可能形�
     const url = "https://rio2016.5ch.io/test/read.cgi/jasmine/1624540015/";
     const response = await GET(createProxyRequest(url));
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get("content-type"), "text/plain; charset=UTF-8");
+    assert.equal(response.headers.get("content-type"), "text/plain");
     for (const target of [
       `${url}l50`,
       `${url}?x=1`,
@@ -354,5 +354,32 @@ test("5ch全レス閲覧ページだけをGET中継し、HTMLは実行可能形�
     assert.equal((await POST(createProxyRequest(url))).status, 400);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("一般板の投稿charsetと上流が返したcharsetを独立して引き渡す", async () => {
+  const original = globalThis.fetch,
+    calls = [];
+  globalThis.fetch = async (_, init) => {
+    calls.push(init);
+    return new Response(Uint8Array.of(0xc2, 0xa1), { headers: { "content-type": "text/html; charset=EUC-JP" } });
+  };
+  try {
+    const url = "https://example.5ch.net/test/bbs.cgi";
+    const request = new Request(createProxyRequest(url), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=ISO-2022-JP",
+        Origin: "https://example.test",
+      },
+      body: "MESSAGE=%1B%24%42",
+    });
+    const response = await POST(request);
+    assert.equal(response.status, 200);
+    assert.equal(calls[0].headers["Content-Type"], "application/x-www-form-urlencoded; charset=ISO-2022-JP");
+    assert.equal(response.headers.get("content-type"), "text/plain; charset=EUC-JP");
+    assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0xc2, 0xa1]);
+  } finally {
+    globalThis.fetch = original;
   }
 });

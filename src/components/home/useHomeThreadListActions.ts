@@ -3,7 +3,7 @@ import { type Dispatch, type SetStateAction, useRef, useState } from "react";
 import type { ThreadActionTarget } from "@/components/thread/ThreadListActionMenu";
 import { archiveDatText } from "@/functions/archive/threadArchive";
 import { getShitarabaBoardLocation } from "@/functions/board/shitaraba";
-import { fetchDat } from "@/functions/dat/fetchDat";
+import { fetchDatUpdate } from "@/functions/dat/fetchDat";
 import { deleteThreadHistory, loadThreadCache, type ThreadHistoryEntry } from "@/functions/thread/threadCache";
 
 type Options = {
@@ -21,11 +21,11 @@ const HISTORY_DELETE_ERROR = "閲覧履歴を削除できませんでした";
 /** 通信に失敗した場合は保存DATを使い、保存もなければ元の通信エラーを伝える。 */
 async function fetchDatForArchive(url: string) {
   try {
-    return await fetchDat(url);
+    return await fetchDatUpdate(url, 0);
   } catch (reason) {
     const cache = await loadThreadCache(url);
     if (!cache) throw reason;
-    return cache.datText;
+    return cache;
   }
 }
 
@@ -68,8 +68,12 @@ export function useHomeThreadListActions({
   /** DATを独立して保存し、履歴だけ削除に失敗した場合もアーカイブ一覧を開く。 */
   const moveThreadToArchive = () =>
     run(async ({ url, title }) => {
-      const datText = await fetchDatForArchive(url);
-      await archiveDatText(datText, title, getShitarabaBoardLocation(url) ? "EUC-JP" : "Shift_JIS");
+      const { datText, encoding } = await fetchDatForArchive(url);
+      await archiveDatText(
+        datText,
+        title,
+        encoding && encoding !== "auto" ? encoding : getShitarabaBoardLocation(url) ? "EUC-JP" : "Shift_JIS",
+      );
       if (hasHistory) {
         try {
           await removeHistory(url);

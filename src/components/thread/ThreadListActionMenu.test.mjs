@@ -6,11 +6,12 @@ import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mj
 
 /** ネイティブ表示を置き換え、実コンポーネントの操作と状態遷移を保持する。 */
 function fixture() {
+  const calls = [];
   const { react, jsx, nodes, render } = componentFixture();
   const { ThreadListActionMenu } = loadProjectModule(new URL("./ThreadListActionMenu.tsx", import.meta.url), {
     react,
     "react/jsx-runtime": jsx,
-    "expo-clipboard": {},
+    "expo-clipboard": { setStringAsync: async (text) => calls.push(text) },
     "react-native": {
       ActivityIndicator: "ActivityIndicator",
       Modal: "Modal",
@@ -24,7 +25,6 @@ function fixture() {
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
   });
-  const calls = [];
   const props = {
     thread: { title: "Fixture", url: "https://example.test/test/read.cgi/news/1760000010/", responseCount: 4 },
     onClose: () => calls.push("close"),
@@ -74,4 +74,13 @@ test("処理中はアーカイブ行に進捗を出し、削除行やメニュ�
   assert.equal(busy.button("閲覧履歴を削除").disabled, true);
   busy.close();
   assert.deepEqual(menu.calls, []);
+});
+
+test("DATを指すスレッドでも、選んだ形式で閲覧URLをコピーする", () => {
+  const menu = fixture();
+  const thread = { title: "テスト", url: "https://example.test/news/dat/1760000010.dat", responseCount: 4 };
+  const url = "https://example.test/test/read.cgi/news/1760000010/";
+  menu.render({ thread }).button("スレッドのURLだけコピー").onPress();
+  menu.render({ thread }).button("スレッドタイトルとURLをコピー").onPress();
+  assert.deepEqual(menu.calls, [url, "close", `${thread.title}\n${url}`, "close"]);
 });

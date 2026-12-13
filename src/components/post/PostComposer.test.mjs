@@ -36,6 +36,12 @@ function fixture(postBbs, overrides = {}) {
     "@/constants/theme": { LINK_COLORS: { dark: "#fff" } },
     "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
     "@/functions/policy/userPolicy": { hasAcceptedUserPolicy: async () => true },
+    "@/functions/board/shitaraba": { getShitarabaBoardLocation: () => null },
+    "@/functions/board/haruhi": { getHaruhiOfficialPostUrl: () => null },
+    "@/functions/post/boardPostEncodingPreference": {
+      loadBoardPostEncoding: async () => "auto",
+      saveBoardPostEncoding: async () => {},
+    },
     "@/functions/post/postIdentityStorage": {
       loadBoardPostIdentity: async () => ({ names: [], mails: [], lastName: "", lastMail: "" }),
       recordPostIdentity: async () => ({ names: [], mails: [] }),
@@ -53,7 +59,7 @@ function fixture(postBbs, overrides = {}) {
     "react-native": dependencies["react-native"],
     "@/functions/upload/richContentPaste": {},
   });
-  const { PostComposer } = loadTypeScriptModule(url, dependencies, { AbortController });
+  const { PostComposer } = loadTypeScriptModule(url, dependencies, { AbortController, URL });
   let posted = 0;
   const props = {
     visible: true,
@@ -360,4 +366,31 @@ test("引用を一度だけ挿入し、次スレ下書きから戻ったら返�
   f.props.threadUrl = threadUrl;
   f.props.initialThreadDraft = null;
   assert.equal(f.input().props.value, "返信の下書き\n>>12");
+});
+
+test("投稿画面で指定した文字コードを板ごとに保存し、送信へ渡す", async () => {
+  const sent = [],
+    saved = [];
+  const f = fixture(
+    async (input) => {
+      sent.push(input.encoding);
+      return { ok: false, message: "検証", siteUrl: input.boardUrl };
+    },
+    {
+      "@/functions/post/boardPostEncodingPreference": {
+        loadBoardPostEncoding: async () => "UTF-8",
+        saveBoardPostEncoding: async (...args) => saved.push(args),
+      },
+    },
+  );
+  f.nodes();
+  await f.settle();
+  const picker = f.nodes().find((node) => node.type === "BoardEncodingPicker");
+  assert.equal(picker.props.value, "UTF-8");
+  picker.props.onChange("ISO-2022-JP");
+  f.input().props.onChangeText("日本語☯️");
+  f.send();
+  await f.settle();
+  assert.deepEqual(saved, [[f.props.boardUrl, "ISO-2022-JP"]]);
+  assert.deepEqual(sent, ["ISO-2022-JP"]);
 });

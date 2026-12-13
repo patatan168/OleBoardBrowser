@@ -82,13 +82,22 @@ AABの生成時は、署名とバンドル形式を検証し、R8のマッピン
 
 ### GitHub Releasesへの配布
 
-`app.json` の `expo.version` と同じ版番号に `v` を付けたタグ（例 `v2.10.5`）をpushすると、GitHub Actionsの「Android APK」がタグのコミットから4種類のAPKをビルドします。署名とABIを検証し、同じタグのGitHub Releaseに掲載します。対応するソースは同じReleaseの「Source code」から取得できます。ビルド済みAPKはActionsの「Artifacts」からもまとめて取得できます。
+`app.json` の `expo.version` と同じ版番号に `v` を付けたタグ（例 `v2.10.6`）をpushすると、GitHub Actionsの「Android APK」がタグのコミットから4種類のAPKをビルドします。署名とABIを検証し、同じタグのGitHub Releaseに掲載します。対応するソースは同じReleaseの「Source code」から取得できます。ビルド済みAPKはActionsの「Artifacts」からもまとめて取得できます。
 
-リリースするコミットでタグを作り、そのタグを指定してpushします。タグがすでにローカルにある場合はpushだけで公開を開始できます。
+バージョンコミットの件名と本文を空行で区切り、本文に利用者向けの変更点を書きます。
+
+```text
+バージョン 2.10.6
+
+- 〇〇を修正
+- 〇〇の機能を追加
+```
+
+このコミットにタグを付けてpushすると、Releaseの「更新内容」に本文の箇条書きがそのまま表示され、その下にAPKの選び方が続きます。同じタグの配布を再実行すると、Releaseの説明もコミットから再生成されます。タグがすでにローカルにある場合はpushだけで公開を開始できます。
 
 ```bash
-git tag v2.10.5
-git push origin v2.10.5
+git tag v2.10.6
+git push origin v2.10.6
 ```
 
 この配布を設定するメンテナーは、既存のEASプロジェクトとAndroid署名情報にアクセスできるアカウントで [Expoアクセストークン](https://docs.expo.dev/accounts/programmatic-access/) を作成します。GitHubリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前を `EXPO_TOKEN` として登録してください。ビルドはGitHubのUbuntuランナー上で実行し、署名にはEASの `preview` を継承した `preview-abi` プロファイルを使います。 設定の詳細は [Android APKワークフロー](../.github/workflows/android-apk.yml) にあります。

@@ -65,6 +65,9 @@ async function syncMatchedThread(
         cache?.requiresFullRefresh ? 0 : (cache?.byteLength ?? 0),
         cache?.datText ?? "",
         requestController.signal,
+        undefined,
+        undefined,
+        cache?.encoding,
       );
       if (preemptionSignal.aborted && !signal?.aborted) return false;
       const historyInput = {
@@ -116,7 +119,7 @@ async function syncMatchedThread(
       if (preemptionSignal.aborted && !signal?.aborted) return false;
       await saveThreadCache(
         { ...historyInput, responseCount },
-        { datText, byteLength: update.byteLength, updatedAt: Date.now(), posts },
+        { datText, encoding: update.encoding, byteLength: update.byteLength, updatedAt: Date.now(), posts },
       );
       if (notifyOwnReplies) {
         await resolveOwnPostHashes(thread.url, posts)

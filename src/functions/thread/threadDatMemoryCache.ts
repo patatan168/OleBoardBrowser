@@ -1,9 +1,11 @@
 import type { typeParseDat } from "@/functions/dat/parseDat";
+import type { EncodingHint } from "../common/boardEncoding.ts";
 import { getConfiguredThreadMemoryCacheLimit } from "./threadMemoryCacheBudget.ts";
 
 export type ThreadDatMemoryValue = Readonly<{
   datText: string;
   byteLength: number;
+  encoding?: EncodingHint;
   updatedAt: number;
   posts?: typeParseDat[];
   requiresFullRefresh?: boolean;

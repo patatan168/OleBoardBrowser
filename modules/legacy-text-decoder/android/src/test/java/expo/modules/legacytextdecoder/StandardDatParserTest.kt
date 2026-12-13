@@ -15,6 +15,7 @@ class StandardDatParserTest {
       "$plain\r\r$plain" to "$plain\n\n$plain",
       "$plain&amp;lt;&AMP;gt;&#x1f600;&#39;&unknown;&$plain" to "$plain<>😀'&unknown;&$plain",
       "$plain&amp;amp;&nbsp;$plain" to "$plain&amp;\u00a0$plain",
+      "&#9775&#xFE0F / &#9775; / ?&#9775; / &#x" to "☯️ / ☯ / ?☯ / &#x",
       "$plain&broken" to "$plain&broken",
       "$plain&lt;br&gt;" to "$plain<br>"
     )

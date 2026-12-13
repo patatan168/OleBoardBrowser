@@ -1,8 +1,10 @@
 /** DATと初期高さの永続キャッシュを、端末ストレージ境界で検証する。 */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import { isPuniBoardUrl } from "../board/puniThreadDefaultName.ts";
+import * as boardEncoding from "../common/boardEncoding.ts";
 import { parseStoredSettingsJson } from "../common/parseStoredSettingsJson.ts";
 import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
 import { createThreadCacheReadTracker } from "./threadCacheReadTracker.ts";
@@ -53,6 +55,7 @@ function fixture(cache, memoryByUrl = new Map(), storage = {}, files) {
   );
   return {
     ...loadTypeScriptModule(new URL("./threadCache.ts", import.meta.url), {
+      "../common/boardEncoding.ts": boardEncoding,
       ...dependencies,
       "@/functions/thread/threadLayoutEstimateStorage": layoutStorage,
     }),

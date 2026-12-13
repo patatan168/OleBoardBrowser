@@ -2,10 +2,14 @@ import type { Thread } from "@/functions/thread/fetchThreads";
 import { getThreadViewUrl } from "@/functions/thread/responseUrl";
 
 /**
- * スレッドタイトルと通常の閲覧URLを、空行なしのコピー用テキストへ整形する。
+ * 選択した形式でスレッドの閲覧URLをコピー用テキストへ整形する。
  * @param thread コピー対象のスレッド。
- * @returns 1行目がタイトル、2行目がDATではない閲覧URLのテキスト。
+ * @param target URLだけ、またはタイトルとURLの2行を指定する。
  */
-export function formatThreadForClipboard(thread: Pick<Thread, "title" | "url">) {
-  return `${thread.title}\n${getThreadViewUrl(thread.url)}`;
+export function formatThreadForClipboard(
+  thread: Pick<Thread, "title" | "url">,
+  target: "url" | "titleAndUrl" = "titleAndUrl",
+) {
+  const url = getThreadViewUrl(thread.url);
+  return target === "url" ? url : `${thread.title}\n${url}`;
 }

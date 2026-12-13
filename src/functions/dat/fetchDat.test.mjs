@@ -13,6 +13,7 @@ import * as readCgi from "./readCgiDat.ts";
 
 export function createFetchDatFixture(fetchResponse, dependencyOverrides = {}) {
   const { "@/functions/common/fetchText": fetchTextOverrides, ...moduleOverrides } = dependencyOverrides;
+  const decodeTextBuffer = fetchTextOverrides?.decodeTextBuffer ?? ((bytes) => new TextDecoder().decode(bytes));
   const calls = [];
   const request = async (url, headers, signal) => {
     calls.push({ url, headers, signal });
@@ -29,7 +30,8 @@ export function createFetchDatFixture(fetchResponse, dependencyOverrides = {}) {
         fetchStreamingResource: request,
         fetchResource: (url, headers, _cache, signal) => request(url, headers, signal),
         getLegacyTextEncoding: () => "Shift_JIS",
-        decodeTextBuffer: (bytes) => new TextDecoder().decode(bytes),
+        decodeTextBuffer,
+        decodeBoardText: (bytes, encoding) => ({ text: decodeTextBuffer(bytes, encoding), encoding }),
         createDatTextDecoder: () => null,
         getDatTransferMetadata: (response) => dependencyOverrides.transferMetadata?.(response) ?? null,
         getDatTransferProgress: (response) => dependencyOverrides.transferProgress?.(response) ?? null,
@@ -388,6 +390,7 @@ test("小さな差分は追加リクエストなしでそのまま追記する",
   assert.deepEqual(JSON.parse(JSON.stringify(await f.fetchDatUpdate(threadUrl, 100, "cached\n"))), {
     mode: "partial",
     datText: "tail\n",
+    encoding: "UTF-8",
     byteLength: 105,
   });
   assert.equal(f.calls.length, 1);
@@ -727,4 +730,46 @@ test("携帯向けスレッドのDAT変換は有効なサーバー名とスレ�
     "https://itest.5ch.io/mevius/test/read.cgi/news/latest/",
   ])
     assert.equal(toDatUrl(url), url);
+});
+
+test("charsetを省略したRangeに、全文取得時のEUC-JPを引き継ぐ", async () => {
+  const fullBytes = Uint8Array.of(0xc2, 0xa1, 10);
+  const responses = [
+    new Response(fullBytes, { headers: { "content-type": "text/plain; charset=EUC-JP" } }),
+    new Response(fullBytes, { status: 206, headers: { "content-type": "text/plain", "content-range": "bytes 3-5/6" } }),
+  ];
+  const f = createFetchDatFixture(() => responses.shift(), {
+    "@/functions/common/fetchText": {
+      getLegacyTextEncoding: (_, type) => (type?.includes("EUC-JP") ? "EUC-JP" : "auto"),
+      decodeTextBuffer: (bytes, encoding) => new TextDecoder(encoding).decode(bytes),
+    },
+  });
+  const full = await f.fetchDatUpdate(threadUrl, 0);
+  assert.equal(full.encoding, "EUC-JP");
+  const next = await f.fetchDatUpdate(
+    threadUrl,
+    full.byteLength,
+    full.datText,
+    undefined,
+    undefined,
+    undefined,
+    full.encoding,
+  );
+  assert.equal(full.datText + next.datText, "臓\n臓\n");
+  assert.equal(next.byteLength, 6);
+});
+
+test("キャッシュと異なるcharsetのRange応答は全文へ切り替える", async () => {
+  const responses = [
+    new Response("x", {
+      status: 206,
+      headers: { "content-type": "text/plain; charset=UTF-8", "content-range": "bytes 5-5/6" },
+    }),
+    new Response("更新後"),
+  ];
+  const f = createFetchDatFixture(() => responses.shift());
+  const next = await f.fetchDatUpdate(threadUrl, 5, "old\n", undefined, undefined, undefined, "ISO-2022-JP");
+  assert.equal(f.calls.length, 2);
+  assert.equal(next.mode, "full");
+  assert.equal(next.datText, "更新後");
 });

@@ -1,5 +1,6 @@
 /** 許可した掲示板・メディア取得を、安全な応答形式でWebへ中継する。 */
 
+import { getDeclaredEncoding } from "../functions/common/boardEncoding.ts";
 import { BodyTooLargeError, readLimitedBody } from "../functions/common/readLimitedBody.ts";
 import { isSameOriginRequest } from "../functions/common/sameOriginRequest.ts";
 import { isAllowedSnsPasteFetchUrl } from "../functions/post/snsPasteUrl.ts";
@@ -98,10 +99,12 @@ function getSafeMediaContentType(url: URL) {
 }
 
 /** 中継種別に応じてブラウザが実行可能文書として扱わないContent-Typeを返す。 */
-function getSafeContentType(target: ProxyTarget) {
+function getSafeContentType(target: ProxyTarget, upstream: Headers) {
   if (target.contentKind === "json") return "application/json; charset=UTF-8";
   if (target.contentKind === "media") return getSafeMediaContentType(target.url) ?? "application/octet-stream";
-  return "text/plain; charset=UTF-8";
+  if (isAllowedSnsPasteFetchUrl(target.url)) return "text/plain; charset=UTF-8";
+  const charset = getDeclaredEncoding(upstream.get("content-type"));
+  return charset ? `text/plain; charset=${charset}` : "text/plain";
 }
 
 /** 固定文言のエラーにも文書実行を防ぐ共通ヘッダーを付ける。 */
@@ -302,8 +305,12 @@ async function forward(request: Request, method: "GET" | "HEAD" | "POST") {
   if (method === "GET" && range && /^bytes=\d+-\d*$/.test(range)) requestHeaders.Range = range;
   if (method === "POST") {
     const isShitarabaPost = SHITARABA_HOSTS.has(url.hostname.toLowerCase());
-    requestHeaders["Content-Type"] =
-      `application/x-www-form-urlencoded; charset=${isDonguriAuth ? "UTF-8" : isShitarabaPost ? "EUC-JP" : "Shift_JIS"}`;
+    const formType = request.headers.get("content-type") ?? "";
+    const formEncoding = /^application\/x-www-form-urlencoded(?:;|$)/i.test(formType)
+      ? getDeclaredEncoding(formType)
+      : undefined;
+    const charset = isDonguriAuth ? "UTF-8" : isShitarabaPost ? "EUC-JP" : (formEncoding ?? "Shift_JIS");
+    requestHeaders["Content-Type"] = `application/x-www-form-urlencoded; charset=${charset}`;
     if (isDonguriAuth) requestHeaders.Origin = `https://${DONGURI_AUTH_HOST}`;
     const match = url.pathname.match(/^\/bbs\/write\.cgi\/([^/]+)\/(\d+)\/(\d+|new)\/?$/i);
     if (!isDonguriAuth && isShitarabaPost && match) {
@@ -332,7 +339,7 @@ async function forward(request: Request, method: "GET" | "HEAD" | "POST") {
     const contentEncoding = upstream.headers.get("content-encoding");
     const setCookie = upstream.headers.get("set-cookie");
     const location = upstream.headers.get("location");
-    headers.set("Content-Type", getSafeContentType(target));
+    headers.set("Content-Type", getSafeContentType(target, upstream.headers));
     for (const name of ["accept-ranges", "content-range", "etag", "last-modified"]) {
       const value = upstream.headers.get(name);
       if (value) headers.set(name, value);

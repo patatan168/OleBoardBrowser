@@ -30,7 +30,7 @@ export function decodeHtmlEntities(value: string) {
     .replace(/&quot;/gi, '"')
     .replace(/&apos;|&#39;/gi, "'")
     .replace(/&nbsp;/gi, "\u00a0")
-    .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_, hex: string | undefined, decimal: string | undefined) =>
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_, hex: string | undefined, decimal: string | undefined) =>
       toCodePoint(hex, decimal),
     );
 }

@@ -15,6 +15,11 @@ export type ResponseDefaultName =
 const RECEIPT = "★デフォルトの名無しさんを【";
 const RECEIPT_PATTERN = /<hr\s*\/?>\s*★デフォルトの名無しさんを【([^\r\n]*?)】にしたぶい！/giu;
 
+/** 名無し指定に埋め込まれたサーバーの合計表示を、太字タグを判別できる段階で除く。 */
+function formatPuniNameCommand(raw: string) {
+  return formatDatBody(raw.replace(/合計:<b>[0-9]+<\/b>/gu, ""));
+}
+
 /** 板のURLがぷにぷに掲示板の配信元か確認する。 */
 export function isPuniBoardUrl(url: string) {
   return /^https?:\/\/bbs\.punipuni\.eu(?::\d+)?\//iu.test(url);
@@ -37,9 +42,9 @@ export function readPuniThreadDefaultNames(datText: string): ThreadDefaultNameCh
     if (!line.includes(RECEIPT) && (index !== 1 || !line.includes("!774:"))) continue;
     const { body } = splitStandardDatLine(line, line.indexOf("<>"));
     let template: string | undefined;
-    for (const match of body.matchAll(RECEIPT_PATTERN)) template = formatDatBody(match[1]).trim();
+    for (const match of body.matchAll(RECEIPT_PATTERN)) template = formatPuniNameCommand(match[1]).trim();
     if (template === undefined && index === 1) {
-      template = /^\s*!774:([^\n]+)$/mu.exec(formatDatBody(body))?.[1].trim();
+      template = /^\s*!774:([^\n]+)$/mu.exec(formatPuniNameCommand(body))?.[1].trim();
     }
     if (!template) continue;
     const name = template.replace(/!(?:level|ninja|exp|total|puni)/gu, "").trim();

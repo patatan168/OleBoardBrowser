@@ -8,6 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LegacyTextCodecTest {
+  @Test
+  fun preservesAdjacentCp932CharactersAcrossFcBoundary() {
+    val bytes = byteArrayOf(0x81.toByte(), -4, -4, 0x40, -4, -4, 0x8b.toByte(), -4, -4, 0x40)
+    assertEquals("◯髜屈髜", decodeLegacyBytes(bytes, "Shift_JIS"))
+  }
+
   @Test fun preservesBomInsideLaterChunks() {
     val bytes = "\uFEFF本文😀\n".toByteArray(Charsets.UTF_8)
     assertEquals("本文😀\n", decodeDatTextChunk(bytes, "Shift_JIS", false, true).text)

@@ -28,6 +28,7 @@ function verify(bytes, ends) {
     }
     const result = decoder.decodeTo(bytes.length, bytes);
     assert.equal(result, decodeChunk(bytes, false, true).text);
+    assert.equal(decoder.detectedEncoding, decodeChunk(bytes, false, true).utf8 ? "UTF-8" : "Shift_JIS");
     const previousCount = decodedByteCount;
     assert.equal(decoder.decodeTo(bytes.length), result);
     assert.equal(decodedByteCount, previousCount);

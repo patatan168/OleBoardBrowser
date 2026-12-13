@@ -685,14 +685,14 @@ private fun appendNumericEntityOrNull(output: StringBuilder, value: String, star
   val hexadecimal = value.getOrNull(offset)?.equals('x', ignoreCase = true) == true
   if (hexadecimal) offset += 1
   val digitsStart = offset
-  while (offset < value.length && if (hexadecimal) value[offset].isDigit() || value[offset].lowercaseChar() in 'a'..'f' else value[offset].isDigit()) {
+  while (offset < value.length && (value[offset] in '0'..'9' || hexadecimal && value[offset].lowercaseChar() in 'a'..'f')) {
     offset += 1
   }
-  if (offset == digitsStart || value.getOrNull(offset) != ';') return -1
+  if (offset == digitsStart) return -1
   val codePoint = value.substring(digitsStart, offset).toIntOrNull(if (hexadecimal) 16 else 10)
   if (codePoint == null || !Character.isValidCodePoint(codePoint)) output.append('�')
   else output.appendCodePoint(codePoint)
-  return offset + 1
+  return if (value.getOrNull(offset) == ';') offset + 1 else offset
 }
 
 /** 自分レス互換ハッシュ用に時刻のミリ秒だけを除去する。 */

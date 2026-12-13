@@ -6,6 +6,7 @@ import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import { isTrustedHaruhiUrl } from "@/functions/board/haruhi";
+import { toLegacyEncodingSafeText } from "@/functions/common/encodeLegacyText";
 import { openExternalUrl } from "@/functions/common/openExternalUrl";
 import { type BrowserPostCompletion, createBrowserPostController } from "@/functions/post/browserPostController";
 import type { BrowserPostRequest, ExternalBrowserPostRequest } from "@/functions/post/postBbs";
@@ -72,7 +73,7 @@ function submitBrowserPostForm(request: BrowserPostRequest, target: string) {
     const input = document.createElement("input");
     input.type = "hidden";
     input.name = name;
-    input.value = value;
+    input.value = toLegacyEncodingSafeText(value, "Shift_JIS");
     form.appendChild(input);
   }
   document.body.appendChild(form);

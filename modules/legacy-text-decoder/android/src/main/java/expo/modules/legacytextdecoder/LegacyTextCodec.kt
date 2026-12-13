@@ -44,9 +44,13 @@ private fun stripInvalidCp932PlaceholderPairs(bytes: ByteArray): ByteArray {
       readIndex += 2
       continue
     }
-    sanitized[writeIndex] = bytes[readIndex]
-    writeIndex += 1
-    readIndex += 1
+    val lead = bytes[readIndex].toInt() and 0xff
+    sanitized[writeIndex++] = bytes[readIndex++]
+    if ((lead in 0x81..0x9f || lead in 0xe0..0xfc) && readIndex < bytes.size) {
+      val trail = bytes[readIndex].toInt() and 0xff
+      // 末尾FCと次の先頭FCが隣り合っても、文字の境界をまたいで除去しない。
+      if (trail in 0x40..0xfc && trail != 0x7f) sanitized[writeIndex++] = bytes[readIndex++]
+    }
   }
   return sanitized.copyOf(writeIndex)
 }
