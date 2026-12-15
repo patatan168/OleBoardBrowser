@@ -105,6 +105,13 @@ export function toDatUrl(url: string) {
     const parsed = new URL(url);
     const path = parsed.pathname;
 
+    // 旧5chのDATは恒久転送される。転送を追わない取得経路でも現行ホストへ直接要求する。
+    if (/^[a-z0-9-]+\.5ch\.net$/iu.test(parsed.hostname) && !parsed.port && getBbsThreadLocation(parsed)) {
+      parsed.hostname = parsed.hostname.replace(/\.net$/u, ".io");
+      parsed.protocol = "https:";
+      if (path.endsWith(".dat")) return parsed.href;
+    }
+
     const shitarabaRawModeUrl = getShitarabaRawModeUrl(url);
     if (shitarabaRawModeUrl) return shitarabaRawModeUrl;
 

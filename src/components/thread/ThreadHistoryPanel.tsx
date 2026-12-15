@@ -6,11 +6,19 @@ import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { resolveThemeStateSurfaceColor, withColorOpacity } from "@/functions/settings/themeSettings";
 import type { ThreadHistoryEntry } from "@/functions/thread/threadCache";
+import {
+  FAVORITE_COLORS,
+  FAVORITE_LEVELS,
+  type FavoriteLevel,
+  getThreadFavorite,
+} from "@/functions/thread/threadFavorites";
 import { groupThreadHistoryByOpenedAt } from "@/functions/thread/threadHistoryGrouping";
 import { getThreadListHistoryState } from "@/functions/thread/threadListHistory";
 import { ThreadHistoryDeleteConfirmation } from "./ThreadHistoryDeleteConfirmation";
 
 type Props = {
+  ratings: ReadonlyMap<string, FavoriteLevel>;
+  favoriteOrder: boolean;
   entries: readonly ThreadHistoryEntry[];
   latestResponseCounts: ReadonlyMap<string, number>;
   onOpenThread: (entry: ThreadHistoryEntry) => void;
@@ -43,6 +51,8 @@ function HistoryBottomSeparator({ color }: { color: string }) {
  */
 export function ThreadHistoryPanel({
   entries,
+  ratings,
+  favoriteOrder,
   latestResponseCounts,
   onOpenThread,
   onLongPressThread,
@@ -65,7 +75,18 @@ export function ThreadHistoryPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
   const [groupingNow, setGroupingNow] = useState(Date.now);
-  const sections = useMemo(() => groupThreadHistoryByOpenedAt(entries, groupingNow), [entries, groupingNow]);
+  const sections = useMemo(() => {
+    if (!favoriteOrder) return groupThreadHistoryByOpenedAt(entries, groupingNow);
+    const groups = [0, ...FAVORITE_LEVELS].map((level) => ({
+      key: `rating-${level}`,
+      title: level ? "★".repeat(level) : "未登録",
+      data: [] as ThreadHistoryEntry[],
+    }));
+    for (const entry of [...entries].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)) {
+      groups[getThreadFavorite(ratings, entry.url)].data.push(entry);
+    }
+    return groups.reverse().filter((group) => group.data.length);
+  }, [entries, favoriteOrder, groupingNow, ratings]);
   const listItems = useMemo<ThreadHistoryListItem[]>(
     () =>
       sections.flatMap((section) => [
@@ -244,6 +265,7 @@ export function ThreadHistoryPanel({
             );
           }
           const item = listItem.entry;
+          const rating = getThreadFavorite(ratings, item.url);
           const selected = selectedUrls.has(item.url);
           const latestResponseCount = latestResponseCounts.get(item.url);
           const newResponseCount =
@@ -257,7 +279,7 @@ export function ThreadHistoryPanel({
               accessibilityLabel={
                 selectionMode
                   ? `${item.title}を${selected ? "選択解除" : "選択"}`
-                  : `${item.title}${newResponseCount > 0 ? `、新着 ${newResponseCount}件` : ""}を開く。長押しで操作メニューを表示`
+                  : `${item.title}${rating ? `、お気に入り 星${rating}` : ""}${newResponseCount > 0 ? `、新着 ${newResponseCount}件` : ""}を開く。長押しで操作メニューを表示`
               }
               delayLongPress={500}
               onLongPress={() => {
@@ -298,6 +320,9 @@ export function ThreadHistoryPanel({
                   },
               ]}
             >
+              {rating ? (
+                <View pointerEvents="none" style={[styles.marker, { backgroundColor: FAVORITE_COLORS[rating] }]} />
+              ) : null}
               <View style={styles.rowContent}>
                 <Text
                   numberOfLines={2}
@@ -330,26 +355,16 @@ export function ThreadHistoryPanel({
                   >
                     {formatOpenedAt(item.lastOpenedAt)}
                   </Text>
-                  <Text
-                    numberOfLines={1}
-                    accessibilityElementsHidden={newResponseCount <= 0}
-                    importantForAccessibility={newResponseCount > 0 ? "auto" : "no-hide-descendants"}
-                    style={[
-                      styles.newResponseBadge,
-                      isDark && styles.newResponseBadgeDark,
-                      newResponseCount <= 0 && styles.hiddenStatus,
-                    ]}
-                  >
-                    新着 +{newResponseCount}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    accessibilityElementsHidden={!item.hasCache}
-                    importantForAccessibility={item.hasCache ? "auto" : "no-hide-descendants"}
-                    style={[styles.cacheBadge, !item.hasCache && styles.hiddenStatus]}
-                  >
-                    キャッシュあり
-                  </Text>
+                  {newResponseCount > 0 ? (
+                    <Text numberOfLines={1} style={[styles.newResponseBadge, isDark && styles.newResponseBadgeDark]}>
+                      新着 +{newResponseCount}
+                    </Text>
+                  ) : null}
+                  {item.hasCache ? (
+                    <Text numberOfLines={1} style={styles.cacheBadge}>
+                      キャッシュあり
+                    </Text>
+                  ) : null}
                 </View>
               </View>
               <View style={styles.rowAction}>
@@ -447,6 +462,7 @@ const styles = StyleSheet.create({
   },
   pressed: { backgroundColor: "#e2e8f0" },
   pressedDark: { backgroundColor: "#252c38" },
+  marker: { position: "absolute", left: 0, top: 0, bottom: 0, width: 4 },
   rowContent: { flex: 1, minWidth: 0, gap: 1 },
   checkbox: {
     width: 24,
@@ -463,7 +479,6 @@ const styles = StyleSheet.create({
   // 補足情報とバッジは一行に収め、バッジがない場合も同じ行高を保つ。
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   meta: { flexShrink: 1, minWidth: 0, paddingVertical: 2, color: "#64748b", fontSize: 11, lineHeight: 16 },
-  hiddenStatus: { display: "none" },
   rowAction: { width: 24, alignItems: "center", justifyContent: "center" },
   cacheBadge: {
     flexShrink: 1,

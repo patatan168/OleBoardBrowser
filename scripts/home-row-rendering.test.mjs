@@ -34,9 +34,16 @@ function createRenderer(name) {
   };
   const modules = {
     "@/functions/board/boardVirtualizedList": boardLayout,
+    "@/functions/thread/threadFavorites": { FAVORITE_COLORS: { 1: "#a855d4", 5: "#e33939" } },
     react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "react-native": { Pressable: "Pressable", Text: "Text", View: "View", StyleSheet: { create: (x) => x } },
+    "react-native": {
+      Platform: { OS: "android" },
+      Pressable: "Pressable",
+      Text: "Text",
+      View: "View",
+      StyleSheet: { create: (x) => x },
+    },
     "@/components/common/SearchHighlightedText": {
       renderSearchHighlightedText: ({ text, query }) => `${text}:${query}`,
     },
@@ -99,6 +106,14 @@ for (const name of ["BoardRow", "Row"]) {
     moved.props.onLayout();
     assert.equal(pressed, 1);
     assert.equal(laidOut, 1);
+    if (name === "Row") {
+      // 座標の更新で再利用する行も、星だけ変わったら左端の色を更新する。
+      const marker = (rating) =>
+        renderer.render({ ...props, rating }).props.children.props.children.at(-1).props.children[0];
+      assert.equal(marker(1).props.style[1].backgroundColor, "#a855d4");
+      assert.equal(marker(5).props.style[1].backgroundColor, "#e33939");
+      assert.equal(marker(0), undefined);
+    }
     for (const change of [
       { searchQuery: "query" },
       { visited: true },

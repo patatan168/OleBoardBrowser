@@ -15,6 +15,7 @@ function fixture() {
     "react-native": {
       ActivityIndicator: "ActivityIndicator",
       Modal: "Modal",
+      Platform: { OS: "android" },
       Pressable: "Pressable",
       ScrollView: "ScrollView",
       Text: "Text",
@@ -27,6 +28,7 @@ function fixture() {
   });
   const props = {
     thread: { title: "Fixture", url: "https://example.test/test/read.cgi/news/1760000010/", responseCount: 4 },
+    onRate: (level) => calls.push(level),
     onClose: () => calls.push("close"),
     onDeleteHistory: () => calls.push("delete"),
     onMoveToArchive: () => calls.push("archive"),
@@ -39,6 +41,8 @@ function fixture() {
       const rendered = confirmation ? [modal, confirmation.type(confirmation.props)] : modal;
       return {
         close: modal.props.onRequestClose,
+        drag: nodes(rendered).find((node) => node.props.onResponderGrant)?.props,
+        litStars: nodes(rendered).filter((node) => node.type === "Text" && node.props.children === "★").length,
         button: (title) =>
           nodes(rendered).find(
             (node) =>
@@ -83,4 +87,24 @@ test("DATを指すスレッドでも、選んだ形式で閲覧URLをコピー�
   menu.render({ thread }).button("スレッドのURLだけコピー").onPress();
   menu.render({ thread }).button("スレッドタイトルとURLをコピー").onPress();
   assert.deepEqual(menu.calls, [url, "close", `${thread.title}\n${url}`, "close"]);
+});
+
+test("横ドラッグは点灯を即時更新し、左端で解除、割り込みで元の評価に戻す", () => {
+  const menu = fixture();
+  const open = () => menu.render({ rating: 2 });
+  const event = (pageX) => ({ nativeEvent: { locationX: 22, pageX } });
+  const drag = open().drag;
+  drag.onResponderGrant(event(122));
+  assert.equal(open().litStars, 1);
+  drag.onResponderMove(event(315));
+  assert.equal(open().litStars, 5);
+  drag.onResponderMove(event(99));
+  assert.equal(open().litStars, 0);
+  drag.onResponderTerminate();
+  assert.equal(open().litStars, 2);
+  drag.onResponderRelease(event(99));
+  assert.deepEqual(menu.calls, []);
+  drag.onResponderGrant(event(122));
+  drag.onResponderRelease(event(99));
+  assert.deepEqual(menu.calls, [0]);
 });

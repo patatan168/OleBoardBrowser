@@ -50,6 +50,20 @@ export function createFetchDatFixture(fetchResponse, dependencyOverrides = {}) {
   return { ...module, calls };
 }
 const threadUrl = "https://rio2016.5ch.io/test/read.cgi/jasmine/1624540015/";
+test("旧5chの閲覧URLとDAT直リンクは現行ホストから本文を取得する", async () => {
+  const f = createFetchDatFixture(() => new Response("名前<><>日時<>本文<>題名\n"));
+  for (const url of [
+    "http://egg.5ch.net/test/read.cgi/mobile/9240230711/12",
+    "https://egg.5ch.net/mobile/dat/9240230711.dat",
+  ]) {
+    const result = await f.fetchDatUpdate(url, 0);
+    assert.equal(f.calls.at(-1).url, "https://egg.5ch.io/mobile/dat/9240230711.dat");
+    assert.match(result.datText, /本文/u);
+  }
+  const external = "https://egg.5ch.net.example/mobile/dat/9240230711.dat";
+  assert.equal(f.toDatUrl(external), external);
+});
+
 test("レス番号差分は圧縮を許可し、新着本文だけを追記する", async () => {
   for (const [moduleName, functionName] of [
     ["shitaraba", "getShitarabaRawModeUrl"],

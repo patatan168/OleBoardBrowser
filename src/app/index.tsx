@@ -30,6 +30,7 @@ import { useHomeStoredSettings } from "@/components/home/useHomeStoredSettings";
 import { useHomeThreadListActions } from "@/components/home/useHomeThreadListActions";
 import { useHomeThreadNavigation } from "@/components/home/useHomeThreadNavigation";
 import { useHomeWordMarkers } from "@/components/home/useHomeWordMarkers";
+import { useThreadFavorites } from "@/components/home/useThreadFavorites";
 import { useThreadHistoryRefresh } from "@/components/home/useThreadHistoryRefresh";
 import { useHistorySwipe } from "@/components/navigation/useHistorySwipe";
 import { NgRuleManager } from "@/components/ng/NgRuleManager";
@@ -54,6 +55,7 @@ import type { SettingsBackupSnapshot } from "@/functions/settings/settingsBackup
 import type { BbsSource } from "@/functions/source/sourceStorage";
 import type { Thread } from "@/functions/thread/fetchThreads";
 import type { ThreadHistoryEntry } from "@/functions/thread/threadCache";
+import { getThreadFavorite } from "@/functions/thread/threadFavorites";
 import { setThreadLayoutTraceEnabled } from "@/functions/thread/threadLayoutTrace";
 import { shouldEnableThreadLayoutTrace } from "@/functions/thread/threadLayoutTracePolicy";
 import { resolveThreadPresentationLayers } from "@/functions/thread/threadPresentationLayers";
@@ -65,6 +67,7 @@ import { resolveThreadPresentationLayers } from "@/functions/thread/threadPresen
 export default function HomeScreen() {
   const tutorialBlockingSetup = useTutorialBlockingSetup();
   const { dismissError, error, errorSummary, reportError } = useTransientErrorState();
+  const favorites = useThreadFavorites(reportError);
   const { replaceThemeSettings } = useAppThemeSettings();
   const {
     mediaSettings,
@@ -600,6 +603,11 @@ export default function HomeScreen() {
     <ThreadListActionMenu
       key={`thread-action:${threadActionTarget?.url ?? "closed"}`}
       thread={active ? threadActionTarget : null}
+      rating={threadActionTarget ? getThreadFavorite(favorites.ratings, threadActionTarget.url) : 0}
+      onRate={(level) => {
+        if (threadActionTarget) favorites.setRating(threadActionTarget.url, level);
+        setThreadActionTarget(null);
+      }}
       hasHistory={threadActionHasHistory}
       busy={threadActionBusy}
       onMoveToArchive={() => void moveThreadToArchive()}
@@ -759,6 +767,9 @@ export default function HomeScreen() {
             : board
               ? () => setBoardScreenActionMenuVisible(true)
               : undefined,
+          sortToggle: isHistoryListView
+            ? { favoriteOrder: favorites.favoriteOrder, onChange: favorites.setFavoriteOrder }
+            : undefined,
           actionText: isHistoryListView ? (historySelectionMode ? "完了" : "選択削除") : undefined,
           actionDestructive: isHistoryListView && !historySelectionMode,
           onBack: !isHistoryListView && board ? goBackToBoard : undefined,
@@ -799,6 +810,7 @@ export default function HomeScreen() {
           query,
           refreshing,
           searchOrMode,
+          ratings: favorites.ratings,
           threadHistoryByUrl,
           backgroundDatTargetThreadUrls,
           threadMomentumNow,
@@ -815,6 +827,8 @@ export default function HomeScreen() {
           onUpdateThreadSortMode: updateThreadSortMode,
         }}
         history={{
+          ratings: favorites.ratings,
+          favoriteOrder: favorites.favoriteOrder,
           entries: threadHistory,
           latestResponseCounts: threadHistoryLatestResponseCounts,
           onOpenThread: openHistoryThread,

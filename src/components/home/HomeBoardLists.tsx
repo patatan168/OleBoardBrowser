@@ -2,6 +2,7 @@
 import { memo, useCallback, useMemo, useRef } from "react";
 import {
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   type StyleProp,
   StyleSheet,
@@ -28,6 +29,7 @@ import {
 } from "@/functions/settings/themeSettings";
 import type { Thread } from "@/functions/thread/fetchThreads";
 import type { ThreadHistoryEntry } from "@/functions/thread/threadCache";
+import { FAVORITE_COLORS, type FavoriteLevel, getThreadFavorite } from "@/functions/thread/threadFavorites";
 import { getThreadListHistoryState } from "@/functions/thread/threadListHistory";
 import type { ThreadSortMode } from "@/functions/thread/threadListPreferences";
 import { formatThreadMomentum, getThreadMomentum } from "@/functions/thread/threadMomentum";
@@ -48,6 +50,8 @@ type HomeRowTheme = Readonly<{
   searchHighlightColor: string;
 }>;
 
+const EMPTY_RATINGS: ReadonlyMap<string, FavoriteLevel> = new Map();
+
 type Props = {
   activeSource: { id: string } | null;
   board: Board | null;
@@ -61,6 +65,7 @@ type Props = {
   query: string;
   refreshing: boolean;
   searchOrMode: boolean;
+  ratings?: ReadonlyMap<string, FavoriteLevel>;
   threadHistoryByUrl: ReadonlyMap<string, ThreadHistoryEntry>;
   backgroundDatTargetThreadUrls: ReadonlySet<string>;
   threadMomentumNow: number;
@@ -111,6 +116,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
   query,
   refreshing,
   searchOrMode,
+  ratings = EMPTY_RATINGS,
   threadHistoryByUrl,
   backgroundDatTargetThreadUrls,
   threadMomentumNow,
@@ -389,6 +395,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
                   metric={`勢い ${formatThreadMomentum(getThreadMomentum(item, threadMomentumNow))}`}
                   detail={`${item.responseCount} レス`}
                   badge={historyState.newResponseCount > 0 ? `新着 +${historyState.newResponseCount}` : undefined}
+                  rating={getThreadFavorite(ratings, item.url)}
                   backgroundDatTarget={backgroundDatTargetThreadUrls.has(item.url)}
                   visited={historyState.visited}
                   onPress={() => onOpenThread(item)}
@@ -532,6 +539,7 @@ function Row({
   metric,
   detail,
   badge,
+  rating = 0,
   backgroundDatTarget = false,
   visited = false,
   onPress,
@@ -546,6 +554,7 @@ function Row({
   metric?: string;
   detail?: string;
   badge?: string;
+  rating?: FavoriteLevel | 0;
   backgroundDatTarget?: boolean;
   visited?: boolean;
   onPress: () => void;
@@ -556,6 +565,13 @@ function Row({
   onLayout?: (event: LayoutChangeEvent) => void;
   cellStyle: StyleProp<ViewStyle>;
 }) {
+  const markerColor = rating
+    ? FAVORITE_COLORS[rating]
+    : backgroundDatTarget
+      ? (rowTheme.isDark ? styles.backgroundDatTargetRowDark : styles.backgroundDatTargetRow).borderLeftColor
+      : visited
+        ? styles.visitedRow.borderLeftColor
+        : undefined;
   const press = useHomeRowPress(onPress, onLongPress);
   // 座標や配置通知だけの更新では、文字と装飾の要素を再生成しない。
   const content = useMemo(
@@ -581,21 +597,22 @@ function Row({
           {metric || detail || badge || backgroundDatTarget ? (
             <View style={styles.rowMeta}>
               {metric && (
-                <View style={styles.metaTextContainer}>
-                  <Text numberOfLines={1} style={[styles.metric, rowTheme.isDark && styles.metricDark]}>
-                    {metric}
-                  </Text>
-                </View>
+                <Text numberOfLines={1} style={[styles.metaText, styles.metric, rowTheme.isDark && styles.metricDark]}>
+                  {metric}
+                </Text>
               )}
               {detail && (
-                <View style={styles.metaTextContainer}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.detail, rowTheme.isDark && styles.secondaryTextDark, rowTheme.secondaryTextStyle]}
-                  >
-                    {detail}
-                  </Text>
-                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.metaText,
+                    styles.detail,
+                    rowTheme.isDark && styles.secondaryTextDark,
+                    rowTheme.secondaryTextStyle,
+                  ]}
+                >
+                  {detail}
+                </Text>
               )}
               {backgroundDatTarget ? (
                 <View style={[styles.backgroundDatTargetBadge, rowTheme.isDark && styles.backgroundDatTargetBadgeDark]}>
@@ -624,9 +641,20 @@ function Row({
           ) : null}
         </View>
         <Text style={[styles.chevron, rowTheme.secondaryTextStyle]}>›</Text>
+        {Platform.OS === "android" && (
+          <>
+            {markerColor && (
+              <View pointerEvents="none" style={[styles.androidThreadMarker, { backgroundColor: markerColor }]} />
+            )}
+            <View
+              pointerEvents="none"
+              style={[styles.androidRowSeparator, rowTheme.isDark && styles.androidRowSeparatorDark]}
+            />
+          </>
+        )}
       </>
     ),
-    [label, metric, detail, badge, backgroundDatTarget, visited, searchQuery, searchOrMode, rowTheme],
+    [label, metric, detail, badge, markerColor, backgroundDatTarget, visited, searchQuery, searchOrMode, rowTheme],
   );
   return (
     <Pressable
@@ -635,6 +663,7 @@ function Row({
         metric,
         detail,
         badge,
+        rating ? `お気に入り 星${rating}` : undefined,
         backgroundDatTarget ? "バックグラウンド自動取得対象" : undefined,
       ]
         .filter(Boolean)
@@ -654,6 +683,7 @@ function Row({
         backgroundDatTarget && styles.backgroundDatTargetRow,
         rowTheme.isDark && backgroundDatTarget && styles.backgroundDatTargetRowDark,
         backgroundDatTarget && rowTheme.backgroundDatTargetSurfaceStyle,
+        Platform.OS === "android" ? styles.androidThreadRow : rating ? { borderLeftColor: markerColor } : undefined,
         pressed && styles.pressed,
         rowTheme.isDark && pressed && styles.pressedDark,
         pressed && rowTheme.pressedSurfaceStyle,
@@ -761,6 +791,23 @@ export const homeStyles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: "#cbd5e1",
   },
+  // Androidでは幅が異なる左右・下の枠線を別々の矩形として描き、文字の位置と行高を保つ。
+  androidThreadRow: {
+    borderLeftWidth: 0,
+    borderBottomWidth: 0,
+    paddingLeft: 20,
+    paddingBottom: StyleSheet.hairlineWidth,
+  },
+  androidThreadMarker: { position: "absolute", left: 0, top: 0, bottom: 0, width: 4 },
+  androidRowSeparator: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#cbd5e1",
+  },
+  androidRowSeparatorDark: { backgroundColor: "#303846" },
   boardRow: {
     minHeight: 52,
     flexDirection: "row",
@@ -805,7 +852,7 @@ export const homeStyles = StyleSheet.create({
   visitedRowLabel: { color: "#1e3a8a", fontWeight: "700" },
   visitedThreadRowLabel: { color: "#1e3a8a" },
   visitedRowLabelDark: { color: "#bfdbfe" },
-  metaTextContainer: { flexShrink: 1, minWidth: 0, paddingVertical: THREAD_LIST_ROW_LAYOUT.metaPaddingVertical },
+  metaText: { flexShrink: 1, minWidth: 0, marginVertical: THREAD_LIST_ROW_LAYOUT.metaPaddingVertical },
   metric: {
     color: "#c2410c",
     fontSize: 12,

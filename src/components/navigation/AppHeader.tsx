@@ -1,7 +1,7 @@
 /** 閲覧画面のタイトルと、向きに応じた押下領域を持つ操作ボタンを表示する。 */
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { Circle, Line } from "react-native-svg";
+import { Circle, Line, Path } from "react-native-svg";
 import { DecorativeSvg } from "@/components/common/DecorativeSvg";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { useAppTheme, useAppThemeSettings } from "@/components/theme/AppThemeProvider";
@@ -18,6 +18,7 @@ type Props = {
   menuEnabled?: boolean;
   onToggleSearch: () => void;
   onOpenActions?: () => void;
+  sortToggle?: { favoriteOrder: boolean; onChange: (favoriteOrder: boolean) => void };
   actionText?: string;
   actionDestructive?: boolean;
   onBack?: () => void;
@@ -59,6 +60,7 @@ export function AppHeader({
   menuEnabled = true,
   onToggleSearch,
   onOpenActions,
+  sortToggle,
   actionText,
   actionDestructive = false,
   onBack,
@@ -209,7 +211,13 @@ export function AppHeader({
           </Text>
         </Pressable>
       )}
-      <View style={[styles.titleArea, useNaturalTitleLineHeight && styles.fullHeightTitleArea]}>
+      <View
+        style={[
+          styles.titleArea,
+          sortToggle && styles.fitTitle,
+          useNaturalTitleLineHeight && styles.fullHeightTitleArea,
+        ]}
+      >
         {/* WebではonTextLayoutが発火しないため、計測用テキストの高さを行数へ換算する。 */}
         {(useNaturalTitleLineHeight ? ANDROID_TITLE_MEASUREMENT_SIZES : TITLE_MEASUREMENT_SIZES).map((size) => (
           <Text
@@ -261,6 +269,7 @@ export function AppHeader({
           numberOfLines={titleLineLimit}
           style={[
             styles.title,
+            sortToggle && styles.fitTitleText,
             useNaturalTitleLineHeight && styles.titleFontPadding,
             {
               fontSize: titleFontSizes[titleSize],
@@ -274,6 +283,50 @@ export function AppHeader({
           {title}
         </Animated.Text>
       </View>
+      {sortToggle ? (
+        <View style={styles.sortArea}>
+          <View style={[styles.sortTrack, { backgroundColor: withColorOpacity(palette.text, 0.09) }]}>
+            {([false, true] as const).map((favoriteOrder) => {
+              const selected = favoriteOrder === sortToggle.favoriteOrder;
+              const label = favoriteOrder ? "お気に入り順" : "時刻順";
+              const color = selected ? palette.surface : palette.text;
+              return (
+                <Pressable
+                  key={label}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected }}
+                  aria-pressed={selected}
+                  hitSlop={{ top: 6, bottom: 6 }}
+                  onPress={() => sortToggle.onChange(favoriteOrder)}
+                  style={({ pressed }) => [
+                    styles.sortSegment,
+                    selected && { backgroundColor: palette.text },
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <DecorativeSvg width={18} height={18} viewBox="0 0 24 24">
+                    {favoriteOrder ? (
+                      <Path
+                        d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9Z"
+                        stroke={color}
+                        fill={selected ? color : "none"}
+                        strokeWidth={1.8}
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <>
+                        <Circle cx={12} cy={12} r={9} fill="none" stroke={color} strokeWidth={1.8} />
+                        <Path d="M12 6.5v6l4 2" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+                      </>
+                    )}
+                  </DecorativeSvg>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
       {searchEnabled ? (
         <Pressable
           accessibilityRole="button"
@@ -370,6 +423,19 @@ const styles = StyleSheet.create({
   backButton: { width: 32, height: 44, alignItems: "center", justifyContent: "center" },
   back: { fontSize: 32, color: "#2563eb" },
   titleArea: { flex: 1, minWidth: 0, height: 48, justifyContent: "center" },
+  fitTitle: { flex: 0, flexBasis: "auto", flexShrink: 1 },
+  fitTitleText: { width: "auto" },
+  sortArea: { flex: 1, alignItems: "center", justifyContent: "center" },
+  sortTrack: { width: "100%", maxWidth: 94, flexDirection: "row", alignItems: "center", padding: 3, borderRadius: 18 },
+  sortSegment: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 2,
+  },
   fullHeightTitleArea: { height: undefined, alignSelf: "stretch" },
   title: {
     width: "100%",

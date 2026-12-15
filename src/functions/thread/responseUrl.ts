@@ -93,7 +93,7 @@ export function getOrCreateKnownBoardUrlSet(boardUrls: readonly string[]): Reado
 }
 
 /** 掲示板URLからアプリ内で開く板またはスレッドの遷移先を取得する。 */
-function getBulletinBoardLocation(url: URL, knownBoardUrls: ReadonlySet<string>) {
+function getBulletinBoardLocation(url: URL, knownBoardUrls?: ReadonlySet<string>) {
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
   const path = url.pathname;
   const eddistThreadLocation = getEddistThreadLocation(url);
@@ -127,7 +127,7 @@ function getBulletinBoardLocation(url: URL, knownBoardUrls: ReadonlySet<string>)
   const thread = getBbsThreadLocation(url);
   if (thread) return { type: "thread" as const, ...thread };
 
-  if (knownBoardUrls.size === 0) return null;
+  if (!knownBoardUrls?.size) return null;
   const normalizedUrl = clearBoardUrlSuffix(url);
   if (knownBoardUrls.has(normalizedUrl.replace(/^http:/u, "https:"))) {
     return { type: "board" as const, boardUrl: normalizedUrl };
@@ -160,7 +160,7 @@ function getBulletinBoardDestination(url: URL, knownBoardUrls: ReadonlySet<strin
 export function getThreadViewUrl(rawUrl: string) {
   try {
     const targetUrl = normalizeIncompleteHttpUrl(rawUrl);
-    const destination = getBulletinBoardDestination(new URL(targetUrl), new Set());
+    const destination = getBulletinBoardLocation(new URL(targetUrl));
     return destination?.type === "thread" ? destination.threadUrl : rawUrl;
   } catch {
     return rawUrl;

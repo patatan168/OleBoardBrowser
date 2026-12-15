@@ -61,13 +61,15 @@ export function readCgiHtmlToDat(html: string): string {
     if (Number(start[1]) !== index + 1) throw new Error("閲覧ページのレス番号が連続していません");
     const post = html.slice(start.index, starts[index + 1]?.index);
     const name = getElementContent(post, "span", "postusername");
-    const date = getElementContent(post, "span", "date");
-    const uid = getElementContent(post, "span", "uid");
+    const date = getElementContent(post, "time", "date") ?? getElementContent(post, "span", "date");
+    const uid = getElementContent(post, "button", "uid") ?? getElementContent(post, "span", "uid") ?? "";
+    // 閲覧ページがIDに添えるスレ内投稿数は、DATの識別子から除く。
+    const datUid = stripTags(uid.replace(/<span\b[^>]*\bclass=["']uid-count["'][^>]*>[\s\S]*?<\/span>/giu, ""));
     const body = getElementContent(post, "div", "post-content");
     if (name === null || date === null || body === null) throw new Error("閲覧ページのレス形式を認識できません");
     // 名前の太字境界はワッチョイ判定に必要なため残す。
     const datName = name.replace(/<\/?(?!b\b)[a-z][^>]*>/giu, "");
-    return [datName, getMail(name), `${stripTags(date)} ${stripTags(uid ?? "")}`.trim(), body, index === 0 ? title : ""]
+    return [datName, getMail(name), `${stripTags(date)} ${datUid}`.trim(), body, index === 0 ? title : ""]
       .map((field) => field.replace(/<>/gu, "&lt;&gt;").replace(/[\r\n]+/gu, " "))
       .join("<>");
   });

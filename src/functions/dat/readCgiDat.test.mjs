@@ -27,6 +27,15 @@ test("閲覧HTMLをタイトル・識別子・メール・入れ子の本文を�
   assert.match(lines[0], /<div>内側<\/div>末尾/u);
   assert.equal(lines[1].split("<>")[1], "sage");
 });
+test("time形式の日時とボタン内のIDを読み、表示用の投稿数を除く", () => {
+  const html = htmlFixture
+    .replace(/<span class="date">([^<]+)<\/span>/u, '<time class="date">$1</time>')
+    .replace(
+      '<span class="uid">ID:abc</span>',
+      '<button class="uid">ID:abc<span class="uid-count"> [2]</span></button>',
+    );
+  assert.equal(readCgiHtmlToDat(html), readCgiHtmlToDat(htmlFixture));
+});
 test("エラーページ・欠落レス・途中で切れた本文を保存しない", () => {
   for (const html of ["<h1>Just a moment</h1>", htmlFixture.replace('id="2"', 'id="3"'), htmlFixture.slice(0, -12)])
     assert.throws(() => readCgiHtmlToDat(html));
