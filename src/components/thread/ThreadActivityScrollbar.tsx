@@ -37,6 +37,7 @@ import Reanimated, {
   withTiming,
 } from "react-native-reanimated";
 import { createSynchronizable, scheduleOnUI } from "react-native-worklets";
+import { getScrollbarThumbStyle, ScrollbarVisibleRange } from "@/components/common/ScrollbarThumb";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import type { ThreadScrollbarSide } from "@/functions/settings/interactionSettings";
 import type { ThreadActivityBin } from "@/functions/thread/threadActivity";
@@ -245,6 +246,8 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
     // nullの間はJavaScript側に配信待ちの要求が一つある。
     const nativeSampledThumbTop = useSharedValue<number | null>(0);
     const [trackSize, setTrackSize] = useState({ width: 0, height: 0 });
+    const [rangeHeight, setRangeHeight] = useState<number | null>(null);
+    const rangeHeightRef = useRef<number | null>(null);
     const [markerThumbHeight, setMarkerThumbHeight] = useState(MIN_THUMB_VISUAL_HEIGHT);
     const [resolvedThumbPositionKey, setResolvedThumbPositionKey] = useState<string | null>(null);
     const resolvedThumbPositionKeyRef = useRef<string | null>(null);
@@ -268,6 +271,15 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
           metricsRef.current.viewportHeight,
           trackHeight,
         );
+        const proportionalHeight = (metricsRef.current.viewportHeight / metricsRef.current.contentHeight) * trackHeight;
+        const range =
+          measuredThumbHeight <= MIN_THUMB_VISUAL_HEIGHT && proportionalHeight < measuredThumbHeight
+            ? PixelRatio.roundToNearestPixel(proportionalHeight)
+            : null;
+        if (rangeHeightRef.current !== range) {
+          rangeHeightRef.current = range;
+          setRangeHeight(range);
+        }
         const heightChanged = Math.abs(thumbHeightRef.current - measuredThumbHeight) > 0.5;
         const nextThumbHeight = heightChanged ? measuredThumbHeight : thumbHeightRef.current;
         const maximumTravel = Math.max(0, trackHeight - nextThumbHeight);
@@ -992,7 +1004,12 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       [updateThumb],
     );
 
-    const thumbStyle = [styles.thumb, isDark && styles.thumbDark, { height: markerThumbHeight }];
+    const visibleRange = rangeHeight !== null && <ScrollbarVisibleRange height={rangeHeight} isDark={isDark} />;
+    const thumbStyle = [
+      styles.thumb,
+      getScrollbarThumbStyle(isDark, rangeHeight !== null),
+      { height: markerThumbHeight },
+    ];
 
     return (
       <View
@@ -1051,10 +1068,12 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
                 finishNativeThumbDrag(event.nativeEvent.top, true);
               }}
               style={thumbStyle}
-            />
+            >
+              {visibleRange}
+            </AndroidThreadThumb>
           ) : (
             <GestureDetector gesture={nativeThumbGesture}>
-              <Reanimated.View style={[thumbStyle, nativeThumbStyle]} />
+              <Reanimated.View style={[thumbStyle, nativeThumbStyle]}>{visibleRange}</Reanimated.View>
             </GestureDetector>
           ))}
       </View>
@@ -1083,10 +1102,5 @@ const styles = StyleSheet.create({
     right: 1,
     left: 1,
     minHeight: MIN_THUMB_VISUAL_HEIGHT,
-    borderWidth: 2,
-    borderColor: "#1d4ed8",
-    borderRadius: 8,
-    backgroundColor: "rgba(59, 130, 246, 0.32)",
   },
-  thumbDark: { borderColor: "#557fad", backgroundColor: "rgba(85, 127, 173, 0.28)" },
 });

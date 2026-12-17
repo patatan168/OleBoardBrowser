@@ -19,6 +19,7 @@ import Reanimated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
+import { getScrollbarThumbStyle, ScrollbarVisibleRange } from "@/components/common/ScrollbarThumb";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { IgnoreHistorySwipeContext, WEB_HISTORY_SWIPE_SCROLL_STYLE } from "@/components/navigation/useHistorySwipe";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
@@ -1041,6 +1042,8 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
         </Reanimated.ScrollView>
       </View>
     );
+  const visibleRangeHeight = layout.totalHeight > 0 ? (viewportHeight * viewportHeight) / layout.totalHeight : 0;
+  const expandedThumb = visibleRangeHeight < scrollbar.thumbHeight;
   const scrollbarTrack = scrollbarSettings.threadScrollbarEnabled ? (
     <GestureDetector gesture={nativeScrollbarGesture}>
       <View
@@ -1052,8 +1055,15 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
       >
         {scrollbar.visible ? (
           <Reanimated.View
-            style={[styles.thumb, isDark && styles.thumbDark, { height: scrollbar.thumbHeight }, nativeThumbStyle]}
-          />
+            style={[
+              styles.thumb,
+              getScrollbarThumbStyle(isDark, expandedThumb),
+              { height: scrollbar.thumbHeight },
+              nativeThumbStyle,
+            ]}
+          >
+            {expandedThumb && <ScrollbarVisibleRange height={visibleRangeHeight} isDark={isDark} />}
+          </Reanimated.View>
         ) : null}
       </View>
     </GestureDetector>
@@ -1091,10 +1101,5 @@ const styles = StyleSheet.create({
     right: 2,
     left: 2,
     minHeight: 24,
-    borderWidth: 2,
-    borderColor: "#1d4ed8",
-    borderRadius: 8,
-    backgroundColor: "rgba(59, 130, 246, 0.32)",
   },
-  thumbDark: { borderColor: "#557fad", backgroundColor: "rgba(85, 127, 173, 0.28)" },
 });
