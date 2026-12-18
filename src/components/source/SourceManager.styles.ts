@@ -14,7 +14,8 @@ export const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: "#f8fafc",
   },
-  title: { flex: 1, minWidth: 0, color: "#111827", fontSize: 22, fontWeight: "600" },
+  headerHeading: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
+  title: { flexShrink: 1, minWidth: 0, color: "#111827", fontSize: 22, fontWeight: "600" },
   headerDark: { backgroundColor: "#0b0f16", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#303846" },
   primaryTextDark: { color: "#f1f5f9" },
   secondaryTextDark: { color: "#a8b3c4" },
@@ -147,7 +148,7 @@ export const styles = StyleSheet.create({
   delete: { color: "#dc2626" },
   empty: { marginTop: 40, padding: 20, textAlign: "center", color: "#64748b" },
   editor: { padding: 16, gap: 12, backgroundColor: "#fff", borderTopWidth: 1, borderTopColor: "#cbd5e1" },
-  formScreen: { flex: 1, padding: 20, gap: 10, backgroundColor: "#fff" },
+  formScreen: { flexGrow: 1, padding: 20, gap: 10, backgroundColor: "#fff" },
   setupDescription: { marginBottom: 8, color: "#475569", fontSize: 14, lineHeight: 21 },
   restoreButton: {
     minHeight: 46,

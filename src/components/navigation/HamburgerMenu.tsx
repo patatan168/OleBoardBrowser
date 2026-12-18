@@ -1,4 +1,5 @@
 /** 設定や履歴などへ移動する、左側のメニューを表示する。 */
+
 import { StatusBar } from "expo-status-bar";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -66,7 +67,7 @@ export function HamburgerMenu({
     { title: "DATアーカイブ", onPress: onOpenArchives },
     { title: "免責事項", onPress: onOpenDisclaimer },
     { title: "ライセンス", onPress: onOpenLicenses },
-    { title: "利用ルール・データ", onPress: onOpenUserPolicy },
+    { title: "利用ルール・データ・報告", onPress: onOpenUserPolicy },
     {
       title: "チュートリアル",
       onPress: () => {

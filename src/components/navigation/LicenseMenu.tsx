@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { FullScreenModal } from "@/components/common/FullScreenModal";
 import { SearchOrModeToggle } from "@/components/common/SearchOrMode";
+import { POLICY_PAGES, PolicyPageView } from "@/components/policy/PolicyPageView";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
@@ -37,6 +38,7 @@ function getSearchText(item: ThirdPartyLicenseEntry) {
  */
 export function LicenseMenu({ visible, onClose }: Props) {
   const { isDark } = useAppTheme();
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const [query, setQuery] = useState("");
   const [searchOrMode, setSearchOrMode] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<ThirdPartyLicenseEntry | null>(null);
@@ -75,6 +77,7 @@ export function LicenseMenu({ visible, onClose }: Props) {
 
   useEffect(() => {
     if (visible) return;
+    setShowPrivacy(false);
     setQuery("");
     setSelectedEntry(null);
     setLinkError(null);
@@ -82,6 +85,10 @@ export function LicenseMenu({ visible, onClose }: Props) {
 
   /** Androidの戻る操作では、詳細から一覧へ一段ずつ戻る。 */
   const handleRequestClose = () => {
+    if (showPrivacy) {
+      setShowPrivacy(false);
+      return;
+    }
     if (selectedEntry) {
       setSelectedEntry(null);
       setLinkError(null);
@@ -104,13 +111,15 @@ export function LicenseMenu({ visible, onClose }: Props) {
   return (
     <FullScreenModal
       visible={visible}
-      title={selectedEntry ? selectedEntry.name : "ライセンス"}
-      closeLabel="ライセンスを閉じる"
-      onClose={onClose}
+      title={showPrivacy ? POLICY_PAGES.privacy.title : (selectedEntry?.name ?? "ライセンス")}
+      closeLabel={showPrivacy ? "ライセンス一覧へ戻る" : "ライセンスを閉じる"}
+      onClose={showPrivacy ? handleRequestClose : onClose}
       onRequestClose={handleRequestClose}
       showClosePressedState={false}
     >
-      {selectedEntry ? (
+      {showPrivacy ? (
+        <PolicyPageView page={POLICY_PAGES.privacy} />
+      ) : selectedEntry ? (
         <ScrollView contentContainerStyle={styles.detailContent}>
           <Pressable accessibilityRole="button" onPress={handleRequestClose} style={styles.listBackButton}>
             <Text style={[styles.listBackText, isDark && styles.linkTextDark]}>‹ ライセンス一覧へ戻る</Text>
@@ -158,6 +167,13 @@ export function LicenseMenu({ visible, onClose }: Props) {
                   onPress={() => setSelectedEntry(appLicense)}
                 >
                   <Text style={[styles.listBackText, isDark && styles.linkTextDark]}>GPL第3版の全文を読む</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.listBackButton}
+                  onPress={() => setShowPrivacy(true)}
+                >
+                  <Text style={[styles.listBackText, isDark && styles.linkTextDark]}>{POLICY_PAGES.privacy.title}</Text>
                 </Pressable>
               </View>
               <Text style={[styles.sectionTitle, isDark && styles.primaryTextDark]}>第三者ライセンス</Text>

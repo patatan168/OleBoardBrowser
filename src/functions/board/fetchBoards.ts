@@ -14,6 +14,11 @@ export type Board = {
   url: string;
 };
 
+export const FEEDBACK_BOARD: Board = {
+  name: "Ole Board Browser 要望・テスト板",
+  url: "https://oimo.bbs.patatan.com/ole_board_browser/",
+};
+
 export type BoardCategory = {
   name: string;
   boards: Board[];
@@ -34,6 +39,9 @@ type DirectBoardLocation = {
 
 /** 掲示板ごとの板URL、subject.txt形式、取得失敗時の案内を同時に決める。 */
 function resolveKnownDirectBoard(inputUrl: string): (DirectBoardLocation & { failureMessage: string }) | null {
+  if (inputUrl.replace(/\/?$/, "/") === FEEDBACK_BOARD.url) {
+    return { boardUrl: FEEDBACK_BOARD.url, failureMessage: "要望・テスト板のスレッド一覧を取得できませんでした" };
+  }
   const eddist = getEddistBoardLocation(inputUrl);
   if (eddist)
     return { boardUrl: eddist.boardUrl, failureMessage: "エッヂのSETTING.TXTまたはsubject.txtを取得できませんでした" };

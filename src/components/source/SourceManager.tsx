@@ -1,6 +1,6 @@
 /** 設定カテゴリの一覧と詳細画面、掲示板の管理を表示する。 */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Keyboard, Modal, Pressable, Switch, Text, TextInput, View } from "react-native";
+import { FlatList, Keyboard, Modal, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
 import { TransientErrorBadge } from "@/components/common/TransientErrorBadge";
 import { useTransientErrorState } from "@/components/common/useTransientErrorState";
@@ -23,7 +23,8 @@ import { SETTINGS_SECTIONS, type SettingsSection, searchSettings } from "@/compo
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { INPUT_PLACEHOLDER_COLOR } from "@/constants/theme";
 import type { BackgroundDatSettings } from "@/functions/backgroundDat/backgroundDatSettings";
-import type { Board } from "@/functions/board/fetchBoards";
+import { getBoardUrlKey } from "@/functions/board/boardDisplay";
+import { type Board, FEEDBACK_BOARD } from "@/functions/board/fetchBoards";
 import { parseExternalHttpUrl } from "@/functions/common/externalUrlPolicy";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import type { NgRule } from "@/functions/ng/ngRules";
@@ -119,6 +120,9 @@ export function SourceManager({
   const normalizedSettingsQuery = settingsQuery.trim().toLocaleLowerCase();
   const settingsSearchResults = useMemo(() => searchSettings(normalizedSettingsQuery), [normalizedSettingsQuery]);
   const selectedSection = SETTINGS_SECTIONS.find((item) => item.id === section);
+  const feedbackBoardRegistered = sources.some(
+    (source) => getBoardUrlKey(source.menuUrl) === getBoardUrlKey(FEEDBACK_BOARD.url),
+  );
   const openedFromShortcut = initialSection !== null;
 
   useEffect(() => {
@@ -198,19 +202,18 @@ export function SourceManager({
   };
 
   /** 入力値を検証し、掲示板設定を追加または更新する。 */
-  const commit = async () => {
-    const trimmedUrl = menuUrl.trim();
+  const commit = async (sourceId: string, urlToSave: string, nameToSave: string) => {
+    if (savingSource) return;
+    const trimmedUrl = urlToSave.trim();
     if (!parseExternalHttpUrl(trimmedUrl)) {
       return reportError(
         "URLの形式を確認してください",
         "ユーザー名・パスワードを含まないHTTP(S)のURLを入力してください",
       );
     }
-    if (!editing) return;
-
-    const exists = sources.some((source) => source.id === editing.id);
+    const exists = sources.some((source) => source.id === sourceId);
     const completesInitialSetup = requiredSourceSetup && sources.length === 0 && !exists;
-    let resolvedName = name.trim();
+    let resolvedName = nameToSave.trim();
     let resolvingName = !resolvedName;
     setSavingSource(true);
     dismissError();
@@ -220,9 +223,9 @@ export function SourceManager({
         setName(resolvedName);
         resolvingName = false;
       }
-      const nextSource = { ...editing, name: resolvedName, menuUrl: trimmedUrl };
+      const nextSource = { id: sourceId, name: resolvedName, menuUrl: trimmedUrl };
       await onSave(
-        exists ? sources.map((source) => (source.id === editing.id ? nextSource : source)) : [...sources, nextSource],
+        exists ? sources.map((source) => (source.id === sourceId ? nextSource : source)) : [...sources, nextSource],
       );
       setEditing(null);
       if (completesInitialSetup) {
@@ -345,17 +348,41 @@ export function SourceManager({
               </Text>
             </Pressable>
           )}
-          <Text
-            adjustsFontSizeToFit
-            maxFontSizeMultiplier={1.2}
-            minimumFontScale={0.7}
-            numberOfLines={1}
-            style={[styles.title, isDark && styles.primaryTextDark]}
-          >
-            {requiredSourceSetup && section !== "backup" ? "掲示板の初期設定" : (selectedSection?.label ?? "設定")}
-          </Text>
+          <View style={styles.headerHeading}>
+            <Text
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.2}
+              minimumFontScale={0.7}
+              numberOfLines={1}
+              style={[styles.title, isDark && styles.primaryTextDark]}
+            >
+              {requiredSourceSetup && section !== "backup" ? "掲示板の初期設定" : (selectedSection?.label ?? "設定")}
+            </Text>
+            {!editing && section === "sources" && !feedbackBoardRegistered ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="要望・テスト板を追加"
+                disabled={savingSource}
+                onPress={() => commit(`${Date.now()}-${Math.random()}`, FEEDBACK_BOARD.url, FEEDBACK_BOARD.name)}
+                style={styles.headerAction}
+              >
+                <Text
+                  maxFontSizeMultiplier={1.2}
+                  numberOfLines={1}
+                  style={[styles.headerActionText, isDark && styles.linkTextDark]}
+                >
+                  要望・テスト板＋
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
           {!editing && section === "sources" ? (
-            <Pressable accessibilityLabel="掲示板を追加" onPress={() => beginEdit()} style={styles.headerAction}>
+            <Pressable
+              accessibilityLabel="掲示板を追加"
+              disabled={savingSource}
+              onPress={() => beginEdit()}
+              style={styles.headerAction}
+            >
               <Text
                 maxFontSizeMultiplier={1.2}
                 numberOfLines={1}
@@ -369,7 +396,11 @@ export function SourceManager({
           )}
         </View>
         {editing ? (
-          <View style={[styles.formScreen, isDark && styles.surfaceDark]}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={isDark && styles.surfaceDark}
+            contentContainerStyle={[styles.formScreen, isDark && styles.surfaceDark]}
+          >
             {requiredSourceSetup && sources.length === 0 ? (
               <>
                 <Text style={[styles.setupDescription, isDark && styles.secondaryTextDark]}>
@@ -421,13 +452,13 @@ export function SourceManager({
               <Pressable
                 accessibilityState={{ disabled: savingSource }}
                 disabled={savingSource}
-                onPress={commit}
+                onPress={() => commit(editing.id, menuUrl, name)}
                 style={[styles.primaryButton, savingSource && styles.disabledButton]}
               >
                 <Text style={styles.primaryText}>{savingSource ? "保存中…" : "保存"}</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         ) : (
           <View style={[styles.content, isDark && styles.containerDark]}>
             {section === null ? (

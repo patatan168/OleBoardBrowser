@@ -68,6 +68,7 @@ function isPrivateHost(hostname: string) {
 /** Web中継を許可する既知掲示板または運用者が明示したホストか判定する。 */
 function isAllowedBoardHost(hostname: string) {
   const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "oimo.bbs.patatan.com") return true;
   return [...BUILT_IN_BOARD_HOST_SUFFIXES, ...EXTRA_BOARD_HOST_SUFFIXES].some(
     (suffix) => host === suffix || host.endsWith(`.${suffix}`),
   );
