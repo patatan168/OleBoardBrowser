@@ -1057,6 +1057,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
         {thumbPositionResolved &&
           (AndroidThreadThumb ? (
             <AndroidThreadThumb
+              renderToHardwareTextureAndroid={rangeHeight !== null}
               animatedProps={androidThumbProps}
               onDragStart={(event) => beginNativeThumbDrag(event.nativeEvent.top)}
               onDragMove={({ nativeEvent: { tag, generation, top } }) => {

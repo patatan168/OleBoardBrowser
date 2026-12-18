@@ -564,24 +564,42 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     };
   };
   const scrollbar = getBoardScrollbarMetrics(layout.totalHeight, viewportHeight, renderOffset);
+  /** つまみの寸法と位置を同じUI処理で反映し、操作中の位置は指に任せる。 */
+  const syncScrollbarMetrics = useCallback(
+    (debt: number, maxOffset: number, travel: number, height: number, top: number) => {
+      "worklet";
+      nativeCorrectionDebt.set(debt);
+      nativeMaximumScrollOffset.set(maxOffset);
+      nativeMaximumThumbTravel.set(travel);
+      nativeThumbHeight.set(height);
+      if (!nativeDragging.get() && !nativeScrollbarPreparing.get()) nativeThumbTop.set(top);
+    },
+    [
+      nativeCorrectionDebt,
+      nativeMaximumScrollOffset,
+      nativeMaximumThumbTravel,
+      nativeThumbHeight,
+      nativeDragging,
+      nativeScrollbarPreparing,
+      nativeThumbTop,
+    ],
+  );
   useEffect(() => {
-    nativeCorrectionDebt.set(correctionDebt);
-    nativeMaximumThumbTravel.set(Math.max(0, viewportHeight - scrollbar.thumbHeight));
-    nativeMaximumScrollOffset.set(scrollbar.maxScrollOffset);
-    nativeThumbHeight.set(scrollbar.thumbHeight);
-    if (!nativeDragging.get() && !nativeScrollbarPreparing.get()) nativeThumbTop.set(scrollbar.thumbTop);
+    const metrics = [
+      correctionDebt,
+      scrollbar.maxScrollOffset,
+      Math.max(0, viewportHeight - scrollbar.thumbHeight),
+      scrollbar.thumbHeight,
+      scrollbar.thumbTop,
+    ] as const;
+    if (Platform.OS === "android") scheduleOnUI(syncScrollbarMetrics, ...metrics);
+    else syncScrollbarMetrics(...metrics);
   }, [
-    nativeDragging,
-    nativeScrollbarPreparing,
-    nativeCorrectionDebt,
-    nativeMaximumScrollOffset,
-    nativeMaximumThumbTravel,
-    nativeThumbHeight,
-    nativeThumbTop,
+    correctionDebt,
     scrollbar.maxScrollOffset,
     scrollbar.thumbHeight,
     scrollbar.thumbTop,
-    correctionDebt,
+    syncScrollbarMetrics,
     viewportHeight,
   ]);
 

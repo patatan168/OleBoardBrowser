@@ -439,11 +439,15 @@ test("スレッド内リンクから戻るとリンク元と元の板一覧の�
   );
   const original = { url: "a-thread", boardUrl: a.url, initialResponseNumber: 12, initialHighlightQuery: "レス検索" };
   f.render().openOnlineThread(original);
+  assert.equal(f.state.threadPresentationReady, false);
+  f.state.threadPresentationReady = true;
   const originalRequest = f.state.thread.initialDatRequest;
   f.render().openBulletinBoardUrl(link);
+  assert.equal(f.state.threadPresentationReady, true);
   assert.equal(f.state.thread.url, link.threadUrl);
   f.render().closeThread();
   assert.equal(f.state.thread?.url, original.url);
+  assert.equal(f.state.threadPresentationReady, true);
   assert.equal(f.state.thread.initialResponseNumber, undefined);
   assert.equal(f.state.thread.initialHighlightQuery, undefined);
   assert.notEqual(f.state.thread.initialDatRequest, originalRequest);
@@ -455,6 +459,7 @@ test("スレッド内リンクから戻るとリンク元と元の板一覧の�
   assert.equal(f.state.query, "検索語");
   assert.equal(f.state.searchVisible, true);
   f.render().closeThread();
+  assert.equal(f.state.threadPresentationReady, false);
   assert.equal(f.state.thread, null);
   f.render().goBackToBoard();
   assert.equal(f.state.board, null);

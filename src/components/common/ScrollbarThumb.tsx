@@ -26,6 +26,6 @@ const styles = StyleSheet.create({
   dark: { borderColor: "#557fad", backgroundColor: "rgba(85, 127, 173, 0.28)" },
   expanded: { borderColor: "rgba(29, 78, 216, 0.65)", backgroundColor: "rgba(59, 130, 246, 0.20)" },
   expandedDark: { borderColor: "rgba(85, 127, 173, 0.65)", backgroundColor: "rgba(85, 127, 173, 0.17)" },
-  range: { flexShrink: 1, borderRadius: 5, backgroundColor: "rgba(59, 130, 246, 0.24)" },
-  rangeDark: { backgroundColor: "rgba(85, 127, 173, 0.22)" },
+  range: { flexShrink: 1, borderRadius: 5, backgroundColor: "rgba(59, 130, 246, 0.34)" },
+  rangeDark: { backgroundColor: "rgba(85, 127, 173, 0.32)" },
 });

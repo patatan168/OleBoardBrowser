@@ -169,7 +169,8 @@ export function useHomeThreadNavigation({
             : undefined;
       initialDatRequestRef.current = initialDatRequest;
       void loadThreadReadPosition(nextThread.url).catch(() => undefined);
-      setThreadPresentationReady(false);
+      // スレッド間の移動では前面を維持し、タイトルの再計測中に背面の一覧を見せない。
+      if (!threadOpen) setThreadPresentationReady(false);
       setThread({
         ...nextThread,
         initialCacheAbsent,
@@ -179,6 +180,7 @@ export function useHomeThreadNavigation({
     [
       threadHistoryByUrl,
       threadHistoryResolved,
+      threadOpen,
       thread?.url,
       thread?.initialDatRequest,
       setThreadPresentationReady,

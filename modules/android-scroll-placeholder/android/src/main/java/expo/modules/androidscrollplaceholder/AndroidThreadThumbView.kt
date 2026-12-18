@@ -55,6 +55,13 @@ class AndroidThreadThumbView(context: Context, appContext: AppContext) : ExpoVie
     }
   }
 
+  // 可視範囲の子ViewはFabricが個別に計測・配置する。LinearLayoutによる再計測を避ける。
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+  }
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
   /** 一覧から届く座標は指の操作が続いていない場合だけ適用する。 */
   internal fun updateIdleTop(top: Double?) {
     if (top == null || !top.isFinite()) return
