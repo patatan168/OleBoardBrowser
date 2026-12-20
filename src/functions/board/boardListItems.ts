@@ -3,8 +3,7 @@ import { getBoardUrlKey } from "./boardDisplay.ts";
 import type { Board, BoardCategory } from "./fetchBoards";
 
 export type BoardListItem =
-  | { type: "category"; key: string; name: string }
-  | { type: "board"; key: string; board: Board };
+  { type: "category"; key: string; name: string } | { type: "board"; key: string; board: Board };
 
 /** 取得時の板・カテゴリの順序と重複を保持する一覧キーを作る。 */
 export function createBoardListItems(categories: readonly BoardCategory[]): BoardListItem[] {

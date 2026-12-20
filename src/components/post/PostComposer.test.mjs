@@ -9,6 +9,7 @@ import { createFooterActions } from "../navigation/createFooterActions.ts";
 
 function fixture(postBbs, overrides = {}) {
   const f = componentFixture();
+  let changeState;
   const url = new URL("./PostComposer.tsx", import.meta.url);
   const source = ts.createSourceFile(url.pathname, readFileSync(url, "utf8"), ts.ScriptTarget.Latest, true);
   const dependencies = {};
@@ -27,6 +28,12 @@ function fixture(postBbs, overrides = {}) {
     "react-native": {
       ...dependencies["react-native"],
       Platform: { OS: "web" },
+      AppState: {
+        addEventListener: (_, callback) => {
+          changeState = callback;
+          return { remove() {} };
+        },
+      },
       Keyboard: { dismiss() {} },
       StyleSheet: { create: (value) => value },
     },
@@ -38,21 +45,31 @@ function fixture(postBbs, overrides = {}) {
     "@/functions/policy/userPolicy": { hasAcceptedUserPolicy: async () => true },
     "@/functions/board/shitaraba": { getShitarabaBoardLocation: () => null },
     "@/functions/board/haruhi": { getHaruhiOfficialPostUrl: () => null },
-    "@/functions/post/boardPostEncodingPreference": {
-      loadBoardPostEncoding: async () => "auto",
-      saveBoardPostEncoding: async () => {},
-    },
     "@/functions/post/postIdentityStorage": {
       loadBoardPostIdentity: async () => ({ names: [], mails: [], lastName: "", lastMail: "" }),
       recordPostIdentity: async () => ({ names: [], mails: [] }),
     },
     "@/functions/post/ownPostStorage": { recordOwnPostCandidate: async () => {} },
     "@/functions/post/kakikomiLog": { recordKakikomiEntry: async () => {} },
+
     "@/functions/post/postBbs": { postBbs },
     ...overrides,
   });
+  const drafts = new Map();
+  dependencies["@/functions/post/boardPostDraft"] = {
+    loadBoardPostDraft: async (board) => drafts.get(board) ?? "",
+    saveBoardPostDraft: async (board, body) => {
+      drafts.set(board, body);
+    },
+    ...overrides["@/functions/post/boardPostDraft"],
+  };
+  dependencies["./usePostBodyAutosave"] = loadTypeScriptModule(new URL("./usePostBodyAutosave.ts", url), dependencies, {
+    setTimeout,
+    clearTimeout,
+  });
   dependencies["./usePostComposerDraft"] = loadTypeScriptModule(new URL("./usePostComposerDraft.ts", url), {
     react: f.react,
+    "./usePostBodyAutosave": dependencies["./usePostBodyAutosave"],
   });
   dependencies["./usePostRichContentPaste"] = loadTypeScriptModule(new URL("./usePostRichContentPaste.ts", url), {
     react: f.react,
@@ -80,7 +97,16 @@ function fixture(postBbs, overrides = {}) {
     await new Promise((resolve) => setImmediate(resolve));
     nodes();
   };
-  return { nodes, input, popup, send, settle, props, posted: () => posted };
+  return {
+    nodes,
+    input,
+    popup,
+    send,
+    settle,
+    props,
+    background: () => changeState("background"),
+    posted: () => posted,
+  };
 }
 
 test("確認を閉じると再投稿せず本文を保持し、次の投稿は新しい入力を送る", async () => {
@@ -149,6 +175,7 @@ test("閉じ直した投稿画面に、以前の応答ポップアップを表�
   await f.settle();
   f.input().props.onChangeText("元の本文");
   f.send();
+  await f.settle();
   f.props.visible = false;
   f.nodes();
   assert.equal(signal.aborted, true);
@@ -368,29 +395,162 @@ test("引用を一度だけ挿入し、次スレ下書きから戻ったら返�
   assert.equal(f.input().props.value, "返信の下書き\n>>12");
 });
 
-test("投稿画面で指定した文字コードを板ごとに保存し、送信へ渡す", async () => {
-  const sent = [],
-    saved = [];
-  const f = fixture(
-    async (input) => {
-      sent.push(input.encoding);
-      return { ok: false, message: "検証", siteUrl: input.boardUrl };
-    },
-    {
-      "@/functions/post/boardPostEncodingPreference": {
-        loadBoardPostEncoding: async () => "UTF-8",
-        saveBoardPostEncoding: async (...args) => saved.push(args),
-      },
-    },
-  );
+test("5chの投稿画面では文字コードの選択を表示せず、送信時に自動判定する", async () => {
+  const sent = [];
+  const f = fixture(async (input) => {
+    sent.push(input);
+    return { ok: false, message: "検証", siteUrl: input.boardUrl };
+  });
   f.nodes();
   await f.settle();
-  const picker = f.nodes().find((node) => node.type === "BoardEncodingPicker");
-  assert.equal(picker.props.value, "UTF-8");
-  picker.props.onChange("ISO-2022-JP");
+  assert.equal(
+    f.nodes().some((node) => node.type === "BoardEncodingPicker" || node.props.label === "投稿文字コード"),
+    false,
+  );
   f.input().props.onChangeText("日本語☯️");
   f.send();
   await f.settle();
-  assert.deepEqual(saved, [[f.props.boardUrl, "ISO-2022-JP"]]);
-  assert.deepEqual(sent, ["ISO-2022-JP"]);
+  assert.equal(sent.length, 1);
+  assert.equal("encoding" in sent[0], false);
+});
+
+test("投稿失敗後、同じ板の別スレで本文を自動復元し、投稿成功後は空にする", async () => {
+  let ok = false;
+  const f = fixture(async () => ({ ok, message: "スレッド停止" }));
+  f.nodes();
+  await f.settle();
+  f.input().props.onChangeText("本文\n続き");
+  f.send();
+  await f.settle();
+  const reopen = async () => {
+    f.props.visible = false;
+    f.nodes();
+    f.props.threadUrl = "https://test.5ch.io/test/read.cgi/software/1234567891/";
+    f.props.visible = true;
+    f.nodes();
+    await f.settle();
+  };
+  await reopen();
+  assert.equal(f.input().props.value, "本文\n続き");
+  assert.equal(
+    f.nodes().some((node) => node.props.children === "本文履歴"),
+    false,
+  );
+  ok = true;
+  f.send();
+  await f.settle();
+  await reopen();
+  assert.equal(f.input().props.value, "");
+});
+
+test("板の切り替えで他板の未送信本文を混ぜず、返信の引用は復元後に一度だけ追加する", async () => {
+  const f = fixture();
+  f.nodes();
+  await f.settle();
+  const board = f.props.boardUrl;
+  f.input().props.onChangeText("板A");
+  f.nodes();
+  f.props.boardUrl = "https://example.org/b/";
+  assert.equal(f.input().props.value, "");
+  await f.settle();
+  f.input().props.onChangeText("板B");
+  f.nodes();
+  f.props.boardUrl = board;
+  f.props.messageInsertion = { id: 1, text: ">>2" };
+  f.nodes();
+  await f.settle();
+  assert.equal(f.input().props.value, "板A\n>>2");
+  f.input().props.onChangeText("");
+  f.nodes();
+  f.props.visible = false;
+  f.nodes();
+  f.props.visible = true;
+  f.nodes();
+  await f.settle();
+  assert.equal(f.input().props.value, "");
+});
+
+test("遅い下書きの復元は先に編集した本文を上書きしない", async () => {
+  let finish;
+  const f = fixture(undefined, {
+    "@/functions/post/boardPostDraft": {
+      loadBoardPostDraft: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    },
+  });
+  f.nodes();
+  await f.settle();
+  f.input().props.onChangeText("新しい本文");
+  f.nodes();
+  finish("古い本文");
+  await f.settle();
+  assert.equal(f.input().props.value, "新しい本文");
+});
+
+test("本文保存中に閉じた場合は送信を開始しない", async () => {
+  let sent = false;
+  const f = fixture(async () => {
+    sent = true;
+    return { ok: true };
+  });
+  f.nodes();
+  await f.settle();
+  f.input().props.onChangeText("本文");
+  f.send();
+  f.props.visible = false;
+  f.nodes();
+  await f.settle();
+  assert.equal(sent, false);
+});
+
+test("未送信の連続編集、背面移行、画面を閉じる操作で同じ下書きを更新する", async () => {
+  const saved = [];
+  const f = fixture(() => assert.fail("投稿しない"), {
+    "@/functions/post/boardPostDraft": { saveBoardPostDraft: async (...args) => saved.push(args) },
+  });
+  f.nodes();
+  await f.settle();
+  const edit = (text) => {
+    f.input().props.onChangeText(text);
+    f.nodes();
+  };
+  edit("書き");
+  edit("書きかけ");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(saved.length, 1);
+  edit("書きかけです");
+  f.background();
+  edit("書きかけです\n続き");
+  const board = f.props.boardUrl;
+  f.props.visible = false;
+  f.nodes();
+  assert.deepEqual(
+    saved.map(([key, body]) => [key, body]),
+    [
+      [board, "書きかけ"],
+      [board, "書きかけです"],
+      [board, "書きかけです\n続き"],
+    ],
+  );
+  f.props.visible = true;
+  f.props.boardUrl = "https://example.org/new/";
+  f.nodes();
+  f.background();
+  assert.equal(saved.length, 3);
+});
+
+test("練習投稿は入力して閉じても下書きを保存しない", async () => {
+  const saved = [];
+  const f = fixture(() => {}, {
+    "@/functions/post/boardPostDraft": { saveBoardPostDraft: async (...args) => saved.push(args) },
+  });
+  f.props.simulatePost = () => {};
+  f.nodes();
+  f.input().props.onChangeText("練習");
+  f.nodes();
+  f.props.visible = false;
+  f.nodes();
+  assert.deepEqual(saved, []);
 });

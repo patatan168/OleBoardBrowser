@@ -9,35 +9,36 @@ function fixture(entry = "./privatePostStorage.ts") {
   const storage = new Map();
   const data = { failEncryption: false, failWrite: false };
   const key = randomBytes(32);
-  const api = loadProjectModule(new URL(entry, import.meta.url), {
-    "@react-native-async-storage/async-storage": {
-      getAllKeys: async () => [...storage.keys()],
-      getItem: async (name) => storage.get(name) ?? null,
-      setItem: async (name, value) => {
-        if (data.failWrite) throw new Error("保存失敗");
-        storage.set(name, value);
+  const restart = () =>
+    loadProjectModule(new URL(entry, import.meta.url), {
+      "@react-native-async-storage/async-storage": {
+        getAllKeys: async () => [...storage.keys()],
+        getItem: async (name) => storage.get(name) ?? null,
+        setItem: async (name, value) => {
+          if (data.failWrite) throw new Error("保存失敗");
+          storage.set(name, value);
+        },
+        removeItem: async (name) => storage.delete(name),
       },
-      removeItem: async (name) => storage.delete(name),
-    },
-    "./postStorageEncryption": {
-      encryptPostValue: async (name, value) => {
-        if (data.failEncryption) throw new Error("暗号化失敗");
-        const nonce = randomBytes(12);
-        const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from(name));
-        return Buffer.concat([nonce, cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]).toString(
-          "base64",
-        );
+      "./postStorageEncryption": {
+        encryptPostValue: async (name, value) => {
+          if (data.failEncryption) throw new Error("暗号化失敗");
+          const nonce = randomBytes(12);
+          const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from(name));
+          return Buffer.concat([nonce, cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]).toString(
+            "base64",
+          );
+        },
+        decryptPostValue: async (name, value) => {
+          const sealed = Buffer.from(value, "base64");
+          const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12))
+            .setAAD(Buffer.from(name))
+            .setAuthTag(sealed.subarray(-16));
+          return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]).toString("utf8");
+        },
       },
-      decryptPostValue: async (name, value) => {
-        const sealed = Buffer.from(value, "base64");
-        const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12))
-          .setAAD(Buffer.from(name))
-          .setAuthTag(sealed.subarray(-16));
-        return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]).toString("utf8");
-      },
-    },
-  });
-  return { ...api, data, storage };
+    });
+  return { ...restart(), restart, data, storage };
 }
 
 test("Webのアップロード認証情報は旧平文を移行し、更新・消去も同じキーへ反映する", async () => {
@@ -183,4 +184,41 @@ test("大きな暗号文と検索JSONは別形式のファイルに保存し、�
   assert.equal(records.get(favoritesKey), "{}");
   assert.equal(await api.loadFavoriteSearchJson(favoritesKey), "{}");
   assert.equal(files.size, 0);
+});
+
+test("未送信本文は全体で3件まで。同じ板の再編集は1件にまとめ、表示だけでは更新順を変えない", async () => {
+  const f = fixture("./boardPostDraft.ts");
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => `https://example.org/${id}/`);
+  await Promise.all([a, b, c].map((board) => f.saveBoardPostDraft(board, board)));
+  await f.saveBoardPostDraft("https://example.org/a?q=1", "書き直し\n😀");
+  assert.equal(await f.loadBoardPostDraft(b), b);
+  await f.saveBoardPostDraft(d, "最新");
+  assert.deepEqual(await Promise.all([a, b, c, d].map(f.loadBoardPostDraft)), ["書き直し\n😀", "", c, "最新"]);
+  assert.equal(f.storage.size, 1);
+  assert.match([...f.storage.values()][0], /^aes-gcm-v1:/);
+  const restarted = f.restart();
+  assert.deepEqual(await Promise.all([a, b, c, d].map(restarted.loadBoardPostDraft)), ["", "", "", "最新"]);
+});
+
+test("最新の下書きを消したら次に新しい本文だけを保存し、すべて消したら端末からも削除する", async () => {
+  const f = fixture("./boardPostDraft.ts");
+  const a = "https://example.org/a/";
+  const b = "https://example.org/b/";
+  await f.saveBoardPostDraft(a, "前の本文");
+  await f.saveBoardPostDraft(b, "最新");
+  await f.saveBoardPostDraft(b, "");
+  const restarted = f.restart();
+  assert.equal(await restarted.loadBoardPostDraft(b), "");
+  assert.equal(await restarted.loadBoardPostDraft(a), "前の本文");
+  await restarted.saveBoardPostDraft(a, "");
+  assert.equal(f.storage.size, 0);
+});
+
+test("暗号化できなくてもメモリに下書きを残し、平文は書き込まない", async () => {
+  const f = fixture("./boardPostDraft.ts");
+  const board = "https://example.org/a/";
+  f.data.failEncryption = true;
+  await assert.rejects(f.saveBoardPostDraft(board, "本文"));
+  assert.equal(f.storage.size, 0);
+  assert.equal(await f.loadBoardPostDraft(board), "本文");
 });

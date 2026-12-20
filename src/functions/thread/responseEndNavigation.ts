@@ -3,12 +3,7 @@ export const RESPONSE_END_OFFSET_TOLERANCE = 1;
 
 /** 末尾追従要求の発行元。 */
 export type ResponseEndNavigationOwner =
-  | "initial-restore"
-  | "posted-response"
-  | "latest-jump"
-  | "scrollbar"
-  | "pull-up-recovery"
-  | "refresh-latest";
+  "initial-restore" | "posted-response" | "latest-jump" | "scrollbar" | "pull-up-recovery" | "refresh-latest";
 
 /** 進行中の末尾要求を終了する理由。 */
 export type ResponseEndNavigationInterruptionReason =

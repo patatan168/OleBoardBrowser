@@ -26,3 +26,30 @@ export function releaseRegisteredRuntimeMemory(): void {
     }
   }
 }
+
+/**
+ * 警告中の連続した画像キャッシュ破棄と再デコードを抑え、回復後の再発には即応する。
+ * @param release 登録済みキャッシュとネイティブメモリを解放する処理。
+ * @returns メモリ状態を受け取る定期確認用の関数。
+ */
+export function createMemoryPressureHandler(release: () => Promise<void>) {
+  let nextRelease = 0;
+  let pending = false;
+  return async (underPressure: boolean, now = Date.now()) => {
+    if (!underPressure) {
+      nextRelease = 0;
+      return;
+    }
+    if (pending || now < nextRelease) return;
+    pending = true;
+    nextRelease = now + 60_000;
+    try {
+      await release();
+    } catch {
+      // ネイティブ側の一時的な失敗は次回の定期確認で再試行する。
+      nextRelease = 0;
+    } finally {
+      pending = false;
+    }
+  };
+}

@@ -14,12 +14,11 @@ import { MediaPreviewCacheProvider } from "@/components/media/MediaPreviewCacheP
 import { GestureFeedbackProvider } from "@/components/navigation/GestureFeedbackProvider";
 import { AppThemeProvider, useAppTheme, useAppThemeSettings } from "@/components/theme/AppThemeProvider";
 import { useAppFontReady } from "@/components/theme/useAppFontReady";
-import { clearThreadPresentationLazyCaches } from "@/components/thread/threadPresentationLazyCache";
 import { TutorialProvider } from "@/components/tutorial/TutorialProvider";
 import { APP_BACKGROUND_COLORS } from "@/constants/theme";
 import { syncBackgroundDatTaskRegistration } from "@/functions/backgroundDat/backgroundDatTask";
 import { isAndroidMemoryPressure } from "@/functions/common/androidMemoryPressure";
-import { releaseRegisteredRuntimeMemory } from "@/functions/common/runtimeMemoryCleanup";
+import { createMemoryPressureHandler, releaseRegisteredRuntimeMemory } from "@/functions/common/runtimeMemoryCleanup";
 import { releaseMediaPreviewRuntimeMemory } from "@/functions/media/mediaPreviewCache";
 import { migrateBoardFavoriteSearches } from "@/functions/post/postIdentityStorage";
 import { migratePrivatePostValues } from "@/functions/post/privatePostStorage";
@@ -46,15 +45,14 @@ function releaseRecreatableRuntimeMemory() {
   return releaseMediaPreviewRuntimeMemory();
 }
 
-/** バックグラウンド遷移とiOSのメモリ警告で、再生成できる実行時メモリを解放する。 */
+/** バックグラウンド遷移と端末のメモリ逼迫で、再生成できる実行時メモリを解放する。 */
 function RuntimeMemoryManager() {
   useEffect(() => {
     if (Platform.OS === "web") return;
     let pressureInterval: ReturnType<typeof setInterval> | null = null;
+    const handlePressure = createMemoryPressureHandler(releaseRecreatableRuntimeMemory);
     const checkAndroidMemoryPressure = () => {
-      if (!isAndroidMemoryPressure()) return;
-      releaseThreadRuntimeMemory();
-      clearThreadPresentationLazyCaches();
+      void handlePressure(isAndroidMemoryPressure());
     };
     const startPressureChecks = () => {
       if (Platform.OS !== "android" || pressureInterval !== null) return;

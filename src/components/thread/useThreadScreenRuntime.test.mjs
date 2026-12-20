@@ -12,7 +12,10 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 function fixture(initial = {}) {
   const slots = [];
   let cursor = 0;
+  const cleanups = new Map();
   const react = {
+    useId: () => "screen",
+    useEffect: (effect) => effect(),
     useState(initial) {
       const i = cursor++;
       if (!(i in slots)) {
@@ -46,7 +49,7 @@ function fixture(initial = {}) {
     "@/functions/media/useDeferMediaPreviewsOnCellular": { useDeferMediaPreviewsOnCellular: () => false },
     "@/functions/board/boardDisplay": { getBoardUrlKey: (v) => v.replace(/\/$/, "") },
     "@/functions/board/fetchBoardDefaultName": { getCachedBoardDefaultName: () => undefined },
-    "@/functions/common/runtimeMemoryCleanup": { registerRuntimeMemoryCleanup: () => {} },
+    "@/functions/common/runtimeMemoryCleanup": { registerRuntimeMemoryCleanup: (key, run) => cleanups.set(key, run) },
     "@/functions/common/searchQuery": search,
     "@/functions/thread/postedResponseEndSession": posted,
     "@/functions/thread/scrollGestureLifecycle": gesture,
@@ -71,6 +74,9 @@ function fixture(initial = {}) {
     ...initial,
   };
   return {
+    release() {
+      for (const run of cleanups.values()) run();
+    },
     render(patch = {}) {
       props = { ...props, ...patch };
       cursor = 0;
@@ -183,4 +189,21 @@ test("DATタイトルをヘッダー用の値とrefに反映し、URL切替で�
   r = f.render({ url: "another-thread", title: "別スレ" });
   assert.equal(r.title, "別スレ");
   assert.equal(r.titleRef.current, "別スレ");
+});
+
+test("開いたままの画面が保持する本文キャッシュを警告のたびに解放する", () => {
+  const f = fixture();
+  const runtime = f.render();
+  const cache = caches.getThreadPresentationLazyCache(runtime.urlRef.current);
+  const maps = [
+    runtime.bodyTokenCacheRef.current.entries,
+    runtime.mediaLinkCacheRef.current,
+    cache.responseDisplays,
+    cache.responseRenderModels,
+  ];
+  for (let round = 0; round < 2; round++) {
+    for (const map of maps) map.set("hash", {});
+    f.release();
+    for (const map of maps) assert.equal(map.size, 0);
+  }
 });

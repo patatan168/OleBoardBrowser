@@ -1,11 +1,11 @@
-const { withAppBuildGradle, withMainApplication } = require("@expo/config-plugins");
+const { withAndroidManifest, withAppBuildGradle, withMainApplication } = require("@expo/config-plugins");
 const { mergeContents } = require("@expo/config-plugins/build/utils/generateCode");
 
-const EMOJI2_BUNDLED_VERSION = "1.6.0";
-const EMOJI2_BUNDLED_DEPENDENCY = `implementation("androidx.emoji2:emoji2-bundled:${EMOJI2_BUNDLED_VERSION}")`;
+const { emoji2 } = require("./androidLibraries.json");
+const EMOJI2_BUNDLED_DEPENDENCY = `implementation("${emoji2}")`;
 
 /**
- * Androidアプリの依存関係へ、プロバイダー非対応端末用のEmoji2同梱フォントを追加する。
+ * Androidアプリの依存関係へ、Emoji2同梱フォントを追加する。
  * @param {string} source app/build.gradleの内容。
  * @returns {string} 同じ処理を繰り返しても依存関係が重複しないGradleソース。
  */
@@ -23,16 +23,14 @@ function addEmojiCompatDependency(source) {
 /**
  * KotlinのMainApplicationへ、端末優先のEmojiCompat初期化を追加する。
  * @param {string} source MainApplication.ktの内容。
- * @returns {string} ダウンロードフォントを優先し、利用不能時だけ同梱フォントを使うソース。
+ * @returns {string} 端末にない絵文字を同梱フォントで補うソース。
  */
 function addKotlinEmojiCompatInitialization(source) {
   const withImports = mergeContents({
     src: source,
-    newSrc: [
-      "import androidx.emoji2.bundled.BundledEmojiCompatConfig",
-      "import androidx.emoji2.text.DefaultEmojiCompatConfig",
-      "import androidx.emoji2.text.EmojiCompat",
-    ].join("\n"),
+    newSrc: ["import androidx.emoji2.bundled.BundledEmojiCompatConfig", "import androidx.emoji2.text.EmojiCompat"].join(
+      "\n",
+    ),
     tag: "ole-android-emoji-compat-imports",
     anchor: /^package\s+.+$/,
     offset: 1,
@@ -43,9 +41,11 @@ function addKotlinEmojiCompatInitialization(source) {
     src: withImports,
     newSrc: [
       "    val emojiCompatConfig =",
-      "      DefaultEmojiCompatConfig.create(this) ?: BundledEmojiCompatConfig(this) { command ->",
+      "      BundledEmojiCompatConfig(this) { command ->",
       '        Thread(command, "EmojiCompatBundledFont").start()',
       "      }",
+      "    // Android 15以降でも未更新のシステムフォントを補う。",
+      "    emojiCompatConfig.setUseAfterUpdatableSystemFonts(true)",
       "    emojiCompatConfig.setReplaceAll(false)",
       "    EmojiCompat.init(emojiCompatConfig)",
     ].join("\n"),
@@ -59,14 +59,13 @@ function addKotlinEmojiCompatInitialization(source) {
 /**
  * JavaのMainApplicationへ、端末優先のEmojiCompat初期化を追加する。
  * @param {string} source MainApplication.javaの内容。
- * @returns {string} ダウンロードフォントを優先し、利用不能時だけ同梱フォントを使うソース。
+ * @returns {string} 端末にない絵文字を同梱フォントで補うソース。
  */
 function addJavaEmojiCompatInitialization(source) {
   const withImports = mergeContents({
     src: source,
     newSrc: [
       "import androidx.emoji2.bundled.BundledEmojiCompatConfig;",
-      "import androidx.emoji2.text.DefaultEmojiCompatConfig;",
       "import androidx.emoji2.text.EmojiCompat;",
     ].join("\n"),
     tag: "ole-android-emoji-compat-imports",
@@ -78,11 +77,9 @@ function addJavaEmojiCompatInitialization(source) {
   return mergeContents({
     src: withImports,
     newSrc: [
-      "    EmojiCompat.Config emojiCompatConfig = DefaultEmojiCompatConfig.create(this);",
-      "    if (emojiCompatConfig == null) {",
-      "      emojiCompatConfig = new BundledEmojiCompatConfig(",
-      '          this, command -> new Thread(command, "EmojiCompatBundledFont").start());',
-      "    }",
+      "    EmojiCompat.Config emojiCompatConfig = new BundledEmojiCompatConfig(",
+      '        this, command -> new Thread(command, "EmojiCompatBundledFont").start());',
+      "    emojiCompatConfig.setUseAfterUpdatableSystemFonts(true);",
       "    emojiCompatConfig.setReplaceAll(false);",
       "    EmojiCompat.init(emojiCompatConfig);",
     ].join("\n"),
@@ -100,9 +97,35 @@ function addJavaEmojiCompatInitialization(source) {
  * @returns {string} EmojiCompat初期化を含むMainApplication。
  */
 function addEmojiCompatInitialization(source, language) {
-  if (language === "java") return addJavaEmojiCompatInitialization(source);
-  if (language === "kt" || language === "kotlin") return addKotlinEmojiCompatInitialization(source);
-  throw new Error(`未対応のMainApplication言語です: ${language}`);
+  const generate = language === "java" ? addJavaEmojiCompatInitialization : addKotlinEmojiCompatInitialization;
+  if (!["java", "kt", "kotlin"].includes(language)) throw new Error(`未対応のMainApplication言語です: ${language}`);
+  const result = generate(source.replace(/\r\n/g, "\n"));
+  return source.includes("\r\n") ? result.replace(/\n/g, "\r\n") : result;
+}
+
+/**
+ * Applicationより先に既定のフォントが確定しないよう、EmojiCompatだけ自動初期化から外す。
+ * @param {import("@expo/config-plugins").AndroidConfig.Manifest.AndroidManifest} manifest Android Manifest。直接更新する。
+ */
+function disableEmojiCompatInitializer({ manifest }) {
+  const application = manifest.application?.[0];
+  if (!application) throw new Error("Android application要素が見つかりません");
+  manifest.$["xmlns:tools"] ??= "http://schemas.android.com/tools";
+  application.provider ??= [];
+  const providers = application.provider;
+  const name = "androidx.startup.InitializationProvider";
+  let startup = providers.find((provider) => provider.$["android:name"] === name);
+  if (!startup) {
+    startup = {
+      $: { "android:name": name, "android:authorities": `\${applicationId}.androidx-startup`, "tools:node": "merge" },
+    };
+    providers.push(startup);
+  }
+  const initializer = "androidx.emoji2.text.EmojiCompatInitializer";
+  startup["meta-data"] = [
+    ...(startup["meta-data"] ?? []).filter((entry) => entry.$["android:name"] !== initializer),
+    { $: { "android:name": initializer, "tools:node": "remove" } },
+  ];
 }
 
 /**
@@ -111,7 +134,11 @@ function addEmojiCompatInitialization(source, language) {
  * @returns {import("@expo/config-plugins").ExpoConfig} Android用modを追加した設定。
  */
 function withAndroidEmojiCompat(config) {
-  const withDependency = withAppBuildGradle(config, (modConfig) => {
+  const withManifest = withAndroidManifest(config, (modConfig) => {
+    disableEmojiCompatInitializer(modConfig.modResults);
+    return modConfig;
+  });
+  const withDependency = withAppBuildGradle(withManifest, (modConfig) => {
     modConfig.modResults.contents = addEmojiCompatDependency(modConfig.modResults.contents);
     return modConfig;
   });
@@ -129,3 +156,4 @@ module.exports = withAndroidEmojiCompat;
 module.exports.EMOJI2_BUNDLED_DEPENDENCY = EMOJI2_BUNDLED_DEPENDENCY;
 module.exports.addEmojiCompatDependency = addEmojiCompatDependency;
 module.exports.addEmojiCompatInitialization = addEmojiCompatInitialization;
+module.exports.disableEmojiCompatInitializer = disableEmojiCompatInitializer;

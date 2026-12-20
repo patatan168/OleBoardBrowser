@@ -1,4 +1,4 @@
-/** 掲示板から受け取るcharsetと、利用者が指定できる文字コード。 */
+/** 掲示板から受け取るcharsetと、自動判定で扱う文字コード。 */
 export const BOARD_ENCODINGS = ["Shift_JIS", "EUC-JP", "UTF-8", "ISO-2022-JP"] as const;
 export type BoardEncoding = (typeof BOARD_ENCODINGS)[number];
 export type EncodingHint = BoardEncoding | "auto";

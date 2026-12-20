@@ -16,7 +16,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BoardEncodingPicker } from "@/components/common/BoardEncodingPicker";
 import { usePopupLayout } from "@/components/common/usePopupLayout";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { ResponseMemoModal } from "@/components/memo/ResponseMemoModal";
@@ -38,13 +37,10 @@ import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import { INPUT_PLACEHOLDER_COLOR, LINK_COLORS } from "@/constants/theme";
 import { getHaruhiOfficialPostUrl } from "@/functions/board/haruhi";
-import { getShitarabaBoardLocation } from "@/functions/board/shitaraba";
-import type { EncodingHint } from "@/functions/common/boardEncoding";
 import { preloadSensitiveValue } from "@/functions/common/sensitiveStorage";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import { acceptUserPolicy, hasAcceptedUserPolicy } from "@/functions/policy/userPolicy";
 import { getBbsCookieStorageKey } from "@/functions/post/bbsCookie";
-import { loadBoardPostEncoding, saveBoardPostEncoding } from "@/functions/post/boardPostEncodingPreference";
 import { fetchSnsForPaste } from "@/functions/post/fetchSnsPaste";
 import {
   type HaruhiAuthSession,
@@ -117,15 +113,6 @@ export function PostComposer({
   const popupLayout = usePopupLayout();
   const { width } = useWindowDimensions();
   const isWide = width >= 600;
-  const [encodingChoice, setEncodingChoice] = useState<{ boardUrl: string; value: EncodingHint } | null>(null);
-  const encoding = encodingChoice?.boardUrl === boardUrl ? encodingChoice.value : "auto";
-  const encodingRead = useRef<Promise<EncodingHint> | null>(null);
-  const manualEncodingAvailable =
-    !simulatePost &&
-    !!boardUrl &&
-    !getShitarabaBoardLocation(boardUrl) &&
-    !getHaruhiOfficialPostUrl(boardUrl, threadUrl) &&
-    !/^https?:\/\/[^/]*\.jpnkn\.com(?::\d+)?(?:\/|$)/i.test(boardUrl);
   const [name, setName] = useState("");
   const [mail, setMail] = useState("");
   const [savedNames, setSavedNames] = useState<string[]>([]);
@@ -210,30 +197,6 @@ export function PostComposer({
   }, [boardUrl, threadUrl, visible, simulatePost]);
 
   useEffect(() => {
-    if (!visible || !manualEncodingAvailable) return;
-    const pending = loadBoardPostEncoding(boardUrl).catch(() => "auto" as const);
-    encodingRead.current = pending;
-    void pending.then((value) => {
-      if (encodingRead.current === pending) {
-        setEncodingChoice({ boardUrl, value });
-      }
-    });
-    return () => {
-      encodingRead.current = null;
-    };
-  }, [visible, manualEncodingAvailable, boardUrl]);
-
-  /** 現在の板の指定を直ちに反映し、遅い初期読み込みによる巻き戻りを防ぐ。 */
-  function selectEncoding(value: EncodingHint) {
-    encodingRead.current = null;
-    setEncodingChoice({ boardUrl, value });
-    void saveBoardPostEncoding(boardUrl, value).catch(() => {
-      if (sessionRef.current?.target === target)
-        setResult({ ok: false, message: "投稿文字コードを保存できませんでした", siteUrl: boardUrl });
-    });
-  }
-
-  useEffect(() => {
     if (!visible) return;
     let active = true;
     setSavedNames([]);
@@ -258,8 +221,14 @@ export function PostComposer({
   }, [boardUrl, visible, simulatePost]);
 
   const clearResult = useCallback(() => setResult(null), []);
-  const { subject, setSubject, message, selection, setMessage, setSelection, appendText, insertTextBlocks } =
-    usePostComposerDraft({ visible, messageInsertion, initialThreadDraft, onDraftModeChange: clearResult });
+  const { subject, setSubject, message, selection, setMessage, setSelection, appendText, insertTextBlocks, autosave } =
+    usePostComposerDraft({
+      visible,
+      boardUrl: simulatePost ? null : boardUrl,
+      messageInsertion,
+      initialThreadDraft,
+      onDraftModeChange: clearResult,
+    });
 
   /** クリップボードのSNS・動画URLを取得し、掲示板向け形式で本文末尾へ追加する。 */
   const pasteSns = async () => {
@@ -315,6 +284,7 @@ export function PostComposer({
     const persistence = simulatePost
       ? Promise.resolve()
       : Promise.all([
+          autosave.current?.save(""),
           recordPostIdentity(boardUrl, name, mail, boardName),
           recordKakikomiEntry({
             postedAt: completedAt,
@@ -370,15 +340,12 @@ export function PostComposer({
         completeSuccessfulPost();
         return;
       }
-      const selectedEncoding =
-        manualEncodingAvailable && encodingChoice?.boardUrl !== boardUrl && encodingRead.current
-          ? await encodingRead.current
-          : encoding;
+      // 強制停止に備えて通信前に保存し、保存障害でも送信は続ける。
+      if (!retry) await autosave.current?.save(message);
       if (getSession() !== session) return;
       const nextResult = await (retry
         ? retry()
         : postBbs({
-            ...(selectedEncoding === "auto" ? {} : { encoding: selectedEncoding }),
             boardUrl,
             threadUrl,
             subject: subject.trim(),
@@ -577,14 +544,6 @@ export function PostComposer({
                   keyboardShouldPersistTaps="handled"
                   style={styles.formScroller}
                 >
-                  {manualEncodingAvailable && (
-                    <BoardEncodingPicker
-                      label="投稿文字コード"
-                      value={encoding}
-                      disabled={submitting}
-                      onChange={selectEncoding}
-                    />
-                  )}
                   {!threadUrl && (
                     <TextInput
                       autoFocus={Boolean(initialThreadDraft)}

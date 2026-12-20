@@ -14,8 +14,10 @@ android {
   }
 }
 
+def oleLibraries = new groovy.json.JsonSlurper().parse(file('../../../plugins/androidLibraries.json'))
+
 dependencies {
   implementation project(':legacy-text-decoder')
-  implementation "com.squareup.okhttp3:okhttp:${expoModule.safeExtGet('okHttpVersion', '4.9.2')}"
-  testImplementation 'junit:junit:4.13.2'
+  implementation "com.squareup.okhttp3:okhttp:${expoModule.safeExtGet('okHttpVersion', oleLibraries.expo.okHttpVersion)}"
+  testImplementation oleLibraries.junit
 }

@@ -1,4 +1,4 @@
-AndroidX Emoji2 Bundled 1.6.0
+AndroidX Emoji2 Bundled {version}
 ================================
 
 AndroidX Emoji2 source code is licensed under the Apache License 2.0.

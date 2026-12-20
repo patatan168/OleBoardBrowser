@@ -11,6 +11,7 @@ if [[ ! -x "${android_project}/gradlew" ]]; then
   echo "先に npm run build:android:local でAndroidプロジェクトを生成してください。" >&2
   exit 1
 fi
+cmp "${root}/plugins/androidLibraries.json" "${android_project}/../plugins/androidLibraries.json"
 diff -qr --exclude=build --exclude=.gradle --exclude=.cxx \
   "${root}/modules/legacy-text-decoder" "${android_project}/../modules/legacy-text-decoder"
 export ANDROID_SERIAL="$1"

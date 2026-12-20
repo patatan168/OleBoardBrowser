@@ -29,13 +29,27 @@ fi
 cd "${project_directory}"
 
 if [[ "${allow_dirty}" != "--allow-dirty" ]] && command -v git >/dev/null 2>&1; then
-  if ! git diff --quiet -- package.json package-lock.json ||
-    ! git diff --cached --quiet -- package.json package-lock.json; then
-    echo "エラー: package.jsonまたはpackage-lock.jsonに未コミットの変更があります。" >&2
+  readonly inputs=(package.json package-lock.json plugins/androidLibraries.json 'assets/licenses/cronet-bundled-*.txt')
+  if ! git diff --quiet -- "${inputs[@]}" ||
+    ! git diff --cached --quiet -- "${inputs[@]}"; then
+    echo "エラー: npm・Androidの依存定義またはCronetライセンスに未コミットの変更があります。" >&2
     echo "変更を確認・保存してから再実行するか、意図的に重ねる場合は --allow-dirty を指定してください。" >&2
     exit 1
   fi
 fi
+
+# Expoの再調整で元に戻る更新や、lockfileの整形だけの差分を除く。
+library_versions() {
+  mise exec -- node -e '
+    const { packages } = require("./package-lock.json");
+    const android = require("./plugins/androidLibraries.json");
+    const npm = Object.keys(packages).filter(Boolean).sort().map(path => [path, packages[path].version]);
+    const native = Object.entries({ ...android, ...android.expo }).filter(([key]) => key !== "expo").sort();
+    console.log(JSON.stringify([npm, native]));
+  '
+}
+
+before_versions="$(library_versions)"
 
 echo "EAS CLI最新版を確認します: ${eas_cli_package}"
 mise exec -- npx --yes --min-release-age=0 "${eas_cli_package}" --version
@@ -67,6 +81,9 @@ CI=1 mise exec -- npx expo install --fix --npm
 echo "実インストール版をpackage.jsonへ完全固定します。"
 mise exec -- node ./scripts/pinPackageVersions.mjs "${project_directory}"
 
+echo "Androidの依存を同一メジャーの安定版または導入済みExpoの指定版に更新します。"
+mise exec -- node ./scripts/update-android-libraries.mjs
+
 echo "依存ライセンス一覧を更新します。"
 mise exec -- npm run licenses:generate
 
@@ -74,6 +91,11 @@ echo "更新結果を検証します。"
 CI=1 mise exec -- npx expo install --check
 CI=1 mise exec -- npx --yes expo-doctor@latest
 mise exec -- npx tsc --noEmit
-mise exec -- npm test
+after_versions="$(library_versions)"
+if [[ "${before_versions}" == "${after_versions}" ]]; then
+  echo "npm・Androidの依存バージョンに変更がないため、npm test を省略します。"
+else
+  mise exec -- npm test
+fi
 
 echo "Expo互換ライブラリの更新と検証が完了しました。"

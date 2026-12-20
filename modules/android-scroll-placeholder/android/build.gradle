@@ -14,7 +14,9 @@ android {
   }
 }
 
+def oleLibraries = new groovy.json.JsonSlurper().parse(file('../../../plugins/androidLibraries.json'))
+
 dependencies {
   implementation 'com.facebook.react:react-android'
-  testImplementation 'junit:junit:4.13.2'
+  testImplementation oleLibraries.junit
 }

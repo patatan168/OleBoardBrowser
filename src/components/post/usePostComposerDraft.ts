@@ -1,12 +1,15 @@
 /** 本文・選択範囲と、返信と次スレ作成を切り替えた際の下書きを管理する。 */
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 
+import { usePostBodyAutosave } from "./usePostBodyAutosave";
+
 export type PostMessageInsertion = { id: number; text: string };
 export type PostThreadDraft = { id: number; subject: string; message: string };
 
 type DraftSelection = { start: number; end: number };
 
 type DraftOptions = {
+  boardUrl: string | null;
   visible: boolean;
   messageInsertion?: PostMessageInsertion | null;
   initialThreadDraft?: PostThreadDraft | null;
@@ -20,6 +23,7 @@ type DraftOptions = {
  */
 export function usePostComposerDraft({
   visible,
+  boardUrl,
   messageInsertion,
   initialThreadDraft,
   onDraftModeChange,
@@ -37,6 +41,12 @@ export function usePostComposerDraft({
   const setMessage = useCallback((next: SetStateAction<string>) => {
     setMessageDraft((current) => ({ text: typeof next === "function" ? next(current.text) : next }));
   }, []);
+  const { active: autosave, ready } = usePostBodyAutosave(
+    visible ? boardUrl : null,
+    message,
+    setMessage,
+    !!initialThreadDraft,
+  );
   const appliedMessageInsertionRef = useRef<number | null>(null);
   const appliedThreadDraftRef = useRef<number | null>(null);
   const threadDraftModeRef = useRef(false);
@@ -54,10 +64,10 @@ export function usePostComposerDraft({
   );
 
   useEffect(() => {
-    if (!visible || !messageInsertion || appliedMessageInsertionRef.current === messageInsertion.id) return;
+    if (!ready || !visible || !messageInsertion || appliedMessageInsertionRef.current === messageInsertion.id) return;
     appliedMessageInsertionRef.current = messageInsertion.id;
     appendText(messageInsertion.text);
-  }, [messageInsertion, visible, appendText]);
+  }, [messageInsertion, visible, appendText, ready]);
 
   useEffect(() => {
     if (!visible) return;
@@ -109,6 +119,7 @@ export function usePostComposerDraft({
   }, []);
 
   return {
+    autosave,
     subject,
     setSubject,
     message,

@@ -38,7 +38,7 @@ import {
   restoreThreadLayoutEstimateSnapshot,
   THREAD_LAYOUT_ESTIMATE_STORAGE_KEY_PREFIX,
 } from "@/functions/thread/threadLayoutEstimateStorage";
-import { getConfiguredThreadMemoryCacheLimit } from "@/functions/thread/threadMemoryCacheBudget";
+import { trimThreadMemoryCache } from "@/functions/thread/threadMemoryCacheBudget";
 import {
   appendEncodedStoredPostRows,
   encodeStoredPostRows,
@@ -72,11 +72,7 @@ const serializedParsedCacheByUrl = new Map<string, SerializedParsedCacheEntry>()
 function rememberSerializedParsedCache(threadUrl: string, entry: SerializedParsedCacheEntry) {
   serializedParsedCacheByUrl.delete(threadUrl);
   serializedParsedCacheByUrl.set(threadUrl, entry);
-  while (serializedParsedCacheByUrl.size > Math.min(2, getConfiguredThreadMemoryCacheLimit())) {
-    const oldestUrl = serializedParsedCacheByUrl.keys().next().value;
-    if (oldestUrl === undefined) break;
-    serializedParsedCacheByUrl.delete(oldestUrl);
-  }
+  trimThreadMemoryCache(serializedParsedCacheByUrl, (item) => [item.value.length, item.posts.length], 2);
 }
 
 /** 保存済みレス列が現在の先頭と同じオブジェクト列なら、追加直列化へ再利用する。 */

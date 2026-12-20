@@ -97,3 +97,16 @@ test("個別削除と全削除でDATと解析結果を同時に破棄する", ()
   clearThreadDatMemory();
   assert.equal(getThreadDatMemoryValue("thread-2"), null);
 });
+
+test("本文量またはレス数が上限を超えたら最終参照順に外し、大きな最新スレッドは残す", () => {
+  const text = "あ".repeat(1024 ** 2 * 2);
+  for (const key of ["a", "b"]) rememberParsedThreadDatMemory(key, text, [createPost(1)]);
+  assert.ok(getParsedThreadDatMemory("a", text));
+  rememberParsedThreadDatMemory("c", "small", [createPost(1)]);
+  assert.equal(getParsedThreadDatMemory("b", text), null);
+  assert.ok(getParsedThreadDatMemory("a", text));
+  const posts = Array(9000).fill(createPost(1));
+  rememberParsedThreadDatMemory("large", "large", posts);
+  assert.equal(getParsedThreadDatMemory("a", text), null);
+  assert.equal(getParsedThreadDatMemory("large", "large"), posts);
+});

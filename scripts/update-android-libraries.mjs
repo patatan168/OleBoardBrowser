@@ -1,0 +1,118 @@
+/** Android独自の依存は安定版を選び、Expoと共有する依存は導入済みSDKに揃える。 */
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const google = "https://dl.google.com/dl/android/maven2";
+const central = "https://repo.maven.apache.org/maven2";
+const stable = /^\d+\.\d+\.\d+$/;
+
+/** Maven座標から配布元を特定し、壊れた固定値を更新前に拒否する。 */
+function artifact(coordinate) {
+  const [group, name, version, extra] = coordinate.split(":");
+  if (!group || !name || !stable.test(version) || extra !== undefined) {
+    throw new Error(`不正なAndroid依存です: ${coordinate}`);
+  }
+  const base = group.startsWith("androidx.") || group === "org.chromium.net" ? google : central;
+  return { name, version, url: `${base}/${group.replaceAll(".", "/")}/${name}` };
+}
+
+/** 取得先が分かるエラーを返し、不完全な取得ではファイルを更新しない。 */
+async function download(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+  return response;
+}
+
+/** Mavenの掲載順や最新のプレビュー版に影響されず、同一メジャー内で上げる。 */
+export function selectVersion(current, xml) {
+  const versions = [...xml.matchAll(/<version>\s*(\d+\.\d+\.\d+)\s*<\/version>/g)].map((match) => match[1]);
+  if (!versions.length || !xml.includes("</metadata>")) throw new Error("Mavenの安定版一覧が取得できません。");
+  const major = current.split(".")[0];
+  return versions.reduce(
+    (best, version) =>
+      version.startsWith(`${major}.`) && version.localeCompare(best, "en", { numeric: true }) > 0 ? version : best,
+    current,
+  );
+}
+
+/** Expoの通信処理と画像処理をテストでも同じ依存で動かす。定義形式が変わった場合は停止する。 */
+export async function expoLibraries(root) {
+  const modules = join(root, "node_modules");
+  const gradle = await readFile(join(modules, "expo/android/build.gradle"), "utf8");
+  const dependencies = [...gradle.matchAll(/^\s*implementation\s+['"]([^'"]+)['"]/gm)].map((match) => match[1]);
+  const { version } = JSON.parse(await readFile(join(modules, "expo-image/package.json"), "utf8"));
+  const path = `expo-image/local-maven-repo/expo/modules/image/expo.modules.image/${version}/expo.modules.image-${version}.module`;
+  const { variants } = JSON.parse(await readFile(join(modules, path), "utf8"));
+  for (const { dependencies: entries = [] } of variants) {
+    for (const entry of entries) dependencies.push(`${entry.group}:${entry.module}:${entry.version?.requires}`);
+  }
+  /** 異なる版が混在する場合に、先頭だけを採用しない。 */
+  function resolve(id) {
+    const matches = new Set(dependencies.filter((value) => value.startsWith(`${id}:`)));
+    if (matches.size !== 1) throw new Error(`Expoの依存を一意に特定できません: ${id}`);
+    const [value] = matches;
+    artifact(value);
+    return value;
+  }
+  return {
+    okio: resolve("com.squareup.okio:okio"),
+    zstd: resolve("com.squareup.zstd:zstd-kmp-okio"),
+    brotli: resolve("org.brotli:dec"),
+    glide: resolve("com.github.bumptech.glide:glide"),
+    glideOkHttp: resolve("com.github.bumptech.glide:okhttp3-integration"),
+    okHttpVersion: artifact(resolve("com.squareup.okhttp3:okhttp")).version,
+  };
+}
+
+/** 新版のCronet AARを配布元のSHA-256と照合し、その版の同梱ライセンスだけを取り出す。 */
+async function cronetLicense(coordinate, get) {
+  const { name, version, url } = artifact(coordinate);
+  const aar = `${url}/${version}/${name}-${version}.aar`;
+  const [binary, checksum] = await Promise.all([get(aar), get(`${aar}.sha256`)]);
+  const bytes = Buffer.from(await binary.arrayBuffer());
+  if (createHash("sha256").update(bytes).digest("hex") !== (await checksum.text()).trim()) {
+    throw new Error(`CronetのSHA-256が一致しません: ${aar}`);
+  }
+  const temp = await mkdtemp(join(tmpdir(), "ole-cronet-"));
+  try {
+    const archive = join(temp, "cronet.aar");
+    await writeFile(archive, bytes);
+    const text = execFileSync("unzip", ["-p", archive, "third_party_licenses.txt"], { maxBuffer: 8 * 1024 * 1024 });
+    if (!text.toString().trim()) throw new Error("Cronetのライセンスが空です。");
+    return text;
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+/** 全候補の解決が成功してから、ライセンスと固定版を保存する。 */
+export async function updateAndroidLibraries(root, get = download) {
+  const file = join(root, "plugins/androidLibraries.json");
+  const current = JSON.parse(await readFile(file, "utf8"));
+  const { expo, ...independent } = current;
+  const next = { ...independent, expo: await expoLibraries(root) };
+  await Promise.all(
+    Object.entries(independent).map(async ([key, coordinate]) => {
+      const { version, url } = artifact(coordinate);
+      const xml = await (await get(`${url}/maven-metadata.xml`)).text();
+      next[key] = coordinate.slice(0, -version.length) + selectVersion(version, xml);
+    }),
+  );
+  const previous = { ...independent, ...expo };
+  for (const [key, value] of Object.entries({ ...next, ...next.expo })) {
+    if (key !== "expo") console.log(`${key}: ${previous[key] === value ? value : `${previous[key]} → ${value}`}`);
+  }
+  if (JSON.stringify(current) === JSON.stringify(next)) return;
+  const license = (coordinate) => join(root, `assets/licenses/cronet-bundled-${artifact(coordinate).version}.txt`);
+  if (current.cronet !== next.cronet) {
+    await writeFile(license(next.cronet), await cronetLicense(next.cronet, get), { flag: "wx" });
+  }
+  await writeFile(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+  await rename(`${file}.tmp`, file);
+  if (current.cronet !== next.cronet) await unlink(license(current.cronet));
+}
+
+if (import.meta.main) await updateAndroidLibraries(join(import.meta.dirname, ".."));

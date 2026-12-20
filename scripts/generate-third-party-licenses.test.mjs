@@ -13,6 +13,7 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const dir of [
     "scripts",
+    "plugins",
     "src/constants",
     "assets/licenses",
     "node_modules/@biomejs",
@@ -55,9 +56,16 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
     JSON.stringify({ name: "synthetic", version: "1.2.3" }),
   );
   await writeFile(join(root, "node_modules/synthetic/LICENSE"), "自作のライセンス検証文字列\n日本語の保持を確認\n");
+  await writeFile(
+    join(root, "plugins/androidLibraries.json"),
+    JSON.stringify({
+      emoji2: "androidx.emoji2:emoji2-bundled:1.99.0",
+      cronet: "org.chromium.net:cronet-bundled:500.9.0",
+    }),
+  );
   for (const file of [
-    "androidx-emoji2-bundled-1.6.0.txt",
-    "cronet-bundled-500.1.0.txt",
+    "androidx-emoji2-bundled-template.txt",
+    "cronet-bundled-500.9.0.txt",
     "textar-light-IPA-font-license-1.0.txt",
   ]) {
     await writeFile(join(root, "assets/licenses", file), "検証専用の手動ライセンス文字列\n");
@@ -76,6 +84,8 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
   const catalog = loadTypeScriptModule(output, {});
   assert.equal(catalog.APP_LICENSE_TEXT, "アプリ本体の本文\n");
   const entry = catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "synthetic");
+  assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name.startsWith("AndroidX Emoji2")).version, "1.99.0");
+  assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "Cronet Bundled").version, "500.9.0");
   assert.equal(entry.version, "1.2.3");
   assert.equal(
     catalog.THIRD_PARTY_LICENSE_TEXTS[entry.licenseTextKey],

@@ -30,8 +30,7 @@ type BoardReturnEntry = { board: Board; threads: Thread[]; query: string; search
 type BoardNavigationEntry = { board: BoardReturnEntry | undefined; reload: boolean };
 type LinkedThreadEntry = { thread: OpenedThread; selection: BoardNavigationEntry };
 type ForwardEntry =
-  | { board: BoardReturnEntry; reload: boolean }
-  | { thread: OpenedThread; selection?: BoardNavigationEntry };
+  { board: BoardReturnEntry; reload: boolean } | { thread: OpenedThread; selection?: BoardNavigationEntry };
 
 type Dependencies = {
   threadHistoryResolved: boolean;

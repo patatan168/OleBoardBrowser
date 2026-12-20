@@ -30,8 +30,7 @@ export type ResponseActionFlickPointer = {
 };
 
 export type ResponseActionFlickPointerInput =
-  | ResponseActionFlickPointer
-  | { currentTarget?: unknown; nativeEvent: ResponseActionFlickPointer };
+  ResponseActionFlickPointer | { currentTarget?: unknown; nativeEvent: ResponseActionFlickPointer };
 
 /** React NativeとGesture Handlerの入力から画面座標を揃える。 */
 export function getResponseActionFlickPointer(input: ResponseActionFlickPointerInput): ResponseActionFlickPointer {

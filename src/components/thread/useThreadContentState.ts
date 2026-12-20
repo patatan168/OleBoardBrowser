@@ -1,6 +1,6 @@
 /** レスデータ・表示派生キャッシュ・スレッド識別子を画面インスタンス内で所有する。 */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getBoardUrlKey } from "@/functions/board/boardDisplay";
 import { getCachedBoardDefaultName } from "@/functions/board/fetchBoardDefaultName";
 import type { ThreadDefaultNameChange } from "@/functions/board/puniThreadDefaultName";
@@ -11,7 +11,11 @@ import { createResponseAliasMap } from "@/functions/thread/responseAliasStorage"
 import type { ThreadViewMode } from "@/functions/thread/threadReadPosition";
 import type { AsciiArtDetectionCache, BodyTokenCache, MediaLinkCache, SearchTextCache } from "./responseContentTypes";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
-import { clearThreadPresentationLazyCaches, getThreadPresentationLazyCache } from "./threadPresentationLazyCache";
+import {
+  clearThreadPresentationLazyCaches,
+  getThreadPresentationLazyCache,
+  releaseLazyEntries,
+} from "./threadPresentationLazyCache";
 
 registerRuntimeMemoryCleanup("thread-presentation-lazy", clearThreadPresentationLazyCaches);
 
@@ -71,6 +75,17 @@ export function useThreadContentState(
   }
   const searchTextCacheRef = useRef<SearchTextCache | null>(null);
   const asciiArtDetectionCacheRef = useRef<AsciiArtDetectionCache>(new Map());
+  const screenId = useId();
+  // LRUから外れた後も、表示中の画面が再利用するMapは警告ごとに空にする。
+  useEffect(
+    () =>
+      registerRuntimeMemoryCleanup(`thread-screen:${screenId}`, () => {
+        releaseLazyEntries(lazyPresentationCache);
+        asciiArtDetectionCacheRef.current.clear();
+        searchTextCacheRef.current = null;
+      }),
+    [lazyPresentationCache, screenId],
+  );
   const boardUrlRef = useRef(boardUrl);
   const titleRef = useRef(title);
   const urlRef = useRef(url);

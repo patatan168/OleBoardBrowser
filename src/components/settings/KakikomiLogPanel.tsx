@@ -46,7 +46,7 @@ export function KakikomiLogPanel() {
       <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
         <SettingsToggleRow
           title="書き込み履歴を保存"
-          description="成功したレス投稿と新規スレッド作成を、Jane Xeno互換形式で記録します。"
+          description="成功したレス投稿と新規スレッド作成を、Jane Xeno互換形式で記録します。オフでも下書きは全体で3件まで保持し、最新の1件だけ端末に保存します。"
           prominent
           accessibilityLabel="書き込み履歴の保存を切り替え"
           disabled={saving}

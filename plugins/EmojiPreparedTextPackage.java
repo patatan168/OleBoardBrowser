@@ -27,14 +27,6 @@ final class EmojiPreparedTextPackage extends BaseReactPackage implements ViewMan
     this.delegate = delegate;
   }
 
-  /** ロードを早め、間に合わない起動ではReact Native標準のTextViewが補完を担当する。 */
-  static void startEmojiLoad() {
-    if (isSupported() && EmojiCompat.isConfigured()) {
-      EmojiCompat compat = EmojiCompat.get();
-      if (compat.getLoadState() == EmojiCompat.LOAD_STATE_DEFAULT) compat.load();
-    }
-  }
-
   /** ロードが間に合った起動だけ、従来の絵文字補完と同じフォントを組版で使う。 */
   static boolean isReady() {
     return isSupported() && EmojiCompat.isConfigured()
@@ -42,7 +34,7 @@ final class EmojiPreparedTextPackage extends BaseReactPackage implements ViewMan
   }
 
   private static boolean isSupported() {
-    return Build.VERSION.SDK_INT >= 35 && Build.VERSION.SDK_INT < 37;
+    return Build.VERSION.SDK_INT >= 35;
   }
 
   /** 標準パッケージの登録順を維持し、RCTTextの生成だけを差し替える。 */

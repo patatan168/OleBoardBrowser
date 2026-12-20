@@ -10,6 +10,7 @@ import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
 import { createThreadCacheReadTracker } from "./threadCacheReadTracker.ts";
 import * as threadHistoryIndex from "./threadHistoryIndex.ts";
 import * as layoutSnapshots from "./threadLayoutEstimateSnapshot.ts";
+import * as memoryBudget from "./threadMemoryCacheBudget.ts";
 import { normalizeStoredPostRows } from "./threadParsedCache.ts";
 
 /** 端末ストレージとキャッシュの外部依存を差し替える。 */
@@ -37,7 +38,7 @@ function fixture(cache, memoryByUrl = new Map(), storage = {}, files) {
     },
     "@/functions/thread/threadFileCachePolicy": { shouldUseThreadFileCache: () => files !== undefined },
     "@/functions/thread/threadLayoutEstimateSnapshot": layoutSnapshots,
-    "@/functions/thread/threadMemoryCacheBudget": { getConfiguredThreadMemoryCacheLimit: () => 2 },
+    "@/functions/thread/threadMemoryCacheBudget": memoryBudget,
     "@/functions/thread/threadParsedCache": {
       normalizeStoredPosts: () => undefined,
       normalizeStoredPostRows,

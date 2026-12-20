@@ -22,7 +22,7 @@ const jpnkn = {
 const jpnknDatUrl = "https://bbs.jpnkn.com/develop/dat/1568136883.dat";
 const jpnknDat = { body: iconv.encode("名前<><>日付<>レス本文<>スレッド名\n", "Shift_JIS") };
 
-function fixture(responses, os = "android") {
+function fixture(responses, os = "android", boardPost) {
   const requests = [];
   const saved = new Map();
   const respond = async (url, options) => {
@@ -36,6 +36,7 @@ function fixture(responses, os = "android") {
   const { postBbs } = loadProjectModule(
     new URL("./postBbs.ts", import.meta.url),
     {
+      ...(boardPost ? { "../board/boardPostEncoding.ts": boardPost } : {}),
       "expo-device": { modelId: "test", osVersion: "16" },
       "expo/fetch": { fetch: respond },
       "expo-modules-core": { requireOptionalNativeModule: () => null },
@@ -414,6 +415,8 @@ test("Web・Androidの投稿バイト列を各charsetで読み、絵文字とJIS
   const message = "日本語☯️ ☯ 🇯🇵 1️⃣ 🧑🏽‍💻 ¥‾";
   for (const os of ["web", "android"]) {
     for (const encoding of ["UTF-8", "Shift_JIS", "EUC-JP", "ISO-2022-JP"]) {
+      const boardPost = loadProjectModule(new URL("../board/boardPostEncoding.ts", import.meta.url));
+      boardPost.rememberBoardPostEncoding(`${input.boardUrl}subject.txt`, encoding);
       const f = fixture(
         [
           {
@@ -422,8 +425,9 @@ test("Web・Androidの投稿バイト列を各charsetで読み、絵文字とJIS
           },
         ],
         os,
+        boardPost,
       );
-      const result = await f.postBbs({ ...input, encoding, message });
+      const result = await f.postBbs({ ...input, message });
       assert.match(result.message, /日本/u);
       assert.equal(f.requests[0].headers["Content-Type"], `application/x-www-form-urlencoded; charset=${encoding}`);
       const field = f.requests[0].body.match(/(?:^|&)MESSAGE=([^&]*)/)[1];

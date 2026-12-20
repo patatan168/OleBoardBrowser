@@ -38,8 +38,19 @@ export type ThreadPresentationLazyCache = {
 
 const lazyCacheByUrl = new Map<string, ThreadPresentationLazyCache>();
 
+/** 開いた画面のrefからも古い本文やトークンを解放できるよう、Map自体を空にする。 */
+export function releaseLazyEntries(cache: ThreadPresentationLazyCache): void {
+  cache.bodyTokens.entries.clear();
+  cache.bodyTokens.knownBoardUrls = null;
+  cache.bodyTokens.knownWacchois = null;
+  cache.mediaLinks.clear();
+  cache.responseDisplays.clear();
+  cache.responseRenderModels.clear();
+}
+
 /** バックグラウンド移行時に、再生成可能な本文派生キャッシュを破棄する。 */
 export function clearThreadPresentationLazyCaches(): void {
+  for (const cache of lazyCacheByUrl.values()) releaseLazyEntries(cache);
   lazyCacheByUrl.clear();
 }
 

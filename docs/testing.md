@@ -33,6 +33,16 @@ React・OS・通信・保存を置換するテストでは、代替実装の境�
 
 テスト用の投稿・本文・メニュー・AAは架空データや自作の幾何学模様を使います。実サイトの応答全文、記事、歌詞、既存キャラクターのAAを保存しません。実サービスのホスト名などはURL判定に必要な場合に限り使います。第三者ライブラリ・フォント等のライセンス文は検証データとは別に維持します。
 
+## ライブラリの更新
+
+`mise exec -- npm run lib-upd` は現在のExpo SDKメジャーを保ち、npm依存と[Androidの固定版](../plugins/androidLibraries.json)を更新します。更新前に依存定義の差分を確認してください。既存の変更に重ねて実行する場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。
+
+- Emoji2、Cronet、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
+- Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttpはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。
+- 更新前と最終確定後でnpmの直接・間接依存とAndroidの版がすべて同じ場合は、`npm test` を省略します。ライセンス再生成、Expoの互換性確認、Expo Doctor、型チェックは毎回実行します。
+
+Androidの固定版を更新した場合は、[Androidのビルド](#android)でも確認してください。`lib-upd` 自体はGradleを実行しません。
+
 ## 依存構造と責務の境界
 
 `npm run architecture:check`はAndroid・iOS・Webごとに、実行時importの循環を検査します。型だけの参照は循環へ数えず、platform専用・native・共通実装の優先順と文字列による遅延importを扱います。`src/functions`から画面部品・ルートへの参照は、型だけでも検出します。外部パッケージや画像・JSON資産の内部は対象外で、実際のモジュール解決は各ビルドでも確認します。

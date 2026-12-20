@@ -199,6 +199,22 @@ class Http3TransportInstrumentedTest {
     assertEquals("identity", sent.getHeader("Accept-Encoding"))
   }
 
+  /** 非ASCIIの応答ヘッダーでもOkHttpの非同期処理を落とさず、投稿を再送しない。 */
+  @Test fun postWithNonAsciiResponseHeader() {
+    val headers = okhttp3.Headers.Builder().addUnsafeNonAscii("X-Notice", "確認").build()
+    server.enqueue(MockResponse().setHeaders(headers).setBody("ERROR"))
+    val body = "MESSAGE=reply".toRequestBody("application/x-www-form-urlencoded; charset=Shift_JIS".toMediaType())
+    val result = CompletableFuture<String>()
+    client.newCall(Request.Builder().url(server.url("/test/bbs.cgi")).post(body).build()).enqueue(object : okhttp3.Callback {
+      override fun onFailure(call: okhttp3.Call, e: IOException) { result.completeExceptionally(e) }
+      override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+        response.use { result.complete(it.header("X-Notice") + ":" + it.body!!.string()) }
+      }
+    })
+    assertEquals("確認:ERROR", result.get(10, TimeUnit.SECONDS))
+    assertEquals(1, server.requestCount)
+  }
+
   @Test fun postsExactBytesAndDoesNotReplayALostResponse() {
     val bytes = byteArrayOf(110, 97, 109, 101, 61, -126, -96)
     server.enqueue(MockResponse().setBody("accepted")

@@ -1,7 +1,6 @@
 /** DATを管理し、短い閲覧開始では行内スピナーの生成を省く。 */
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { BoardEncodingPicker } from "@/components/common/BoardEncodingPicker";
 import { confirmDeletion } from "@/components/common/confirmDeletion";
 import { DeferredActivityIndicator } from "@/components/common/DeferredActivityIndicator";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
@@ -24,7 +23,6 @@ import {
   type ThreadArchiveContent,
   type ThreadArchiveEntry,
 } from "@/functions/archive/threadArchive";
-import type { EncodingHint } from "@/functions/common/boardEncoding";
 
 type Props = {
   visible: boolean;
@@ -48,7 +46,6 @@ function archiveLoadError(reason: unknown) {
 export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
   const { isDark } = useAppTheme();
   const popupLayout = usePopupLayout();
-  const [encoding, setEncoding] = useState<EncodingHint>("auto");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -99,7 +96,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
   /** ファイル選択を開き、保存が確定したDATを一覧へ追加する。 */
   const handleImport = () =>
     runArchiveAction("import", "DATをインポートできませんでした", async () => {
-      const entry = await importThreadArchive(encoding === "auto" ? undefined : encoding);
+      const entry = await importThreadArchive();
       if (entry) commitEntries((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
     });
 
@@ -200,12 +197,6 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
             {busyId === "import" ? <ActivityIndicator color="#fff" size="small" /> : null}
             <Text style={styles.importText}>DATをインポート</Text>
           </Pressable>
-          <BoardEncodingPicker
-            label="取り込み文字コード"
-            value={encoding}
-            onChange={setEncoding}
-            disabled={busyId !== null}
-          />
           <Text style={[styles.help, isDark && styles.secondaryTextDark]}>
             端末内へ保存し、通信なしで本文を読めます
           </Text>

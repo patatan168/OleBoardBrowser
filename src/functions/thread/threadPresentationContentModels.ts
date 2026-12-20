@@ -7,7 +7,7 @@ import {
   createResponseIdentityIndex,
   type ResponseIdentityIndex,
 } from "@/functions/thread/responseIdentity";
-import { getConfiguredThreadMemoryCacheLimit } from "@/functions/thread/threadMemoryCacheBudget";
+import { trimThreadMemoryCache } from "@/functions/thread/threadMemoryCacheBudget";
 import {
   hasSameThreadIdentityResponseSequence,
   hasSameThreadPresentationResponseSequence,
@@ -24,6 +24,7 @@ export type ThreadPresentationContentModels = Readonly<{
 type ContentModelCacheEntry = Readonly<{
   boardDefaultName: ResponseDefaultName;
   items: readonly typeParseDat[];
+  bodyLength: number;
   models: ThreadPresentationContentModels;
 }>;
 
@@ -93,14 +94,11 @@ export function getOrCreateThreadPresentationContentModels(
   const entry: ContentModelCacheEntry = {
     boardDefaultName,
     items,
+    bodyLength: items.reduce((length, item) => length + item.body.length, 0),
     models: createThreadPresentationContentModels(items, boardDefaultName, responseIdentityIndex),
   };
   contentModelCache.delete(threadUrl);
   contentModelCache.set(threadUrl, entry);
-  while (contentModelCache.size > getConfiguredThreadMemoryCacheLimit()) {
-    const oldestUrl = contentModelCache.keys().next().value;
-    if (oldestUrl === undefined) break;
-    contentModelCache.delete(oldestUrl);
-  }
+  trimThreadMemoryCache(contentModelCache, (item) => [item.bodyLength, item.items.length]);
   return entry.models;
 }

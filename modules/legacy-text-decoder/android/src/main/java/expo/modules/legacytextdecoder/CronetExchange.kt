@@ -121,11 +121,27 @@ internal class CronetExchange(
     request.cancel()
   }
 
+  /** 受信値の非ASCII文字は保持し、不正なヘッダーは通信失敗として呼び出し元へ返す。 */
+  private fun readResponseHeaders(entries: List<Map.Entry<String, String>>): Headers {
+    val builder = Headers.Builder()
+    for ((name, value) in entries) {
+      // OkHttpのaddは送信用のASCII検査を行い、非同期受信中に例外が漏れるとプロセスが終了する。
+      // addUnsafeNonAsciiでも名前は検査される。値の改行と制御文字はここで拒否する。
+      if (value.any { (it < ' ' && it != '\t') || it == '\u007f' }) {
+        throw IOException("Invalid HTTP response header value")
+      }
+      try {
+        builder.addUnsafeNonAscii(name, value)
+      } catch (_: IllegalArgumentException) {
+        throw IOException("Invalid HTTP response header name")
+      }
+    }
+    return builder.build()
+  }
+
   /** Cronetが展開した本文のヘッダーを整え、圧縮前のDATサイズを別に保持する。 */
   private fun response(info: UrlResponseInfo): Response {
-    val raw = Headers.Builder().apply {
-      for ((name, value) in info.allHeadersAsList) add(name, value)
-    }.build()
+    val raw = readResponseHeaders(info.allHeadersAsList)
     val encoding = raw["Content-Encoding"]
     val decoded = encoding?.lowercase()?.split(',')?.all {
       it.trim() in setOf("gzip", "x-gzip", "deflate", "br")

@@ -33,8 +33,7 @@ type Props = {
 };
 
 type ThreadHistoryListItem =
-  | { type: "section"; key: string; title: string }
-  | { type: "entry"; key: string; entry: ThreadHistoryEntry };
+  { type: "section"; key: string; title: string } | { type: "entry"; key: string; entry: ThreadHistoryEntry };
 
 /** 通常の板一覧と同じ、背景画像上での押下状態色。 */
 const PRESSED_ROW_SURFACE_COLORS = { light: "#e2e8f0", dark: "#252c38" } as const;

@@ -1,6 +1,6 @@
 const EDDGE_HOST = "bbs.eddibb.cc";
 const EDDGE_BOARD_KEY = "liveedge";
-const EDDGE_BOARD_PATH = "/" + EDDGE_BOARD_KEY;
+const EDDGE_BOARD_PATH = `/${EDDGE_BOARD_KEY}`;
 const EDDGE_THREAD_PATH = new RegExp(
   `^(?:(?:/test/read\\.cgi)?${EDDGE_BOARD_PATH}/(\\d+)(?:/.*)?|${EDDGE_BOARD_PATH}/dat/(\\d+)\\.dat)$`,
   "u",
@@ -30,7 +30,7 @@ function getEddistUrl(inputUrl: string | URL): URL | null {
 export function getEddgeTopBoard(inputUrl: string) {
   const url = getEddistUrl(inputUrl);
   if (!url || (url.pathname !== "/" && url.pathname !== "")) return null;
-  return { name: "エッヂ", url: url.origin + EDDGE_BOARD_PATH + "/" };
+  return { name: "エッヂ", url: `${url.origin}${EDDGE_BOARD_PATH}/` };
 }
 
 /** エッヂの板・スレッド・DAT URLから板情報を取得する。 */
@@ -38,8 +38,8 @@ export function getEddistBoardLocation(inputUrl: string | URL): EddistBoardLocat
   const url = getEddistUrl(inputUrl);
   if (!url) return null;
   const path = url.pathname;
-  if (path !== EDDGE_BOARD_PATH && path !== EDDGE_BOARD_PATH + "/" && !EDDGE_THREAD_PATH.test(path)) return null;
-  return { boardKey: EDDGE_BOARD_KEY, boardUrl: url.origin + EDDGE_BOARD_PATH + "/" };
+  if (path !== EDDGE_BOARD_PATH && path !== `${EDDGE_BOARD_PATH}/` && !EDDGE_THREAD_PATH.test(path)) return null;
+  return { boardKey: EDDGE_BOARD_KEY, boardUrl: `${url.origin}${EDDGE_BOARD_PATH}/` };
 }
 
 /** エッヂのスレッドまたはDAT URLからスレッド情報を取得する。 */
@@ -48,7 +48,7 @@ export function getEddistThreadLocation(inputUrl: string | URL): EddistThreadLoc
   if (!url) return null;
   const match = EDDGE_THREAD_PATH.exec(url.pathname);
   if (!match) return null;
-  return { boardKey: EDDGE_BOARD_KEY, boardUrl: url.origin + EDDGE_BOARD_PATH + "/", threadKey: match[1] ?? match[2] };
+  return { boardKey: EDDGE_BOARD_KEY, boardUrl: `${url.origin}${EDDGE_BOARD_PATH}/`, threadKey: match[1] ?? match[2] };
 }
 
 /** エッヂの正規スレッド閲覧URLを組み立てる。 */

@@ -56,13 +56,13 @@ function inferArchiveTitle(datText: string, fileName: string) {
  * @returns キャンセル時はnull、保存時は作成したアーカイブ情報。
  * @throws サイズ超過、DAT形式不正、ファイル操作失敗時。
  */
-export async function importThreadArchive(hint?: DatTextEncoding): Promise<ThreadArchiveEntry | null> {
+export async function importThreadArchive(): Promise<ThreadArchiveEntry | null> {
   const selected = await pickDatFile();
   if (!selected) return null;
   if (selected.bytes.byteLength === 0) throw new Error("空のDATファイルはインポートできません");
   assertImportFileSize(selected.bytes.byteLength, MAX_DAT_IMPORT_BYTES, DAT_IMPORT_SIZE_ERROR);
 
-  const { datText, encoding } = decodeImportedDat(selected.bytes, hint);
+  const { datText, encoding } = decodeImportedDat(selected.bytes);
   const responseCount = validateAndCountDatResponses(datText);
   const entry: ThreadArchiveEntry = {
     id: `archive-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,

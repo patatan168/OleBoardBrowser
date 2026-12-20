@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { addEmojiCompatInitialization } from "./withAndroidEmojiCompat.js";
 import plugin from "./withAndroidPreparedTextLayout.js";
 
 for (const newline of ["\n", "\r\n"]) {
@@ -20,13 +21,25 @@ for (const newline of ["\n", "\r\n"]) {
       "}",
       "",
     ].join(newline);
+    const previous = source.replace(
+      "    loadReactNative(this)",
+      [
+        "    // @generated begin ole-prepared-text-emoji-load - expo prebuild (DO NOT MODIFY) sync-old",
+        "    EmojiPreparedTextPackage.startEmojiLoad()",
+        "    // @generated end ole-prepared-text-emoji-load",
+        "    loadReactNative(this)",
+      ].join(newline),
+    );
     const first = plugin.addPreparedTextLayoutPolicy(source, "kt");
+    assert.equal(plugin.addPreparedTextLayoutPolicy(previous, "kt"), first);
     const second = plugin.addPreparedTextLayoutPolicy(first, "kotlin");
     assert.equal(second, first);
     assert.ok(
       first.indexOf("PackageList(this).packages.apply") < first.indexOf("EmojiPreparedTextPackage.install(this)"),
     );
-    assert.ok(first.indexOf("EmojiPreparedTextPackage.startEmojiLoad()") < first.indexOf("loadReactNative(this)"));
+    const app = addEmojiCompatInitialization(first, "kt");
+    assert.match(app, /EmojiCompat\.init\(emojiCompatConfig\)[\s\S]*loadReactNative\(this\)/);
+    assert.ok(app.includes("override fun enablePreparedTextLayout() = EmojiPreparedTextPackage.isReady()"));
     assert.ok(first.indexOf("loadReactNative(this)") < first.indexOf("val preparedTextDefaults"));
     assert.ok(
       first.indexOf("val preparedTextDefaults") <

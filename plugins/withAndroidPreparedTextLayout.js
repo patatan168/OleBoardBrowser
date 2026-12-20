@@ -1,12 +1,12 @@
 /**
  * Androidで計測時の文字組版を表示にも再利用し、UIスレッドでの重複組版を減らす。
- * Android 15〜16でEmojiCompatの準備が間に合った場合は、組版に絵文字補完を組み込む。
+ * Android 15以降でEmojiCompatの準備が間に合った場合は、組版に絵文字補完を組み込む。
  * RN 0.86の内部設定を使うため、STABLEの他の設定は委譲し、描画開始前だけ上書きする。
  */
 const { readFile, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const { withMainApplication, withProjectBuildGradle } = require("@expo/config-plugins");
-const { mergeContents } = require("@expo/config-plugins/build/utils/generateCode");
+const { mergeContents, removeGeneratedContents } = require("@expo/config-plugins/build/utils/generateCode");
 
 const initialization = `    // loadReactNativeが登録したSTABLEの設定を維持し、ReactHostの初期化前だけ変更する。
     if (DefaultNewArchitectureEntryPoint.releaseLevel == ReleaseLevel.STABLE &&
@@ -14,8 +14,7 @@ const initialization = `    // loadReactNativeが登録したSTABLEの設定を�
       val preparedTextDefaults = ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android()
       val accessedBeforePreparedText = ReactNativeFeatureFlags.dangerouslyForceOverride(
         object : ReactNativeFeatureFlagsProvider by preparedTextDefaults {
-          override fun enablePreparedTextLayout() = android.os.Build.VERSION.SDK_INT >= 37 ||
-            EmojiPreparedTextPackage.isReady()
+          override fun enablePreparedTextLayout() = EmojiPreparedTextPackage.isReady()
           override fun enableViewRecycling() = enablePreparedTextLayout()
           // 組版済みのTextViewは共通フラグだけを参照する。従来のTextViewは個別フラグで除く。
           override fun enableViewRecyclingForText() = false
@@ -46,8 +45,10 @@ function addPreparedTextLayoutPolicy(source, language) {
   if ((source.match(packageList) ?? []).length !== 1)
     throw new Error("文字組版用のReactパッケージを設定する位置を一意に特定できません。");
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  // 旧版の手動ロード呼び出しが差分prebuildで残ると、削除済みメソッドを参照してしまう。
+  const normalized = source.replace(/\r\n/g, "\n");
   const imports = mergeContents({
-    src: source.replace(/\r\n/g, "\n"),
+    src: removeGeneratedContents(normalized, "ole-prepared-text-emoji-load") ?? normalized,
     newSrc: [
       "ReactNativeFeatureFlags",
       "ReactNativeFeatureFlagsProvider",
@@ -68,16 +69,8 @@ function addPreparedTextLayoutPolicy(source, language) {
     offset: 1,
     comment: "//",
   }).contents;
-  const emojiLoad = mergeContents({
-    src: packages,
-    newSrc: "    EmojiPreparedTextPackage.startEmojiLoad()",
-    tag: "ole-prepared-text-emoji-load",
-    anchor: loadReactNative,
-    offset: 0,
-    comment: "//",
-  }).contents;
   const result = mergeContents({
-    src: emojiLoad,
+    src: packages,
     newSrc: initialization,
     tag: "ole-prepared-text-layout-install",
     anchor: loadReactNative,

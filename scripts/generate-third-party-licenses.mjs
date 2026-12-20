@@ -7,7 +7,7 @@ const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptDirectory, "..");
 const lockfilePath = join(projectRoot, "package-lock.json");
 const outputPath = join(projectRoot, "src/constants/thirdPartyLicenses.ts");
-const androidEmoji2LicensePath = join(projectRoot, "assets/licenses/androidx-emoji2-bundled-1.6.0.txt");
+const androidEmoji2LicensePath = join(projectRoot, "assets/licenses/androidx-emoji2-bundled-template.txt");
 const textarLightLicensePath = join(projectRoot, "assets/licenses/textar-light-IPA-font-license-1.0.txt");
 const biomeCliPath = join(projectRoot, "node_modules/@biomejs/biome/bin/biome");
 const checksOnly = process.argv.includes("--check");
@@ -47,20 +47,26 @@ function readLicenseText(packagePath) {
 
 /** package-lock外でAndroidビルドへ追加する依存関係の表示情報を返す。 */
 function createManualLicensePackages() {
+  const libraries = JSON.parse(readFileSync(join(projectRoot, "plugins/androidLibraries.json"), "utf8"));
+  const emojiVersion = libraries.emoji2.split(":")[2];
+  const cronetVersion = libraries.cronet.split(":")[2];
   return [
     {
       name: "AndroidX Emoji2 Bundled / Noto Color Emoji Compat",
-      version: "1.6.0",
+      version: emojiVersion,
       license: "Apache-2.0 AND OFL-1.1 AND Unicode-3.0",
-      repositoryUrl: "https://developer.android.com/jetpack/androidx/releases/emoji2#1.6.0",
-      ownLicenseText: readFileSync(androidEmoji2LicensePath, "utf8").replace(/\r\n/g, "\n").trim(),
+      repositoryUrl: `https://developer.android.com/jetpack/androidx/releases/emoji2#${emojiVersion}`,
+      ownLicenseText: readFileSync(androidEmoji2LicensePath, "utf8")
+        .replace("{version}", emojiVersion)
+        .replace(/\r\n/g, "\n")
+        .trim(),
     },
     {
       name: "Cronet Bundled",
-      version: "500.1.0",
+      version: cronetVersion,
       license: "Chromium and bundled third-party licenses",
       repositoryUrl: "https://chromium.googlesource.com/chromium/src",
-      ownLicenseText: readFileSync(join(projectRoot, "assets/licenses/cronet-bundled-500.1.0.txt"), "utf8")
+      ownLicenseText: readFileSync(join(projectRoot, `assets/licenses/cronet-bundled-${cronetVersion}.txt`), "utf8")
         .replace(/\r\n/g, "\n")
         .trim(),
     },

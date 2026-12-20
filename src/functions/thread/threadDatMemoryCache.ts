@@ -1,6 +1,6 @@
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { EncodingHint } from "../common/boardEncoding.ts";
-import { getConfiguredThreadMemoryCacheLimit } from "./threadMemoryCacheBudget.ts";
+import { trimThreadMemoryCache } from "./threadMemoryCacheBudget.ts";
 
 export type ThreadDatMemoryValue = Readonly<{
   datText: string;
@@ -24,11 +24,7 @@ const threadDatMemoryCache = new Map<string, ThreadDatMemoryEntry>();
 function rememberEntry(threadUrl: string, entry: ThreadDatMemoryEntry) {
   threadDatMemoryCache.delete(threadUrl);
   threadDatMemoryCache.set(threadUrl, entry);
-  while (threadDatMemoryCache.size > getConfiguredThreadMemoryCacheLimit()) {
-    const oldestUrl = threadDatMemoryCache.keys().next().value;
-    if (oldestUrl === undefined) break;
-    threadDatMemoryCache.delete(oldestUrl);
-  }
+  trimThreadMemoryCache(threadDatMemoryCache, (item) => [item.datText.length, item.posts?.length ?? 0]);
 }
 
 /**

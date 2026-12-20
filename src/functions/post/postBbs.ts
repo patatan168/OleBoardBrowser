@@ -40,7 +40,6 @@ const POST_REJECTION_MESSAGE =
   /(?:書き込[みむ]|書きこ[みむ]|投稿)(?:が|は|に)?(?:できません|できない|失敗)|書き[込こ]めません|書き[込こ]まれません/u;
 
 export type PostInput = BoardPostInput & {
-  encoding?: BoardEncoding;
   /** 投稿画面を閉じた場合に、jpnknの投稿前のDAT取得と投稿通信を中止する。 */
   signal?: AbortSignal;
 };
@@ -288,9 +287,9 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(endpoint)}` : endpoint;
   const formEncoding = shitarabaRequest
     ? "EUC-JP"
-    : jpnkn
+    : jpnkn || specializedRequest
       ? "Shift_JIS"
-      : (input.encoding ?? (specializedRequest ? "Shift_JIS" : getBoardPostEncoding(boardUrl)));
+      : getBoardPostEncoding(boardUrl);
   const refererUrl = thread ?? boardUrl;
   const postReferer = specializedRequest?.referer ?? `${refererUrl.origin}${refererUrl.pathname}`;
   /** 同一投稿先へ、現在のCookieと指定フィールドを使って1回送信する。 */

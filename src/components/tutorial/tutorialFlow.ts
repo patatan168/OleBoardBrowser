@@ -1,14 +1,6 @@
 /** 実画面の操作が成立したときだけ先へ進む練習手順。 */
 export type TutorialStep =
-  | "welcome"
-  | "board"
-  | "search"
-  | "query"
-  | "thread"
-  | "longPress"
-  | "reply"
-  | "compose"
-  | "posted";
+  "welcome" | "board" | "search" | "query" | "thread" | "longPress" | "reply" | "compose" | "posted";
 export type TutorialEvent =
   | "start"
   | "boardOpened"

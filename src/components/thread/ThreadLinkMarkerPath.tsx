@@ -1,16 +1,17 @@
 /** 同じ色のリンクマーカーを一つのSVGパスへまとめ、移動中だけ手前に描く。 */
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet } from "react-native";
 import Animated, {
   Easing,
   type SharedValue,
   useAnimatedProps,
+  useAnimatedReaction,
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
 } from "react-native-reanimated";
 import Svg, { Path, type PathProps } from "react-native-svg";
-import { scheduleOnUI } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import type { ResponseUrlKind } from "@/functions/thread/responseUrl";
 import { resolveResponseLinkColor } from "./responseLinkColors";
 import {
@@ -166,18 +167,34 @@ export function ThreadLinkMarkerPaths({
   const movingPaths = useDerivedValue(() => getMovingMarkerPaths(frame.get(), progress.get()));
   const outlineProps = useAnimatedProps<PathProps>(() => ({ d: movingPaths.get().outline }));
   const reduceMotion = useReducedMotion();
-  const lastCommit = useRef({ target, updateKey, x });
+  const lastCommit = useRef({ target, updateKey, x, revision: 0 });
+  const revision = useSharedValue(0);
+  const [settled, setSettled] = useState(target);
+
+  /** 移動中の再計測や連続更新をまたいだ古い完了通知は無視する。 */
+  const finishMotion = useCallback((completed: number) => {
+    const latest = lastCommit.current;
+    if (latest.revision === completed) setSettled(latest.target);
+  }, []);
+  useAnimatedReaction(
+    () => (progress.get() === 1 ? revision.get() : 0),
+    (completed, previous) => {
+      if (completed && completed !== previous) scheduleOnRN(finishMotion, completed);
+    },
+  );
 
   useLayoutEffect(() => () => generation.set((current) => current + 1), [generation]);
 
   useLayoutEffect(() => {
     const previous = lastCommit.current;
-    lastCommit.current = { target, updateKey, x };
+    const nextRevision = previous.revision + Number(previous.target !== target);
+    lastCommit.current = { target, updateKey, x, revision: nextRevision };
     if (previous.target === target) return;
 
     scheduleOnUI(
       (next, nextX, listUpdated, sameColumn, motionReduced) => {
         "worklet";
+        revision.set(nextRevision);
         const current = frame.get();
         const amount = progress.get();
         // つまみ高の実測が後から届いても、表示中の位置を起点にする。
@@ -206,9 +223,26 @@ export function ThreadLinkMarkerPaths({
       x === previous.x,
       reduceMotion,
     );
-  }, [frame, generation, progress, reduceMotion, target, updateKey, x]);
+  }, [frame, generation, progress, reduceMotion, revision, target, updateKey, x]);
 
   const kinds = Object.keys(target.groups) as ResponseUrlKind[];
+  // AnimatedPath の初期 d は更新前のまま残る。移動後は確定した座標を通常の SVG に渡す。
+  if (settled === target) {
+    return (
+      <Svg pointerEvents="none" width={width} height={height} style={styles.overlay}>
+        {kinds.map((kind) => (
+          <Path
+            key={kind}
+            d={target.groups[kind]?.fullPath}
+            fill="none"
+            stroke={resolveResponseLinkColor(kind, isDark, customLinkColor)}
+            strokeWidth={THREAD_LINK_MARKER_DIAMETER}
+            strokeLinecap="round"
+          />
+        ))}
+      </Svg>
+    );
+  }
   return (
     <>
       {[false, true].map((movingLayer) => (

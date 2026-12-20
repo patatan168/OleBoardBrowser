@@ -14,6 +14,8 @@ android {
   }
 }
 
+def oleLibraries = new groovy.json.JsonSlurper().parse(file('../../../plugins/androidLibraries.json'))
+
 dependencies {
-  implementation 'androidx.appcompat:appcompat:1.7.1'
+  implementation oleLibraries.appcompat
 }

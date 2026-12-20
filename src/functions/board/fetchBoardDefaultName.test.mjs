@@ -24,6 +24,8 @@ function fixture(fetchText = async () => "BBS_NONAME_NAME=名無しさん") {
     new URL("../../components/thread/useThreadContentState.ts", import.meta.url),
     {
       react: {
+        useId: () => "screen",
+        useEffect() {},
         useMemo: (create) => create(),
         useRef: (current) => ({ current }),
         useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
