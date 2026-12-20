@@ -488,5 +488,5 @@ const styles = StyleSheet.create({
   counterText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   message: { color: "#e2e8f0", fontSize: 12 },
   external: { paddingHorizontal: 14, paddingVertical: 7 },
-  externalText: { color: "#93c5fd", fontSize: 12, textDecorationLine: "underline" },
+  externalText: { color: "#93c5fd", fontSize: 12, textDecorationLine: "none" },
 });

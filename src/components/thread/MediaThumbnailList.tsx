@@ -9,9 +9,11 @@ import {
   Pressable,
   ScrollView,
   type ScrollViewProps,
+  type StyleProp,
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from "react-native";
 import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
@@ -44,6 +46,7 @@ import {
 } from "@/functions/thread/edgeNavigationGesture";
 import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
 import { ResponseFlickGestureSurface } from "./ResponseFlickGestureSurface";
+import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
 
 type Props = {
   mediaLinks: readonly MediaLink[];
@@ -355,6 +358,30 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     void viewer.open(allowedLinks, selectedIndex);
   };
 
+  /** Androidではレス行が移動・離指を追跡するため、長押し開始時のイベントをそのまま渡す。 */
+  const renderBlankTarget = (
+    accessibilityLabel: string,
+    style: StyleProp<ViewStyle>,
+    suppressPress?: () => boolean,
+  ) => {
+    const begin = (event?: ResponseActionFlickPointerInput) => {
+      if (event && !suppressPress?.()) onBackgroundLongPress?.(event);
+    };
+    const target = { accessibilityLabel, style, onPress: onBackgroundPress };
+    if (Platform.OS === "android") {
+      return <ResponseLongPressSurface {...target} onLongPress={begin} />;
+    }
+    return (
+      <ResponseFlickGestureSurface
+        {...target}
+        onLongPressStart={begin}
+        onLongPressMove={(pointer) => onBackgroundLongPressMove?.(pointer)}
+        onLongPressEnd={(pointer) => onBackgroundLongPressEnd?.(pointer)}
+        onLongPressCancel={() => onBackgroundLongPressCancel?.()}
+      />
+    );
+  };
+
   if (mediaLinks.length === 0) return null;
 
   return (
@@ -499,22 +526,13 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
             <View style={{ width: (mediaLinks.length - cardEnd - 1) * stride - THUMBNAIL_GAP }} />
           ) : null}
         </MediaGestureScrollView>
-        {mediaBlankTargetWidth > 0 && (onBackgroundPress || onBackgroundLongPress) ? (
-          <ResponseFlickGestureSurface
-            accessibilityLabel={
-              onBackgroundPress ? "このレスの安価ツリーを表示。長押しでレスメニュー" : "長押しでレスメニュー"
-            }
-            onLongPressStart={(pointer) => {
-              if (shouldSuppressGesturePress?.()) return;
-              onBackgroundLongPress?.(pointer);
-            }}
-            onLongPressMove={(pointer) => onBackgroundLongPressMove?.(pointer)}
-            onLongPressEnd={(pointer) => onBackgroundLongPressEnd?.(pointer)}
-            onLongPressCancel={() => onBackgroundLongPressCancel?.()}
-            onPress={onBackgroundPress}
-            style={[styles.mediaBlankTapTarget, { width: mediaBlankTargetWidth }]}
-          />
-        ) : null}
+        {mediaBlankTargetWidth > 0 && (onBackgroundPress || onBackgroundLongPress)
+          ? renderBlankTarget(
+              onBackgroundPress ? "このレスの安価ツリーを表示。長押しでレスメニュー" : "長押しでレスメニュー",
+              [styles.mediaBlankTapTarget, { width: mediaBlankTargetWidth }],
+              shouldSuppressGesturePress,
+            )
+          : null}
       </View>
       {imageMediaLinks.length > 0 ? (
         <View style={styles.batchSection}>
@@ -562,17 +580,9 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                 <Text style={[styles.selectButtonText, isDark && styles.selectButtonTextDark]}>選択して保存</Text>
               </Pressable>
             ) : null}
-            {onBackgroundLongPress ? (
-              <ResponseFlickGestureSurface
-                accessibilityLabel="画像保存欄の余白。長押しでレスメニュー"
-                onLongPressStart={onBackgroundLongPress}
-                onLongPressMove={(pointer) => onBackgroundLongPressMove?.(pointer)}
-                onLongPressEnd={(pointer) => onBackgroundLongPressEnd?.(pointer)}
-                onLongPressCancel={() => onBackgroundLongPressCancel?.()}
-                onPress={onBackgroundPress}
-                style={styles.batchBlankTapTarget}
-              />
-            ) : null}
+            {onBackgroundLongPress
+              ? renderBlankTarget("画像保存欄の余白。長押しでレスメニュー", styles.batchBlankTapTarget)
+              : null}
           </View>
           {batchMessage ? (
             <Text style={[styles.batchMessage, isDark && styles.batchMessageDark]}>{batchMessage}</Text>

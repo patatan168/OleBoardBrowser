@@ -56,7 +56,10 @@ type Props = Omit<ImageProps, "source"> & {
 
 type LoadState = "loading" | "loaded" | "error" | "canceled";
 type UrlLoadState = { url: string; state: LoadState };
-type SizeGateState = { key: string; decision: MediaImageSizeDecision | null };
+type SizeGateState = { key: string } & (
+  | { decision: MediaImageSizeDecision; pending?: never }
+  | { decision: null; pending: "cache" | "probe" }
+);
 type ResolvedSourceState = { source: string | ImageSource; url: string };
 
 const UNLIMITED_IMAGE_SIZE_POLICY: MediaImageSizePolicy = { maximumBytes: null, allowUnknownSize: true };
@@ -164,10 +167,11 @@ export function CachedMediaImage({
   const onPreviewSettledRef = useRef(onPreviewSettled);
   onPreviewSettledRef.current = onPreviewSettled;
   const sizeGateKey = `${url}|${imageSizePolicy.maximumBytes ?? "unlimited"}|${imageSizePolicy.allowUnknownSize}`;
-  const [sizeGate, setSizeGate] = useState<SizeGateState>(() => ({
-    key: sizeGateKey,
-    decision: imageSizePolicy.maximumBytes === null ? { allowed: true, byteLength: null, reason: "allowed" } : null,
-  }));
+  const [sizeGate, setSizeGate] = useState<SizeGateState>(() =>
+    imageSizePolicy.maximumBytes === null || hasMediaPreviewCache(url)
+      ? { key: sizeGateKey, decision: { allowed: true, byteLength: null, reason: "allowed" } }
+      : { key: sizeGateKey, decision: null, pending: "cache" },
+  );
   const [sizeOverrideKey, setSizeOverrideKey] = useState<string | null>(null);
   const [resolvedSource, setResolvedSource] = useState<ResolvedSourceState | null>(null);
   const currentSizeDecision = sizeGate.key === sizeGateKey ? sizeGate.decision : null;
@@ -186,14 +190,21 @@ export function CachedMediaImage({
     }
     const controller = new AbortController();
     let active = true;
-    setSizeGate({ key: sizeGateKey, decision: null });
+    // ディスク照会中は容量確認の表示を出さず、未保存と判明した画像だけ配信元へ問い合わせる。
+    setSizeGate((current) =>
+      current.key === sizeGateKey && current.pending === "cache"
+        ? current
+        : { key: sizeGateKey, decision: null, pending: "cache" },
+    );
     void checkMediaPreviewCache(url)
-      .then(async (cached) =>
-        cached
-          ? ({ allowed: true, byteLength: null, reason: "allowed" } as const)
-          : probeMediaImageSize(url, { maximumBytes, allowUnknownSize }, controller.signal),
-      )
-      .then((decision) => {
+      .then(async (cached) => {
+        if (!active) return;
+        if (cached) {
+          setSizeGate({ key: sizeGateKey, decision: { allowed: true, byteLength: null, reason: "allowed" } });
+          return;
+        }
+        setSizeGate({ key: sizeGateKey, decision: null, pending: "probe" });
+        const decision = await probeMediaImageSize(url, { maximumBytes, allowUnknownSize }, controller.signal);
         if (!active) return;
         setSizeGate({ key: sizeGateKey, decision });
         if (!decision.allowed) onPreviewSettledRef.current?.();
@@ -386,7 +397,7 @@ export function CachedMediaImage({
           style={[StyleSheet.absoluteFill, imageStyle]}
         />
       ) : null}
-      {checkingSize ? (
+      {sizeGate.key === sizeGateKey && sizeGate.pending === "probe" ? (
         <View pointerEvents="none" style={[styles.status, darkStatus && styles.statusDark]}>
           <Text style={[styles.loadingText, darkStatus && styles.loadingTextDark]}>画像サイズを確認中…</Text>
         </View>

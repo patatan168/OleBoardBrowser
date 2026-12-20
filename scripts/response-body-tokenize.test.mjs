@@ -108,6 +108,20 @@ test("括弧を通常文として残し、直後のURL・安価・IDをそれぞ
   }
 });
 
+test("URLとIDのリンクは下線を引かず、リンク色と読み上げ用の役割を保つ", () => {
+  const elements = ResponseBody({
+    tokens: tokenizeResponseBody("https://example.test/a ID:ABC", new Set(["ABC"]), new Set()),
+    searchQuery: "",
+  });
+  const links = elements.filter((element) => element.props?.accessibilityRole === "link");
+  assert.equal(links.length, 2);
+  for (const link of links) {
+    const style = Object.assign({}, ...link.props.style);
+    assert.equal(style.textDecorationLine, "none");
+    assert.ok(style.color);
+  }
+});
+
 test("描画するリンク要素とタップ・長押しの対象に括弧を含めない", () => {
   const url = "https://example.com/a_(b)";
   const body = `（${url}）`;

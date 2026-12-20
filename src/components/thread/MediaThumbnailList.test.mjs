@@ -118,6 +118,21 @@ function fixture(props) {
       }),
     },
   });
+  const { ResponseLongPressSurface } = loadTypeScriptModule(
+    new URL("./ResponseLongPressSurface.tsx", import.meta.url),
+    {
+      ...dependencies,
+      "./ThreadInteractionTimingContext": { useThreadActionLongPressDelay: () => 380 },
+      "./ThreadCompetingGestureContext": {
+        useLongPressGesturePreemption: () => ({
+          beginPreemption() {},
+          cancelPreemption() {},
+          commitPreemption() {},
+        }),
+      },
+    },
+  );
+  dependencies["./ResponseLongPressSurface"] = { ResponseLongPressSurface };
   const { MediaThumbnailList: renderList } = loadTypeScriptModule(url, dependencies);
   const element = renderList({ settings: { mosaicEnabled: false }, warningCount: 0, ...props });
   const nodes = [];
@@ -136,6 +151,9 @@ function fixture(props) {
   render();
   return {
     videoCacheChecks,
+    blankTargets() {
+      return nodes.filter((node) => node.type === ResponseLongPressSurface).map((node) => node.type(node.props).props);
+    },
     gestures() {
       const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
       createdGestures.length = 0;
@@ -285,4 +303,30 @@ test("取得保留が有効なら動画キャッシュを照会し、保存済�
   const absent = fixture({ mediaLinks: [video], deferPreviews: true });
   assert.deepEqual(absent.videoCacheChecks, [video.previewUrl]);
   assert.equal(absent.press(0), undefined);
+});
+
+test("Androidの画像右側と保存欄の余白は長押し開始をレス行へ渡し、押下解除で閉じたりタップしたりしない", () => {
+  const calls = [];
+  let suppressed = false;
+  const targets = fixture({
+    mediaLinks: [image("a")],
+    gestureTouchHandlers: { shouldSuppressPress: () => suppressed },
+    onBackgroundLongPress: (event) => calls.push(event),
+    onBackgroundPress: () => calls.push("tap"),
+    onBackgroundLongPressCancel: () => calls.push("cancel"),
+    onBackgroundLongPressEnd: () => calls.push("end"),
+  }).blankTargets();
+  assert.equal(targets.length, 2);
+  const event = { currentTarget: {}, nativeEvent: { pageX: 220, pageY: 90 }, stopPropagation() {} };
+  for (const target of targets) {
+    target.onPress(event);
+    target.onPressIn(event);
+    target.onLongPress(event);
+    target.onPressOut(event);
+    target.onPress(event);
+  }
+  assert.deepEqual(calls, ["tap", event, "tap", event]);
+  suppressed = true;
+  targets[0].onLongPress(event);
+  assert.equal(calls.length, 4);
 });

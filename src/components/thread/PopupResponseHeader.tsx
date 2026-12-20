@@ -157,12 +157,12 @@ export function PopupResponseHeader({
 
 const styles = StyleSheet.create({
   headingRow: { position: "relative", flexDirection: "row", paddingRight: RESPONSE_JUMP_BUTTON_WIDTH },
-  sourceNumber: { textDecorationLine: "underline", fontWeight: "900" },
+  sourceNumber: { textDecorationLine: "none", fontWeight: "900" },
   headingFlow: { flex: 1 },
   heading: { color: "#0f172a", fontWeight: "700" },
   textDark: { color: "#f1f5f9" },
   wacchoi: { fontSize: 11, fontWeight: "400" },
-  identityLink: { color: IDENTITY_LINK_COLORS.light, textDecorationLine: "underline" },
+  identityLink: { color: IDENTITY_LINK_COLORS.light, textDecorationLine: "none" },
   identityLinkDark: { color: IDENTITY_LINK_COLORS.dark },
   meta: { fontSize: 10 },
 });

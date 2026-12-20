@@ -146,9 +146,12 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         assert.ok(
           headerNodes.some(
             (node) =>
-              node.type === "Text" && node.props.children === 1 && node.props.style?.textDecorationLine === "underline",
+              node.type === "Text" &&
+              node.props.children === 1 &&
+              node.props.style?.fontWeight === "900" &&
+              node.props.style.textDecorationLine === "none",
           ),
-          "タップ元のレス番号を強調する",
+          "タップ元のレス番号を下線なしの太字で強調する",
         );
       }
       const body = nodes.find((node) => node.type === "ResponseBody");

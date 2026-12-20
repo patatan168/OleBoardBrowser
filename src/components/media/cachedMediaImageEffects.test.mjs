@@ -95,7 +95,13 @@ test("許可済みサイズ判定を同値更新せず、URL変更時は旧判�
 });
 
 /** 実際の画像要素を描画し、失敗通知と再マウントの境界を確認する。 */
-function createImageFixture(url, retryImgurPreview = true, showLoadingProgress = false, platform = "android") {
+function createImageFixture(
+  url,
+  retryImgurPreview = true,
+  showLoadingProgress = false,
+  platform = "android",
+  sizeCheck,
+) {
   const slots = [];
   const failures = [];
   const settled = [];
@@ -167,9 +173,11 @@ function createImageFixture(url, retryImgurPreview = true, showLoadingProgress =
     "@/components/media/MediaPreviewCacheProvider": { useMediaPreviewCacheReady: () => true },
     "./MediaPreviewPressable": {},
     "./ImageLoadingOverlay": { ImageLoadingOverlay: "ImageLoadingOverlay" },
-    "@/functions/media/mediaImageSizePolicy": {},
-    "@/functions/media/mediaImageSizeProbe": {},
+    "@/functions/media/mediaImageSizePolicy": { formatMediaImageSizeBlockReason: () => "上限超過" },
+    "@/functions/media/mediaImageSizeProbe": { probeMediaImageSize: sizeCheck?.probe },
     "@/functions/media/mediaPreviewCache": {
+      hasMediaPreviewCache: (url) => sizeCheck?.known?.(url) ?? false,
+      checkMediaPreviewCache: sizeCheck?.check,
       getMediaPreviewImageSource: (value) => value,
       rejectMediaPreviewCache() {},
       rememberMediaPreviewCache() {},
@@ -181,7 +189,9 @@ function createImageFixture(url, retryImgurPreview = true, showLoadingProgress =
       rememberMediaPreviewFailure: (value) => failures.push(value),
     },
   };
+  if (sizeCheck) dependencies.react.useEffect = dependencies.react.useLayoutEffect;
   const { CachedMediaImage } = loadTypeScriptModule(new URL("./CachedMediaImage.tsx", import.meta.url), dependencies, {
+    AbortController,
     performance: { now: () => now },
   });
   /** 実際の表示コンポーネントを描画し、画像と読み込み行を取り出す。 */
@@ -426,4 +436,47 @@ test("静止画表示後も判定完了まで読込中を表示し、通常の�
       .props.children.some((child) => child?.type === "ImageLoadingOverlay"),
     false,
   );
+});
+
+test("画像ビューアーはメモリ・ディスクのキャッシュヒット時にサイズ確認を一度も表示しない", async () => {
+  const probes = [];
+  const fixture = createImageFixture("known", false, true, "android", {
+    known: (url) => url === "known",
+    check: async (url) => url === "disk",
+    probe: (url) => {
+      probes.push(url);
+      return new Promise(() => {});
+    },
+  });
+  const render = (url) => {
+    const tree = fixture.renderContainer({ url, imageSizePolicy: { maximumBytes: 100, allowUnknownSize: false } });
+    const children = tree.props.children;
+    return {
+      source: children.find((node) => node?.type === "Image")?.props.source,
+      checking: children.some((node) => node?.props.children?.props?.children === "画像サイズを確認中…"),
+    };
+  };
+  assert.deepEqual(render("known"), { source: "known", checking: false });
+  assert.deepEqual(render("disk"), { source: undefined, checking: false });
+  await new Promise(setImmediate);
+  assert.deepEqual(render("disk"), { source: "disk", checking: false });
+  assert.deepEqual(probes, []);
+  assert.deepEqual(render("new"), { source: undefined, checking: false });
+  await new Promise(setImmediate);
+  assert.deepEqual(render("new"), { source: undefined, checking: true });
+  assert.deepEqual(probes, ["new"]);
+});
+
+test("画像切替後に旧URLのディスク照会が完了してもサイズ確認を開始しない", async () => {
+  const probes = [];
+  const fixture = createImageFixture("previous", false, false, "android", {
+    check: async (url) => url === "next",
+    probe: (url) => probes.push(url),
+  });
+  const imageSizePolicy = { maximumBytes: 100, allowUnknownSize: false };
+  fixture.renderContainer({ imageSizePolicy });
+  fixture.renderContainer({ imageSizePolicy, url: "next" });
+  await new Promise(setImmediate);
+  assert.deepEqual(probes, []);
+  assert.equal(fixture.renderContainer({ imageSizePolicy, url: "next" }).props.children[0].props.source, "next");
 });

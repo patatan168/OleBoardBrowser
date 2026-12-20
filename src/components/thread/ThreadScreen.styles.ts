@@ -98,7 +98,7 @@ export const threadScreenStyles = StyleSheet.create({
   responseName: { color: "#0f172a", fontSize: 14, fontWeight: "700" },
   wacchoi: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 12 },
   responseMeta: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 11 },
-  repeatedIdentity: { color: IDENTITY_LINK_COLORS.light, textDecorationLine: "underline" },
+  repeatedIdentity: { color: IDENTITY_LINK_COLORS.light, textDecorationLine: "none" },
   repeatedIdentityDark: { color: IDENTITY_LINK_COLORS.dark },
   replyTo: { color: LINK_COLORS.light, fontSize: 12, fontWeight: "700" },
   responseBodyContinuation: { marginTop: 0 },
