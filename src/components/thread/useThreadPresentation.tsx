@@ -37,6 +37,7 @@ import { getOrCreateThreadActivityBins, type ThreadActivityBinsCache } from "@/f
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import {
   createThreadLinkMarkers,
+  createThreadLinkMarkerVisibility,
   getVisibleThreadLinkMarkers,
   hasSameThreadLinkMarkerRequest,
   type ThreadLinkMarkerRequest,
@@ -863,8 +864,7 @@ export function useThreadPresentation(
       threadUrl: url,
       items: displayedDat,
       knownBoardUrls: knownBoardUrlSet,
-      isContentVisible: (item) =>
-        ngMatchesByIndex.get(item.index)?.displayMode !== "tap-to-reveal" || revealedNgIndexes.has(item.index),
+      isContentVisible: createThreadLinkMarkerVisibility(ngMatchesByIndex, revealedNgIndexes),
     };
   }, [
     displayedDat,

@@ -84,3 +84,24 @@ test("呼び出し元へ結果を返した後も指定した保存処理の完�
   await second;
   assert.equal(secondStarted, true);
 });
+
+test("取得中に先行保存が失敗しても未処理の拒否を出さず残りの保存を待つ", async () => {
+  const order = [];
+  let release;
+  const save = new Promise((resolve) => {
+    release = resolve;
+  });
+  const first = runThreadDatUpdateExclusive("save-error", "foreground", async (_, holdUntil) => {
+    holdUntil(Promise.reject(new Error("保存失敗")));
+    holdUntil(save);
+    await new Promise((resolve) => setImmediate(resolve));
+    order.push("loaded");
+  });
+  const next = runThreadDatUpdateExclusive("save-error", "foreground", async () => order.push("next"));
+  await first;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ["loaded"]);
+  release();
+  await next;
+  assert.deepEqual(order, ["loaded", "next"]);
+});

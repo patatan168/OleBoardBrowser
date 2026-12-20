@@ -166,6 +166,7 @@ function createImageFixture(url, retryImgurPreview = true, showLoadingProgress =
     },
     "@/components/media/MediaPreviewCacheProvider": { useMediaPreviewCacheReady: () => true },
     "./MediaPreviewPressable": {},
+    "./ImageLoadingOverlay": { ImageLoadingOverlay: "ImageLoadingOverlay" },
     "@/functions/media/mediaImageSizePolicy": {},
     "@/functions/media/mediaImageSizeProbe": {},
     "@/functions/media/mediaPreviewCache": {
@@ -184,10 +185,11 @@ function createImageFixture(url, retryImgurPreview = true, showLoadingProgress =
     performance: { now: () => now },
   });
   /** 実際の表示コンポーネントを描画し、画像と読み込み行を取り出す。 */
-  function renderContainer() {
+  function renderContainer(options = {}) {
     cursor = 0;
     const tree = CachedMediaImage({
       url,
+      ...options,
       retryImgurPreview,
       showLoadingProgress,
       onPreviewSettled: () => settled.push(url),
@@ -402,4 +404,26 @@ test("画像の表示後は中断ジェスチャーを外し、同じ位置の�
   assert.equal(after.type, before.type);
   assert.equal(after.props.children[beforeImage].type, "Image");
   assert.ok(!after.props.children.some((child) => child?.type === "GestureDetector"));
+});
+
+test("静止画表示後も判定完了まで読込中を表示し、通常の読み込みや中断表示とは重ねない", () => {
+  const fixture = createImageFixture("https://example.test/a.gif");
+  const visible = (awaitingAnimation) =>
+    fixture
+      .renderContainer({ awaitingAnimation })
+      .props.children.some((child) => child?.type === "ImageLoadingOverlay");
+  assert.equal(visible(true), false);
+  assert.equal(fixture.renderProgress().hasLoadingCaption, true);
+  fixture.render().props.onDisplay();
+  assert.equal(visible(true), true);
+  assert.equal(visible(false), false);
+  const canceled = createImageFixture("https://example.test/b.gif");
+  canceled.render();
+  canceled.cancel();
+  assert.equal(
+    canceled
+      .renderContainer({ awaitingAnimation: true })
+      .props.children.some((child) => child?.type === "ImageLoadingOverlay"),
+    false,
+  );
 });

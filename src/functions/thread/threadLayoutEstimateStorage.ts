@@ -4,6 +4,7 @@ import { createSerialTaskQueue } from "@/functions/common/serialTaskQueue";
 import {
   clearThreadLayoutEstimateSnapshots,
   forgetThreadLayoutEstimateSnapshot,
+  hasThreadLayoutEstimateSnapshot,
   normalizeStoredThreadLayoutEstimateSnapshot,
   rememberThreadLayoutEstimateSnapshot,
   THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MAX_ITEMS,
@@ -19,14 +20,14 @@ export function createThreadLayoutEstimateStorageKey(threadUrl: string): string 
   return `${THREAD_LAYOUT_ESTIMATE_STORAGE_KEY_PREFIX}${encodeURIComponent(threadUrl)}`;
 }
 
-/** 一括読込の結果を検証してメモリへ取り込む。保存待ちの高さがあればそちらを優先する。 */
+/** 一括読込の結果を検証してメモリへ取り込む。保存完了後もメモリ上の最新値を優先する。 */
 export function restoreThreadLayoutEstimateSnapshot(threadUrl: string, storedValue: string | null | undefined): void {
-  if (!storedValue || pendingSaveByUrl.has(threadUrl)) return;
+  if (!storedValue || pendingSaveByUrl.has(threadUrl) || hasThreadLayoutEstimateSnapshot(threadUrl)) return;
   try {
     const snapshot = normalizeStoredThreadLayoutEstimateSnapshot(JSON.parse(storedValue));
     if (snapshot) rememberThreadLayoutEstimateSnapshot(threadUrl, snapshot);
   } catch {
-    forgetThreadLayoutEstimateSnapshot(threadUrl);
+    // 初期高さが壊れていてもDATの復元は続ける。
   }
 }
 

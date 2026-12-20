@@ -68,15 +68,15 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   const [detectedAnimation, setDetectedAnimation] = useState<{
     format: AnimatedImageFormat | null;
     url: string;
-  }>({
-    format: Platform.OS === "android" ? getExplicitAnimatedImageFormat(item.previewUrl) : null,
-    url: item.previewUrl,
-  });
+  } | null>(null);
+  const url = item.previewUrl;
+  const explicitFormat = Platform.OS === "android" ? getExplicitAnimatedImageFormat(url) : null;
+  const detected = detectedAnimation?.url === url ? detectedAnimation : null;
+  const format = explicitFormat ?? detected?.format;
+  const awaitingAnimation = Platform.OS === "android" && !detected && isGifImageUrl(url);
 
   useEffect(() => {
-    const url = item.previewUrl;
-    const explicitFormat = Platform.OS === "android" ? getExplicitAnimatedImageFormat(url) : null;
-    setDetectedAnimation({ format: explicitFormat, url });
+    setDetectedAnimation(null);
     if (Platform.OS !== "android" || explicitFormat !== null || !isAnimatedImageCandidateUrl(url)) return;
 
     let cancelled = false;
@@ -86,7 +86,7 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
     return () => {
       cancelled = true;
     };
-  }, [item.previewUrl]);
+  }, [explicitFormat, url]);
 
   useLayoutEffect(() => {
     if (previousItemUrlRef.current === item.url) return;
@@ -175,18 +175,17 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   return (
     <GestureDetector gesture={gesture}>
       <Reanimated.View style={[styles.fill, imageStyle]}>
-        {detectedAnimation.url === item.previewUrl &&
-        detectedAnimation.format !== null &&
-        nativeAnimatedFailureUrl !== item.previewUrl ? (
+        {format && nativeAnimatedFailureUrl !== url ? (
           <AndroidAnimatedImage
             url={item.previewUrl}
-            format={detectedAnimation.format}
+            format={format}
             autoplay
             onError={() => setNativeAnimatedFailureUrl(item.previewUrl)}
             style={styles.fill}
           />
         ) : (
           <CachedMediaImage
+            awaitingAnimation={awaitingAnimation}
             url={item.previewUrl}
             autoplay
             contentFit="contain"

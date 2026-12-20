@@ -82,3 +82,34 @@ test("枠を増やさず、画面内へ移動した画像を先読みより先�
   first.finish();
   assert.deepEqual(started, ["active", "visible", "promoted", "first", "demoted"]);
 });
+
+test("開始時に失敗した画像の枠を後続に渡し、遅れた取消で二重解放しない", () => {
+  const queue = new MediaPreviewLoadQueue(1);
+  const active = queue.request(() => {});
+  const failed = queue.request(() => {
+    throw new Error("start");
+  });
+  const started = [];
+  const next = queue.request(() => started.push("next"));
+  queue.request(() => started.push("last"));
+  assert.throws(() => active.finish(), /start/);
+  assert.deepEqual(started, ["next"]);
+  failed.cancel();
+  assert.deepEqual(started, ["next"]);
+  next.finish();
+  assert.deepEqual(started, ["next", "last"]);
+});
+
+test("待機画像が開始と同時に完了しても再帰せずに最後まで進む", () => {
+  const queue = new MediaPreviewLoadQueue(1);
+  const active = queue.request(() => {});
+  let count = 0;
+  for (let index = 0; index < 5000; index++) {
+    const ticket = queue.request(() => {
+      count++;
+      ticket.finish();
+    });
+  }
+  active.finish();
+  assert.equal(count, 5000);
+});

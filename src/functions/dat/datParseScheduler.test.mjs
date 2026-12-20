@@ -93,3 +93,22 @@ test("実行中に呼び出し元が中断した解析を再試行しない", as
   assert.equal(attemptCount, 1);
   assert.equal(getDatParseSchedulerStatus().activePriority, null);
 });
+
+test("予約直後の中断では解析を開始せず後続の前面要求へ進む", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const pending = runDatParseScheduled("foreground", controller.signal, async () => ++calls);
+  controller.abort();
+  const next = runDatParseScheduled("foreground", undefined, async () => "next");
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(await next, "next");
+  assert.equal(calls, 0);
+});
+
+test("開始前に前面要求が割り込んだ背景解析は再開時の一度だけ実行する", async () => {
+  const order = [];
+  const background = runDatParseScheduled("background", undefined, async () => order.push("background"));
+  const foreground = runDatParseScheduled("foreground", undefined, async () => order.push("foreground"));
+  await Promise.all([background, foreground]);
+  assert.deepEqual(order, ["foreground", "background"]);
+});

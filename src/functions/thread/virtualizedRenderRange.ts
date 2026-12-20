@@ -97,24 +97,26 @@ export function updateRetainedItemKeys(
   const boundedTotalHeight = Math.max(0, maximumTotalHeight);
   if (boundedItemCount === 0 || boundedTotalHeight === 0) return [];
 
-  const next = currentKeys.filter((key, index) => currentKeys.indexOf(key) === index);
+  const ordered = new Set(currentKeys);
   for (const key of visibleKeys) {
-    const previousIndex = next.indexOf(key);
-    if (previousIndex >= 0) next.splice(previousIndex, 1);
-    next.push(key);
+    ordered.delete(key);
+    ordered.add(key);
   }
 
+  const next = Array.from(ordered);
   const maximumItemCost = boundedTotalHeight / 2;
   const getItemCost = (key: string) => {
     const height = getItemHeight(key);
     return Math.min(maximumItemCost, Number.isFinite(height) ? Math.max(1, height ?? 1) : 1);
   };
   let retainedHeight = next.reduce((total, key) => total + getItemCost(key), 0);
-  while (next.length > 1 && (next.length > boundedItemCount || retainedHeight > boundedTotalHeight)) {
-    const oldestKey = next.shift();
-    if (oldestKey !== undefined) retainedHeight -= getItemCost(oldestKey);
+  // 小数の高さで境界が変わらないよう、全件を合計してから古い順に差し引く。
+  let first = 0;
+  while (next.length - first > 1 && (next.length - first > boundedItemCount || retainedHeight > boundedTotalHeight)) {
+    retainedHeight -= getItemCost(next[first]);
+    first += 1;
   }
-  return next;
+  return first === 0 ? next : next.slice(first);
 }
 
 /**

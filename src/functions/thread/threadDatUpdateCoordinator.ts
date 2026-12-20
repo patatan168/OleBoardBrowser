@@ -53,13 +53,14 @@ export function runThreadDatUpdateExclusive<T>(
         try {
           resolve(
             await operation(signal, (completion) => {
-              completions.push(completion);
+              // 取得が続いている間に保存が失敗しても、登録時点で拒否を処理する。
+              completions.push(completion.catch(() => undefined));
             }),
           );
         } catch (reason) {
           reject(reason);
         } finally {
-          await Promise.allSettled(completions);
+          await Promise.all(completions);
         }
       },
     };

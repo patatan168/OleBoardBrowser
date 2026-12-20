@@ -92,3 +92,35 @@ test("cleanupは同フレームの選択済み処理も止め、破棄後は旧�
   h.flush();
   assert.deepEqual(calls, ["first", "remounted"]);
 });
+
+test("本文追加の例外は呼び出し元に伝え、未実行の予約は次フレームで再開する", () => {
+  const h = harness();
+  const calls = [];
+  h.scheduler.enqueue("broken", () => {
+    throw new Error("render");
+  });
+  h.scheduler.enqueue("next", () => calls.push("next"));
+  assert.throws(() => h.flush(), /render/);
+  h.flush();
+  assert.deepEqual(calls, ["next"]);
+  assert.equal(h.frames.size, 0);
+});
+
+test("後から届いた可視本文を優先し、同距離で上限をまたぐ処理は登録順に残す", () => {
+  const priorities = [
+    [2, 4],
+    [1, 8],
+    [1, 4],
+    [1, 4],
+    [1, 4],
+    [0, 0],
+    [0, 0],
+  ];
+  const h = harness((key) => priorities[Number(key)]);
+  const calls = [];
+  for (let i = 0; i < priorities.length; i++) h.scheduler.enqueue(String(i), () => calls.push(i));
+  h.flush();
+  assert.deepEqual(calls, [5, 6, 2, 3]);
+  h.flush();
+  assert.deepEqual(calls, [5, 6, 2, 3, 4, 1, 0]);
+});

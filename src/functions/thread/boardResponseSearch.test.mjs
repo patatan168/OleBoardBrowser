@@ -106,3 +106,45 @@ test("全欄ANDは複数の欄をまたいで一致し、正規表現は欄ご�
   assert.equal(f.createBoardResponseMatcher("^ID:ABC$", "all", false, true)(item), true);
   assert.equal(f.createBoardResponseMatcher("Alpha.*名前", "all", false, true)(item), false);
 });
+
+test("全欄検索で別欄のAND、ID接頭辞、Unicode小文字化と欄の境界を保つ", () => {
+  const { createBoardResponseMatcher } = fixture(async () => "");
+  const response = { body: "本文İ", name: "名前", donguri: "木", id: "ABC123", secondaryId: "Z789", wacchoi: "猫" };
+  for (const [query, orMode, expected] of [
+    ["本文 名前 123 789 木 猫", false, true],
+    ["本文 不在", false, false],
+    ["不在 猫", true, true],
+    ["名前木", false, false],
+    ["ID:ABC id:z789", false, true],
+    ["\u0307", false, true],
+    ["123 789", true, true],
+  ]) {
+    assert.equal(createBoardResponseMatcher(query, "all", orMode)(response), expected, query);
+  }
+  assert.equal(createBoardResponseMatcher("id:", "all", false)({ ...response, id: "", secondaryId: "" }), false);
+});
+
+test("全欄のID・URL照合で本文中の表記とコロンを含まない別の検索語を取りこぼさない", () => {
+  const { createBoardResponseMatcher } = fixture(async () => "");
+  const response = {
+    body: "ID:xYz https://EXAMPLE.test/",
+    name: "",
+    donguri: "",
+    id: "ABC",
+    secondaryId: "",
+    wacchoi: "",
+  };
+  assert.equal(createBoardResponseMatcher("ID:XYZ HTTPS://example.test", "all", false)(response), true);
+  const plain = { ...response, body: "Test" };
+  assert.equal(createBoardResponseMatcher("ID:abc test", "all", false)(plain), true);
+  assert.equal(createBoardResponseMatcher("ID:xyz test", "all", true)(plain), true);
+  assert.equal(createBoardResponseMatcher("ID:xyz", "all", false)(plain), false);
+});
+
+test("全欄検索のIDは接頭辞を含めて小文字化し、文脈で変わるギリシャ文字も照合する", () => {
+  const { createBoardResponseMatcher } = fixture(async () => "");
+  const response = { body: "", name: "", donguri: "", id: "", secondaryId: "", wacchoi: "" };
+  const matches = createBoardResponseMatcher("id:ς", "all", false);
+  assert.equal(matches({ ...response, id: "Σ" }), true);
+  assert.equal(matches({ ...response, secondaryId: "Σ" }), true);
+});

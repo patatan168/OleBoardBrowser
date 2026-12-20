@@ -39,20 +39,33 @@ export function createResponseBodyFrameScheduler({
   maximumTasks = 4,
 }: SchedulerOptions) {
   const tasks = new Set<Task>();
-  const limit = Math.max(1, Math.floor(maximumTasks));
+  const limit = Math.max(1, Math.floor(maximumTasks) || 1);
   let frame: number | null = null;
   /** 再登録された処理は次フレームへ送り、可視本文から待ち順に進める。 */
   function flush() {
     frame = null;
-    const selected = [...tasks]
-      .map((task) => ({ task, priority: getPriority(task.key) }))
-      .sort((left, right) => left.priority[0] - right.priority[0] || left.priority[1] - right.priority[1])
-      .slice(0, limit);
-    for (const { task } of selected) {
-      if (!tasks.delete(task)) continue;
-      task.run();
+    // 同順位の登録順を保ちながら、今回実行できる上位だけを残す。
+    const selected: { task: Task; priority: ResponseBodyTaskPriority }[] = [];
+    for (const task of tasks) {
+      const priority = getPriority(task.key);
+      let position = selected.length;
+      while (position > 0) {
+        const previous = selected[position - 1].priority;
+        if (previous[0] < priority[0] || (previous[0] === priority[0] && previous[1] <= priority[1])) break;
+        position -= 1;
+      }
+      if (position >= limit) continue;
+      if (selected.length === limit) selected.pop();
+      selected.splice(position, 0, { task, priority });
     }
-    schedule();
+    try {
+      for (const { task } of selected) {
+        if (!tasks.delete(task)) continue;
+        task.run();
+      }
+    } finally {
+      schedule();
+    }
   }
   /** 残りの処理がある場合だけ、共有フレームを一つ予約する。 */
   function schedule() {

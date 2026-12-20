@@ -1,7 +1,8 @@
 import { useKeepAwake } from "expo-keep-awake";
 import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
-import { Modal, Pressable, StyleSheet } from "react-native";
+import { useRef } from "react";
+import { Modal, Platform, Pressable, StyleSheet } from "react-native";
 
 type Props = {
   onClose: () => void;
@@ -31,6 +32,7 @@ export function DisplayProtectionModal({ onClose, visible }: Props) {
 
 /** 表示中だけ画面消灯を抑止し、システムバーを含めて全黒で覆う。 */
 function DisplayProtectionContent({ onClose }: Pick<Props, "onClose">) {
+  const closeOnRelease = useRef(false);
   useKeepAwake("display-protection", { suppressDeactivateWarnings: true });
 
   return (
@@ -38,10 +40,27 @@ function DisplayProtectionContent({ onClose }: Pick<Props, "onClose">) {
       <StatusBar hidden />
       <NavigationBar hidden />
       <Pressable
-        accessibilityHint="長押しすると元の画面へ戻ります"
+        accessibilityHint={
+          Platform.OS === "android" ? "長押しして指を離すと元の画面へ戻ります" : "長押しすると元の画面へ戻ります"
+        }
         accessibilityLabel="画面保護中"
         accessibilityRole="button"
-        onLongPress={onClose}
+        onTouchStart={(event) => {
+          if (event.nativeEvent.touches.length === 1) closeOnRelease.current = false;
+        }}
+        onLongPress={(event) => {
+          // Androidで離指前にモーダルを破棄すると、背面へ戻った直後のタッチが失われる。
+          if (Platform.OS === "android" && event.nativeEvent.touches?.length) closeOnRelease.current = true;
+          else onClose();
+        }}
+        onTouchCancel={() => {
+          closeOnRelease.current = false;
+        }}
+        onTouchEnd={(event) => {
+          if (!closeOnRelease.current || event.nativeEvent.touches.length > 0) return;
+          closeOnRelease.current = false;
+          onClose();
+        }}
         style={styles.screen}
       />
     </>

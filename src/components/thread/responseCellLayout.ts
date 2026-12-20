@@ -29,3 +29,24 @@ export function getResponseContentWidth(viewportWidth: number, treeIndent: numbe
  * @returns 文字列化したレス番号。
  */
 export const keyExtractor = (item: TreeResponse) => String(item.index);
+
+/**
+ * ヘッダーの長押し領域をレスの左右・上端まで広げ、文字の位置と強調色の範囲を維持する。
+ * @param horizontalPadding レス左右の余白（dp）。
+ * @param topPadding 区切り線からヘッダーまでの余白（dp）。
+ * @returns 操作領域のレイアウトと、その内側に描く強調色の位置。
+ */
+export function getResponseHeaderInsets(horizontalPadding: number, topPadding: number) {
+  const horizontal = Math.max(6, horizontalPadding);
+  const top = Math.max(4, topPadding);
+  return {
+    row: {
+      marginHorizontal: -horizontal,
+      paddingHorizontal: horizontal,
+      marginTop: -top,
+      paddingTop: top,
+      paddingBottom: 4,
+    },
+    highlight: { left: horizontal - 6, right: horizontal - 6, top: top - 4, bottom: 0 },
+  };
+}

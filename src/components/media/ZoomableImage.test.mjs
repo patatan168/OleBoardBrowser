@@ -14,11 +14,11 @@ function createViewer(detect, os = "android") {
   const jsx = (type, props) => ({ type, props });
   const { ZoomableImage } = loadTypeScriptModule(new URL("./ZoomableImage.tsx", import.meta.url), {
     react: {
-      useEffect(callback, [url]) {
+      useEffect(callback, deps) {
         const index = effectIndex++;
-        if (effects[index]?.url === url) return;
+        if (effects[index]?.deps.every((value, i) => value === deps[i])) return;
         effects[index]?.cleanup?.();
-        effects[index] = { url, cleanup: callback() };
+        effects[index] = { deps, cleanup: callback() };
       },
       useLayoutEffect: () => {},
       useRef: (current) => ({ current }),
@@ -74,4 +74,28 @@ test("明示APNGとAndroid以外のGIFは従来の画像表示を使う", () => 
   const detect = () => assert.fail("形式判定を呼び出さない");
   assert.equal(createViewer(detect)("https://example.com/image.apng").type, "AndroidAnimatedImage");
   assert.equal(createViewer(detect, "ios")("https://example.com/image.gif").type, "CachedMediaImage");
+});
+
+test("GIF判定中は最初の描画から読込中を保ち、古い判定で次の画像の表示を消さない", async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const still = "https://example.test/a.gif";
+  const animated = "https://example.test/b?fm=gif";
+  const render = createViewer((url) => (url === still ? first.promise : second.promise));
+  assert.equal(render(still).props.awaitingAnimation, true);
+  assert.equal(render(animated).props.awaitingAnimation, true);
+  first.resolve(null);
+  await Promise.resolve();
+  assert.equal(render(animated).props.awaitingAnimation, true);
+  second.resolve("gif");
+  await Promise.resolve();
+  const playback = render(animated);
+  assert.equal(playback.type, "AndroidAnimatedImage");
+  playback.props.onError();
+  assert.equal(render(animated).props.awaitingAnimation, false);
+  assert.equal(render(still).props.awaitingAnimation, true);
+  await Promise.resolve();
+  assert.equal(render(still).props.awaitingAnimation, false);
+  assert.equal(render("https://example.test/image.png").props.awaitingAnimation, false);
+  assert.equal(createViewer(async () => null, "ios")(still).props.awaitingAnimation, false);
 });

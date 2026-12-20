@@ -396,3 +396,29 @@ test("ぷにぷに板の旧名前索引だけを元DATから再構築し、他�
   assert.equal(await api.loadThreadParsedCache("https://bbs.punipuni.eu/test/read.cgi/vaporeon/123/"), null);
   assert.deepEqual(await api.loadThreadParsedCache("https://example.test/test/read.cgi/board/123/"), []);
 });
+
+for (const stored of [JSON.stringify({ formatVersion: 1, heights: [42], identity: "old" }), "{"]) {
+  test(`初期高さの保存完了後に遅れて返った${stored === "{" ? "破損" : "旧"}データで最新の高さを失わない`, async () => {
+    const url = `late-layout-${stored.length}`;
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const api = fixture(null, new Map(), {
+      async multiGet([parsedKey, layoutKey]) {
+        started.resolve();
+        await finish.promise;
+        return [
+          [parsedKey, null],
+          [layoutKey, stored],
+        ];
+      },
+      setItem: async () => {},
+    });
+    const pending = api.loadThreadParsedCache(url);
+    await started.promise;
+    const latest = { heights: [99], identity: "new" };
+    await api.saveThreadLayoutEstimateSnapshot(url, latest);
+    finish.resolve();
+    await pending;
+    assert.equal(layoutSnapshots.getThreadLayoutEstimateSnapshot(url, "new", 1), latest);
+  });
+}

@@ -33,9 +33,12 @@ import {
   isImgurPreviewUrl,
   rememberMediaPreviewFailure,
 } from "@/functions/media/mediaPreviewFailureMemory";
+import { ImageLoadingOverlay } from "./ImageLoadingOverlay";
 import { MediaPreviewPressContext } from "./MediaPreviewPressable";
 
 type Props = Omit<ImageProps, "source"> & {
+  /** 静止画を表示できても、アニメーション判定中は読み込み表示を保つ。 */
+  awaitingAnimation?: boolean;
   imageStyle?: ImageProps["style"];
   imageSizePolicy?: MediaImageSizePolicy;
   onPreviewReady?: () => void;
@@ -122,6 +125,7 @@ function ImageLoadingProgressText({ dark, ref }: { dark: boolean; ref: Ref<Loadi
  */
 export function CachedMediaImage({
   autoplay = false,
+  awaitingAnimation = false,
   cachePolicy = "disk",
   imageStyle,
   imageSizePolicy = UNLIMITED_IMAGE_SIZE_POLICY,
@@ -410,6 +414,13 @@ export function CachedMediaImage({
           ) : null}
           <Text style={[styles.loadingHint, darkStatus && styles.loadingHintDark]}>長押しで中断</Text>
         </View>
+      ) : null}
+      {awaitingAnimation &&
+      !loadingStatusVisible &&
+      !checkingSize &&
+      !sizeBlocked &&
+      (loadState === "loaded" || loadState === "loading") ? (
+        <ImageLoadingOverlay />
       ) : null}
       {loadState === "canceled" ? (
         <View

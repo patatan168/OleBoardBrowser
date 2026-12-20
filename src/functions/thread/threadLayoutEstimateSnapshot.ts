@@ -128,6 +128,11 @@ export function normalizeStoredThreadLayoutEstimateSnapshot(value: unknown): Thr
   return { heights: snapshot.heights, identity: snapshot.identity };
 }
 
+/** 遅れて届いた永続データを復元する前に、LRU順を変えずメモリ上の候補を確認する。 */
+export function hasThreadLayoutEstimateSnapshot(threadUrl: string): boolean {
+  return snapshotByThreadUrl.has(threadUrl);
+}
+
 /** 指定スレッドの最新スナップショットをプロセスメモリへ保持する。 */
 export function rememberThreadLayoutEstimateSnapshot(threadUrl: string, snapshot: ThreadLayoutEstimateSnapshot) {
   snapshotByThreadUrl.delete(threadUrl);

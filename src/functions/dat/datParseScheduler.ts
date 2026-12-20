@@ -1,4 +1,4 @@
-import { createDatParseAbortError } from "./datParseCancellation.ts";
+import { createDatParseAbortError, throwIfDatParseAborted } from "./datParseCancellation.ts";
 
 export type DatParsePriority = "background" | "foreground";
 
@@ -60,7 +60,11 @@ function startNextRequest() {
   };
   activeAttempt = attempt;
   void Promise.resolve()
-    .then(() => request.operation(attempt.controller.signal))
+    .then(() => {
+      const { signal } = attempt.controller;
+      throwIfDatParseAborted(signal);
+      return request.operation(signal);
+    })
     .then(
       (value) => finishAttempt(attempt, { value }),
       (reason) => finishAttempt(attempt, { reason }),

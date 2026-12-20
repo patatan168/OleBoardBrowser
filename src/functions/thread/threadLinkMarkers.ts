@@ -1,6 +1,7 @@
 /** 表示中のレスから、スクロールバーに描くリンクの位置と種別を求める。 */
 import type { typeParseDat } from "../dat/parseDat.ts";
 import { MEDIA_LAYOUT_IMAGE, mayBeMediaUrl } from "../media/mediaUrl.ts";
+import type { NgMatch } from "../ng/ngRules.ts";
 import { matchHttpUrls } from "../url/httpUrl.ts";
 import { classifyResponseLinkMarkerUrl, mayContainResponseSocialUrl, type ResponseUrlKind } from "./responseUrl.ts";
 
@@ -16,6 +17,19 @@ export type ThreadLinkMarkerRequest = {
   knownBoardUrls: ReadonlySet<string>;
   isContentVisible: (item: ResponseLinkSource) => boolean;
 };
+
+/**
+ * 表示判定が直前のマーカー結果や検索索引を保持し続けないよう、NG状態だけを閉じ込める。
+ * @param matches レス番号別のNG判定。
+ * @param revealed 利用者が表示したレス番号。
+ * @returns リンクの分類対象に含める本文の判定関数。
+ */
+export function createThreadLinkMarkerVisibility(
+  matches: ReadonlyMap<number, NgMatch>,
+  revealed: ReadonlySet<number>,
+): ThreadLinkMarkerRequest["isContentVisible"] {
+  return (item) => matches.get(item.index)?.displayMode !== "tap-to-reveal" || revealed.has(item.index);
+}
 
 type ClassifiedThreadLinkMarker = ThreadLinkMarker & { listIndex: number };
 

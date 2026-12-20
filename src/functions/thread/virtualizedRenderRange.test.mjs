@@ -377,3 +377,8 @@ test("負のoffsetを先頭へ収め、長い一覧の描画数を上限内に�
   assert.equal(result.rendered.start, 0);
   assert.ok(result.rendered.end - result.rendered.start + 1 <= 96);
 });
+
+test("保持行の重複は初出順、再表示は最後の出現順に揃えてから件数で絞る", () => {
+  const keys = updateRetainedItemKeys(["a", "b", "a", "c", "d"], ["b", "e", "b"], () => 10, 100, 4);
+  assert.deepEqual(keys, ["c", "d", "e", "b"]);
+});

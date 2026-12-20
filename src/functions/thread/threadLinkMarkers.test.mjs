@@ -26,14 +26,15 @@ const markerDependencies = {
   "../url/httpUrl.ts": httpUrl,
   "./responseUrl.ts": responseUrl,
 };
-const { createThreadLinkMarkers, getVisibleThreadLinkMarkers, hasSameThreadLinkMarkerRequest } = loadTypeScriptModule(
-  markerModuleUrl,
-  markerDependencies,
-  {
-    performance,
-    setTimeout,
-  },
-);
+const {
+  createThreadLinkMarkers,
+  createThreadLinkMarkerVisibility,
+  getVisibleThreadLinkMarkers,
+  hasSameThreadLinkMarkerRequest,
+} = loadTypeScriptModule(markerModuleUrl, markerDependencies, {
+  performance,
+  setTimeout,
+});
 const knownBoardUrls = new Set();
 const threadUrl = "https://example.org/test/read.cgi/news/123/";
 
@@ -371,4 +372,13 @@ test("表示条件が変わったら、バッチ境界で旧一覧の分類を�
   resume();
   assert.equal(await pending, null);
   assert.deepEqual(visited, [1]);
+});
+
+test("リンクの表示判定はその世代のNGと個別の再表示だけを参照する", () => {
+  const matches = new Map([[2, { displayMode: "tap-to-reveal" }]]);
+  const before = createThreadLinkMarkerVisibility(matches, new Set());
+  const after = createThreadLinkMarkerVisibility(matches, new Set([2]));
+  assert.equal(before({ index: 1 }), true);
+  assert.equal(after({ index: 2 }), true);
+  assert.equal(before({ index: 2 }), false);
 });

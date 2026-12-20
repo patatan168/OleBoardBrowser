@@ -5,7 +5,6 @@ import {
   type LayoutChangeEvent,
   PixelRatio,
   Platform,
-  StyleSheet,
   Text,
   type TextProps,
   View,
@@ -32,45 +31,81 @@ import { CellBottomSeparator } from "./ResponseCellSeparator";
 import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
 import { ResponseHeaderFlow } from "./ResponseHeaderFlow";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
-import { getResponseTreeIndent } from "./responseCellLayout";
+import { getResponseHeaderInsets, getResponseTreeIndent } from "./responseCellLayout";
 import type { ResponseRenderTheme } from "./responseRenderTheme";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
 import { useResponseContentReady } from "./useResponseContentReady";
 
 type ResponseHeaderLayoutProps = {
-  backgroundGesture: ReactNode;
+  horizontalPadding: number;
+  topPadding: number;
+  onLongPressStart: (event: ResponseActionFlickPointerInput) => void;
+  onLongPressMove: (event: ResponseActionFlickPointerInput) => void;
+  onLongPressEnd: (event: ResponseActionFlickPointerInput) => void;
+  onLongPressCancel: () => void;
+  onLongPressResponderTerminationRequest: () => boolean;
   backgroundColor?: string;
   children: ReactNode;
   fixedTextHeight?: number;
 };
 
 /**
- * 背景ジェスチャーを文字の実測領域の外側に配置し、計測前後の折り返し幅を揃える。
+ * 長押し領域を文字の実測領域の外側まで広げ、計測前後の折り返し幅を揃える。
  * @param props 背景・ヘッダー内容と、確定済みの場合に固定する文字領域の高さ。
  */
 function ResponseHeaderLayout({
-  backgroundGesture,
+  horizontalPadding,
+  topPadding,
+  onLongPressStart,
+  onLongPressMove,
+  onLongPressEnd,
+  onLongPressCancel,
+  onLongPressResponderTerminationRequest,
   backgroundColor,
   children,
   fixedTextHeight,
 }: ResponseHeaderLayoutProps) {
-  return (
-    <View
-      style={[
-        styles.responseTopRow,
-        // Androidでは背景に色を塗るヘッダーだけ、角丸の切り抜き領域を作る。
-        (Platform.OS !== "android" || backgroundColor !== undefined) && styles.responseTopRowRounded,
-        backgroundColor !== undefined && { backgroundColor },
-      ]}
-    >
-      {backgroundGesture}
+  const { row, highlight } = getResponseHeaderInsets(horizontalPadding, topPadding);
+  const content = (
+    <>
+      {backgroundColor !== undefined && (
+        <View pointerEvents="none" style={[styles.responseHeaderHighlight, highlight, { backgroundColor }]} />
+      )}
       <View
         pointerEvents="box-none"
         style={fixedTextHeight !== undefined ? { height: fixedTextHeight, overflow: "hidden" } : undefined}
       >
         {children}
       </View>
+    </>
+  );
+  // Androidは高さ確定後の文字コンテナが余白に重なっても、子が処理しない入力を親で受ける。
+  if (Platform.OS === "android") {
+    return (
+      <ResponseLongPressSurface
+        style={row}
+        onLongPress={(event) => {
+          if (event) onLongPressStart(event);
+        }}
+        onLongPressMove={onLongPressMove}
+        onLongPressEnd={onLongPressEnd}
+        onLongPressCancel={onLongPressCancel}
+        onLongPressResponderTerminationRequest={onLongPressResponderTerminationRequest}
+      >
+        {content}
+      </ResponseLongPressSurface>
+    );
+  }
+  return (
+    <View style={row}>
+      <ResponseHeaderFlickBackground
+        onLongPressStart={onLongPressStart}
+        onLongPressMove={onLongPressMove}
+        onLongPressEnd={onLongPressEnd}
+        onLongPressCancel={onLongPressCancel}
+      />
+      {content}
     </View>
   );
 }
@@ -400,27 +435,13 @@ export const ResponseItem = memo(function ResponseItem({
   const content = (
     <>
       <ResponseHeaderLayout
-        backgroundGesture={
-          Platform.OS === "android" ? (
-            <ResponseLongPressSurface
-              onLongPress={(event) => {
-                if (event) beginLongPressFlick(event);
-              }}
-              onLongPressMove={moveLongPressFlick}
-              onLongPressEnd={finishLongPressFlick}
-              onLongPressCancel={cancelLongPressFlick}
-              onLongPressResponderTerminationRequest={allowLongPressResponderTermination}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : (
-            <ResponseHeaderFlickBackground
-              onLongPressStart={beginLongPressFlick}
-              onLongPressMove={moveLongPressFlick}
-              onLongPressEnd={finishLongPressFlick}
-              onLongPressCancel={cancelLongPressFlick}
-            />
-          )
-        }
+        horizontalPadding={interactionSettings.responseHorizontalPadding}
+        topPadding={interactionSettings.responseSeparatorBottomPadding}
+        onLongPressStart={beginLongPressFlick}
+        onLongPressMove={moveLongPressFlick}
+        onLongPressEnd={finishLongPressFlick}
+        onLongPressCancel={cancelLongPressFlick}
+        onLongPressResponderTerminationRequest={allowLongPressResponderTermination}
         backgroundColor={highlightBackgroundColor}
         fixedTextHeight={
           headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined

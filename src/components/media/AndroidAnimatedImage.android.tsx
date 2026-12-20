@@ -2,7 +2,7 @@
 import { Image, type ImageSource } from "expo-image";
 import { requireNativeViewManager } from "expo-modules-core";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, type NativeSyntheticEvent, StyleSheet, Text, View, type ViewProps } from "react-native";
+import { type NativeSyntheticEvent, StyleSheet, View, type ViewProps } from "react-native";
 import {
   getAnimatedImageOriginalCacheTargetUri,
   getCachedAnimatedImageOriginalFileUri,
@@ -10,6 +10,8 @@ import {
 import { getAnimatedImagePlaceholderSource } from "@/functions/media/animatedImageThumbnail";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
 import type { AndroidAnimatedImageProps } from "./AndroidAnimatedImage.types";
+
+import { ImageLoadingOverlay } from "./ImageLoadingOverlay";
 
 export type { AndroidAnimatedImageProps } from "./AndroidAnimatedImage.types";
 
@@ -107,7 +109,7 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
   const cacheTargetResolved = cacheTargetState.url === url && cacheTargetState.resolved;
   const revealed = revealedUrl === url;
   return (
-    <View accessibilityLabel={revealed ? undefined : "画像を読み込み中"} style={[styles.container, style]}>
+    <View style={[styles.container, style]}>
       {placeholderSource ? (
         <Image
           autoplay={false}
@@ -129,14 +131,7 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
         userAgent={userAgent}
         style={[StyleSheet.absoluteFill, revealed ? undefined : styles.streamHidden]}
       />
-      {!revealed ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.loadingOverlay]}>
-          <View style={styles.loadingBadge}>
-            <ActivityIndicator color="#fff" />
-            <Text style={styles.loadingText}>画像を読み込み中…</Text>
-          </View>
-        </View>
-      ) : null}
+      {!revealed ? <ImageLoadingOverlay /> : null}
     </View>
   );
 }
@@ -148,22 +143,5 @@ const styles = StyleSheet.create({
   },
   streamHidden: {
     opacity: 0,
-  },
-  loadingOverlay: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  loadingBadge: {
-    alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.68)",
-    borderRadius: 12,
-    gap: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 16,
-  },
-  loadingText: {
-    color: "#fff",
-    fontSize: 15,
-    fontWeight: "600",
   },
 });
