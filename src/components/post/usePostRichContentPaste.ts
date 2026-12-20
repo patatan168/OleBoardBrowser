@@ -11,7 +11,7 @@ import type { ImageUploadPanelHandle } from "./ImageUploadPanel";
 type RichContentPasteOptions = {
   enabled: boolean;
   disabled: boolean;
-  messageInputRef: RefObject<TextInput | null>;
+  messageInputRef: RefObject<React.ComponentRef<typeof TextInput> | null>;
   imageUploadRef: RefObject<ImageUploadPanelHandle | null>;
 };
 
@@ -30,7 +30,7 @@ export function usePostRichContentPaste({
   /** ネイティブ本文欄の生成後に、Android標準の画像貼り付け受信を接続する。 */
   const attachMessageInputRichContentPaste = useCallback(() => {
     if (Platform.OS !== "android" || disabled) return;
-    const viewTag = findNodeHandle(messageInputRef.current);
+    const viewTag = findNodeHandle(messageInputRef.current) ?? null;
     if (viewTag === null || richContentPasteViewTagRef.current === viewTag) return;
     const previousViewTag = richContentPasteViewTagRef.current;
     richContentPasteViewTagRef.current = viewTag;

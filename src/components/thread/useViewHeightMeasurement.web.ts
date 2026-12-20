@@ -17,7 +17,10 @@ function notifyObservedHeights(entries: ResizeObserverEntry[]) {
 }
 
 /** Webでは行全体で共有するResizeObserverから、最新のcommit先に自然高を渡す。 */
-export function useObservedViewHeight(ref: RefObject<View | null>, onHeightChange?: (height: number) => void) {
+export function useObservedViewHeight(
+  ref: RefObject<React.ComponentRef<typeof View> | null>,
+  onHeightChange?: (height: number) => void,
+) {
   const committed = useRef(onHeightChange);
   useLayoutEffect(() => {
     committed.current = onHeightChange;
@@ -38,7 +41,7 @@ export function useObservedViewHeight(ref: RefObject<View | null>, onHeightChang
 
 /** ヘッダーが配置された要素を監視し、折り返しを含む高さを通知する。 */
 export function useViewHeightMeasurement(onHeightChange?: (height: number) => void) {
-  const ref = useRef<View>(null);
+  const ref = useRef<React.ComponentRef<typeof View>>(null);
   useObservedViewHeight(ref, onHeightChange);
   return { ref };
 }

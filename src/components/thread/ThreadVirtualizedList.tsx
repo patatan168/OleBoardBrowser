@@ -217,8 +217,8 @@ const ThreadVirtualizedListInner = <T,>(
   }: ThreadVirtualizedListProps<T>,
   forwardedRef: ForwardedRef<ThreadVirtualizedListHandle>,
 ) => {
-  const scrollRef = useAnimatedRef<ScrollView>();
-  const mountedCellContainerRef = useRef<View>(null);
+  const scrollRef = useAnimatedRef<React.ComponentRef<typeof ScrollView>>();
+  const mountedCellContainerRef = useRef<React.ComponentRef<typeof View>>(null);
   const nativeScrollOffset = useSharedValue(0);
   const physicalOffsetRef = useRef(0);
   const lastNativePhysicalOffsetRef = useRef(0);

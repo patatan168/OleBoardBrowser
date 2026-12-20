@@ -86,7 +86,7 @@ export function IdentityPostsPopup({
   useEffect(() => mediaVisibility.setItemCount(items.length), [items.length, mediaVisibility]);
   useEffect(() => () => mediaVisibility.dispose(), [mediaVisibility]);
   const handleViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: readonly { index: number | null }[] }) => {
+    ({ viewableItems }: { viewableItems: readonly { index: number | null | undefined }[] }) => {
       mediaVisibility.setVisibleIndexes(
         viewableItems.flatMap((token) => (typeof token.index === "number" ? [token.index] : [])),
       );

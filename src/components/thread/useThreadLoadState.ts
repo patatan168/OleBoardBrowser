@@ -15,7 +15,7 @@ export function useThreadLoadState() {
   );
   const [initialRenderReady, setInitialRenderReady] = useState(false);
   const [initialScrollbarPositionReady, setInitialScrollbarPositionReady] = useState(false);
-  const initialRenderOverlayRef = useRef<View>(null);
+  const initialRenderOverlayRef = useRef<React.ComponentRef<typeof View>>(null);
   const initialContentVisibleUrlRef = useRef<string | null>(null);
   const initialThreadLoadResolvedRef = useRef(false);
   const initialThreadScopeUrlRef = useRef<string | null>(null);

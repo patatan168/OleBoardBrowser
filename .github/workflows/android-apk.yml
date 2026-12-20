@@ -59,8 +59,11 @@ jobs:
           with Path("node_modules/react-native/gradle/libs.versions.toml").open("rb") as source:
               versions = tomllib.load(source)["versions"]
           sdkmanager = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/sdkmanager"
+          platform = versions["compileSdk"]
+          if platform.isdigit() and int(platform) >= 37:
+              platform += ".0"
           subprocess.run([
-              sdkmanager, "platform-tools", f"platforms;android-{versions['compileSdk']}",
+              sdkmanager, "platform-tools", f"platforms;android-{platform}",
               f"build-tools;{versions['buildTools']}", f"ndk;{versions['ndkVersion']}", "cmake;3.22.1",
           ], check=True)
           PY

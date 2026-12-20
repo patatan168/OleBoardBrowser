@@ -21,7 +21,7 @@ type Options = {
   updateScrollOffsetRef: RefObject<((offset: number, timestamp: number) => void) | null>;
   measurementBatchRef: RefObject<ReturnType<typeof createBoardMeasurementBatch> | null>;
   coverageSource: LaidOutCoverageSource;
-  scrollRef: AnimatedRef<ScrollView>;
+  scrollRef: AnimatedRef<React.ComponentRef<typeof ScrollView>>;
   onReleased: () => void;
   atomicScroll?: boolean;
   directScrollWhenSettled?: boolean;

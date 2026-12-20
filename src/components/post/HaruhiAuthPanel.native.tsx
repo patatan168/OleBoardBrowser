@@ -16,7 +16,7 @@ export function HaruhiAuthPanel({ url, onCancel, onAuthenticated }: HaruhiAuthPa
   const { isDark } = useAppTheme();
   const completedRef = useRef(false);
   const challengeRef = useRef<string | null>(null);
-  const webViewRef = useRef<WebView>(null);
+  const webViewRef = useRef<WebView<unknown>>(null);
   const [error, setError] = useState("");
   const trustedUrl = isTrustedHaruhiUrl(url);
 
@@ -88,7 +88,7 @@ export function HaruhiAuthPanel({ url, onCancel, onAuthenticated }: HaruhiAuthPa
         同意とreCAPTCHAを完了すると、この画面は自動で閉じて投稿を続行します。
       </Text>
       {error ? <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text> : null}
-      <WebView
+      <WebView<unknown>
         ref={webViewRef}
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}

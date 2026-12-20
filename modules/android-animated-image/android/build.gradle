@@ -1,3 +1,5 @@
+import com.android.build.api.variant.HostTestBuilder
+
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
@@ -5,6 +7,13 @@ plugins {
 
 group = 'expo.modules.androidanimatedimage'
 version = '1.0.0'
+
+// AGP 9でもdebugに加えてreleaseの単体テストを生成する。
+androidComponents {
+  beforeVariants(selector().withBuildType("release")) { variant ->
+    variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE].enable = true
+  }
+}
 
 android {
   namespace "expo.modules.androidanimatedimage"

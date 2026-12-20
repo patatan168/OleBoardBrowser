@@ -26,7 +26,7 @@ type Props = {
   correctionRelative?: boolean;
   correctionStopsMomentum?: boolean;
   stopMomentumSequence?: number;
-  mountedCellContainerRef?: RefObject<View | null>;
+  mountedCellContainerRef?: RefObject<React.ComponentRef<typeof View> | null>;
   useMountedCellCoverage?: boolean;
   textPreview?: NativeTextPreview;
   textContinuityEnabled?: boolean;
@@ -36,7 +36,7 @@ type Props = {
   previewGeometry?: string;
   nativeOffset: SharedValue<number>;
   viewportHeight: number;
-  scrollViewRef: RefObject<ScrollView | null>;
+  scrollViewRef: RefObject<React.ComponentRef<typeof ScrollView> | null>;
 };
 type NativeProps = ViewProps & {
   coverage: number[];
@@ -118,10 +118,10 @@ function NativePlaceholder({
   const [mountedCellContainerTag, setMountedCellContainerTag] = useState<number | null>(null);
   // 先に描画する仮表示より後でScrollViewのrefが付くため、全refの接続後に解決する。
   useEffect(() => {
-    setScrollViewTag(findNodeHandle(scrollViewRef.current));
+    setScrollViewTag(findNodeHandle(scrollViewRef.current) ?? null);
     setMountedCellContainerTag(
       supportsNativeMountedCellCoverage && mountedCellContainerRef
-        ? findNodeHandle(mountedCellContainerRef.current)
+        ? (findNodeHandle(mountedCellContainerRef.current) ?? null)
         : null,
     );
   }, [mountedCellContainerRef, scrollViewRef]);

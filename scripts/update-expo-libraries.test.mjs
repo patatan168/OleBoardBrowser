@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { alignExpoDependencies } from "./update-expo-sdk.mjs";
 
 test("最終的なnpm・Androidの版が変わった場合だけnpm testを実行する", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "ole lib update "));
@@ -20,6 +21,7 @@ test("最終的なnpm・Androidの版が変わった場合だけnpm testを実�
 shift 2
 case "$1 $2" in
   "node -e") exec "$@" ;;
+  "node ./scripts/update-expo-sdk.mjs") echo SDK_UPDATED ;;
   "node ./scripts/update-android-libraries.mjs") cp next.json "$TARGET" ;;
   "npm test") echo TEST_CALLED ;;
 esac
@@ -41,6 +43,21 @@ esac
       env: { ...process.env, PATH: `${root}:${process.env.PATH}`, TARGET: target },
       encoding: "utf8",
     });
+    assert.ok(output.includes("SDK_UPDATED"));
     assert.equal(output.includes("TEST_CALLED"), expected);
   }
+});
+
+test("SDKメジャーをまたいで更新先のReactとネイティブ依存を同時に揃える", () => {
+  const manifest = { dependencies: { expo: "57.0.34", react: "19.2.3", "react-native": "0.86.3", other: "1.0.0" } };
+  const bundled = { react: "19.3.0", "react-native": "0.88.2", "expo-image": "~58.0.19" };
+  alignExpoDependencies(manifest, "58.1.4", bundled);
+  assert.deepEqual(manifest.dependencies, {
+    expo: "58.1.4",
+    react: "19.3.0",
+    "react-native": "0.88.2",
+    other: "1.0.0",
+  });
+  assert.throws(() => alignExpoDependencies(manifest, "59.0.0-beta.1", bundled), /正式版/u);
+  assert.throws(() => alignExpoDependencies(manifest, "59.0.0", { ...bundled, react: "20.0.0-rc.1" }), /安定版/u);
 });

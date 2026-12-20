@@ -1,7 +1,7 @@
 /** 仮想レス一覧の描画条件・完了通知・スクロール操作の型を定義する。 */
 import type { ReactElement, ReactNode } from "react";
 import type { ScrollViewProps } from "react-native";
-import type { ComposedGesture, GestureType } from "react-native-gesture-handler";
+import type { GestureType, LegacyComposedGesture } from "react-native-gesture-handler";
 import type { PullUpResponseEndSnapshot } from "@/functions/thread/pullUpRefresh";
 import type {
   ResponseEndNavigationEffect,
@@ -146,7 +146,7 @@ export type ThreadVirtualizedListProps<T> = Pick<
   | "showsVerticalScrollIndicator"
 > & {
   /** 縦スクロールを待たせず、同じDetector内で同時に認識する画面固有ジェスチャー。 */
-  simultaneousGesture?: GestureType | ComposedGesture;
+  simultaneousGesture?: GestureType | LegacyComposedGesture;
   /** 指の置き直しで、前の慣性スクロールの終了待ちを取り消す。 */
   onScrollTouchStart?: () => void;
   /** 最後の指が離れた通知。nativeのdrag終了通知が欠けた場合も終了待ちへ進める。 */

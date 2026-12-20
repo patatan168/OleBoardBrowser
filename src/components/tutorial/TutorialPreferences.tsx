@@ -35,7 +35,7 @@ const PAGES = [
 /** 実際のスクロールバーで太さ・表示位置・ドラッグのしやすさを確認する。 */
 function ScrollbarPreview({ settings }: { settings: InteractionSettings }) {
   const { palette } = useAppTheme();
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const bar = useRef<ThreadActivityScrollbarHandle>(null);
   const metrics = useRef({ contentHeight: 0, viewportHeight: 0, scrollOffset: 0 });
   /** バーと本文の可視範囲を同じスクロール位置へ同期する。 */

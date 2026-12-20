@@ -97,9 +97,15 @@ fi
 readonly android_build_tools_directory="${android_sdk_directory}/build-tools/${android_build_tools_version}"
 readonly android_ndk_directory="${android_sdk_directory}/ndk/${android_ndk_version}"
 
+# API 37以降はSDKのディレクトリ名にマイナーバージョンも含まれる。
+platform_package="${android_platform_version}"
+if [[ "${platform_package}" =~ ^[0-9]+$ ]] && (( platform_package >= 37 )); then
+  platform_package+=".0"
+fi
+
 required_paths=(
   "${android_sdk_directory}/platform-tools/adb"
-  "${android_sdk_directory}/platforms/android-${android_platform_version}/android.jar"
+  "${android_sdk_directory}/platforms/android-${platform_package}/android.jar"
   "${android_ndk_directory}/source.properties"
 )
 

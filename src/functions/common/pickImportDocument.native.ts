@@ -5,13 +5,13 @@ import { assertImportFileSize } from "./importFileSizePolicy";
 import type { ImportDocument } from "./pickImportDocument";
 
 /** 実サイズを確認できないコピーは、小分けに読み上限を超えた時点で停止する。 */
-function readUnmeasuredFile(file: File, maximumBytes: number, sizeError: string) {
+async function readUnmeasuredFile(file: File, maximumBytes: number, sizeError: string) {
   const handle = file.open(FileMode.ReadOnly);
   try {
     const chunks: Uint8Array[] = [];
     let length = 0;
     while (true) {
-      const chunk = handle.readBytes(Math.min(256 * 1024, maximumBytes - length + 1));
+      const chunk = await handle.readBytes(Math.min(256 * 1024, maximumBytes - length + 1));
       if (!chunk.length) break;
       length += chunk.length;
       assertImportFileSize(length, maximumBytes, sizeError);
@@ -44,7 +44,7 @@ export async function pickImportDocument(
     const size = file.size;
     assertImportFileSize(size, maximumBytes, sizeError);
     const bytes =
-      Number.isFinite(size) && size > 0 ? await file.bytes() : readUnmeasuredFile(file, maximumBytes, sizeError);
+      Number.isFinite(size) && size > 0 ? await file.bytes() : await readUnmeasuredFile(file, maximumBytes, sizeError);
     assertImportFileSize(bytes.byteLength, maximumBytes, sizeError);
     return { name: asset.name, bytes };
   } finally {

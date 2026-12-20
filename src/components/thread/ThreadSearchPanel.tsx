@@ -16,7 +16,7 @@ import { useBoardFavoriteSearches } from "./useBoardFavoriteSearches";
 type Props = {
   boardUrl: string;
   boardName: string;
-  inputRef: Ref<TextInput>;
+  inputRef: Ref<React.ComponentRef<typeof TextInput>>;
   query: string;
   orMode: boolean;
   regexMode: boolean;

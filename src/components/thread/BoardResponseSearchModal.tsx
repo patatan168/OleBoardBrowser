@@ -254,7 +254,7 @@ export function BoardResponseSearchModal({
             ListEmptyComponent={
               !searching && searched && !showingPreviousResults ? (
                 <Text style={[styles.empty, isDark && styles.secondaryTextDark]}>一致するレスはありません</Text>
-              ) : null
+              ) : undefined
             }
             renderSectionHeader={({ section }) => (
               <View style={[styles.sectionHeader, isDark && styles.sectionHeaderDark]}>

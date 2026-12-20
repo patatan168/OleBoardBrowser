@@ -1,6 +1,6 @@
 /** レス一覧のスクロールと、同時に認識する画面ジェスチャーの接触状態を管理する。 */
 import { useCallback, useMemo, useRef } from "react";
-import { Gesture, type GestureStateManager } from "react-native-gesture-handler";
+import { Gesture, type LegacyGestureStateManager } from "react-native-gesture-handler";
 import type { ThreadVirtualizedListProps } from "./ThreadVirtualizedList.types";
 
 type ScrollGestureOptions = Pick<
@@ -13,7 +13,7 @@ export function useThreadScrollGesture(options: ScrollGestureOptions) {
   const { simultaneousGesture, ignoreHistorySwipe } = options;
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const nativeScrollGestureStateManagerRef = useRef<GestureStateManager | null>(null);
+  const nativeScrollGestureStateManagerRef = useRef<LegacyGestureStateManager | null>(null);
   /** レス長押し成立時に、背面スクロールと履歴移動を止める。 */
   const cancelCompetingTouchGesture = useCallback(() => {
     nativeScrollGestureStateManagerRef.current?.fail();

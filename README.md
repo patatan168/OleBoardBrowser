@@ -40,7 +40,7 @@ mise exec -- npm run web
 
 `mise exec -- npm start` はExpoの開発サーバーを起動します。Androidには独自ネイティブモジュールがあるため、端末でアプリ全体を確認する場合は、このプロジェクトから生成したAPKを使います。
 
-ExpoのAPIや設定は [Expo SDK 57 リファレンス](https://docs.expo.dev/versions/v57.0.0/) を参照してください。
+ExpoのAPIや設定は [Expo SDK 58 リファレンス](https://docs.expo.dev/versions/v58.0.0/) を参照してください。
 
 ## 自動検証
 

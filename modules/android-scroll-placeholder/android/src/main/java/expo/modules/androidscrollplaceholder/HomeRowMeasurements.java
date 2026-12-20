@@ -48,7 +48,7 @@ public final class HomeRowMeasurements {
     return result;
   }
 
-  /** React Native0.86のTextと同じ属性・改行設定を渡し、フォント計算を複製しない。 */
+  /** React NativeのTextと同じ属性・改行設定を渡し、フォント計算を複製しない。 */
   private static long measureText(AssetManager assets, String text, double size, Double lineHeight,
       boolean includePadding, boolean bold, float width, YogaMeasureMode mode) {
     WritableMapBuffer attributes = new WritableMapBuffer();
@@ -69,6 +69,6 @@ public final class HomeRowMeasurements {
     paragraph.put(TextLayoutManager.PA_KEY_HYPHENATION_FREQUENCY, "none");
     paragraph.put(TextLayoutManager.PA_KEY_INCLUDE_FONT_PADDING, includePadding);
     return TextLayoutManager.measureText(assets, attributed, paragraph, width, mode, Float.NaN,
-        YogaMeasureMode.UNDEFINED, null, null);
+        YogaMeasureMode.UNDEFINED, null, null, null);
   }
 }

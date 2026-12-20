@@ -4,7 +4,6 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import r8Optimization from "../plugins/withAndroidR8Optimization.js";
 
 const appConfig = JSON.parse(await readFile(new URL("../app.json", import.meta.url), "utf8")).expo;
 const easConfig = JSON.parse(await readFile(new URL("../eas.json", import.meta.url), "utf8"));
@@ -53,21 +52,21 @@ test("Play提出用AABはローカル版管理とR8・リソース縮小を使�
   assert.ok(buildPropertiesPlugin);
   assert.equal(buildPropertiesPlugin[1].android.enableMinifyInReleaseBuilds, true);
   assert.equal(buildPropertiesPlugin[1].android.enableShrinkResourcesInReleaseBuilds, true);
-  assert.equal(buildPropertiesPlugin[1].android.extraProguardRules, "-repackageclasses ''");
-  assert.ok(appConfig.plugins.includes("./plugins/withAndroidR8Optimization"));
+  const rules = buildPropertiesPlugin[1].android.extraProguardRules.split("\n");
+  assert.ok(rules.includes("-repackageclasses ''"));
+  assert.ok(rules.includes("-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }"));
 });
 
-test("R8標準ルールの切り替えは独自ルールを維持し、再生成時も重複しない", () => {
-  for (const quote of ["'", '"']) {
-    const source = `proguardFiles getDefaultProguardFile(${quote}proguard-android.txt${quote}), "proguard-rules.pro"`;
-    const updated = r8Optimization.enableOptimizedProguardRules(source);
-    assert.equal(
-      updated,
-      'proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
-    );
-    assert.equal(r8Optimization.enableOptimizedProguardRules(updated), updated);
-  }
-  assert.throws(() => r8Optimization.enableOptimizedProguardRules("proguardFiles customRules"), /特定できません/u);
+test("Expo標準テンプレートはR8最適化ルールを使用し、React NativeはAGP 9以上を指定する", async () => {
+  const template = fileURLToPath(new URL("../node_modules/expo/template.tgz", import.meta.url));
+  const gradle = execFileSync("tar", ["-xOf", template, "package/android/app/build.gradle"], { encoding: "utf8" });
+  assert.match(gradle, /getDefaultProguardFile\(["']proguard-android-optimize\.txt["']\)/u);
+  const versions = await readFile(
+    new URL("../node_modules/react-native/gradle/libs.versions.toml", import.meta.url),
+    "utf8",
+  );
+  const major = versions.match(/^agp = "(\d+)\./mu)?.[1];
+  assert.ok(Number(major) >= 9);
 });
 
 test("OTAの受信ライブラリ・配信先・runtime・チャンネルを持たない", async () => {

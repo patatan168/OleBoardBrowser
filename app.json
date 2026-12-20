@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ole Board Browser",
     "slug": "ore-borad-browser",
-    "version": "2.13.2",
+    "version": "2.13.3",
     "updates": {
       "enabled": false
     },
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.patatan168.oreboardbrowser",
-      "versionCode": 41,
+      "versionCode": 42,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
@@ -43,6 +43,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withAndroidPlatformResources",
       [
         "expo-splash-screen",
         {
@@ -71,7 +72,6 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-notifications",
-      "./plugins/withAndroidOptionalWifi",
       "./plugins/withAndroidLayoutTrace",
       "./plugins/withAndroidDatTransferMetadata",
       "./plugins/withAndroidAsyncStorageSize",
@@ -86,7 +86,7 @@
           "android": {
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-repackageclasses ''",
+            "extraProguardRules": "-repackageclasses ''\n# WorkManager initializes the generated Room database by reflection.\n-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }",
             "usesCleartextTraffic": true
           }
         }
@@ -101,7 +101,6 @@
         }
       ],
       "expo-asset",
-      "./plugins/withAndroidR8Optimization",
       "expo-web-browser",
       [
         "expo-screen-orientation",

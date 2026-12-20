@@ -23,7 +23,8 @@ test("Webの再接続では、以前の登録を準備・更新せず最新の�
         attachGestureHandler: noOperation,
         createGestureHandler: (_name, tag) => handlers.add(tag),
         dropGestureHandler: (tag) => handlers.delete(tag),
-        updateGestureHandler: (tag) => {
+        configureRelations: noOperation,
+        setGestureHandlerConfig: (tag) => {
           assert.ok(handlers.has(tag), `No handler for tag ${tag}`);
           updated.push(tag);
         },

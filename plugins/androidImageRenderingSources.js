@@ -40,8 +40,8 @@ const replacements = {
       "  protected open val adaptiveThumbnail = false\n\n  override fun hashCode(): Int {\n    return if (adaptiveThumbnail) 302008238 else 302008237",
     ],
     [
-      "  private val contentFit: ContentFit\n) : CustomDownsampleStrategy() {\n  private var wasTriggered = false",
-      "  private val contentFit: ContentFit\n) : CustomDownsampleStrategy() {\n  override val adaptiveThumbnail = contentFit == ContentFit.AdaptiveThumbnail\n  private var wasTriggered = false",
+      "  private val decodeFormat: DecodeFormat\n) : CustomDownsampleStrategy() {\n  private var wasTriggered = false",
+      "  private val decodeFormat: DecodeFormat\n) : CustomDownsampleStrategy() {\n  override val adaptiveThumbnail = contentFit == ContentFit.AdaptiveThumbnail\n  private var wasTriggered = false",
     ],
     [
       "    ContentFit.Contain -> min(",

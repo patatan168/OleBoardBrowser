@@ -76,7 +76,7 @@ function TreePanel({
 }: TreePanelProps) {
   const { isDark } = useAppTheme();
   const rows = useMemo(() => createPopupTreeRows(tree), [tree]);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const focusedResponseLayoutRef = useRef<{ y: number; height: number } | null>(null);
   const viewportHeightRef = useRef(0);
   const contentHeightRef = useRef(0);

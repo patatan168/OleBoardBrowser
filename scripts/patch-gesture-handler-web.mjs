@@ -1,4 +1,4 @@
-/** Gesture Handler 2.32.0のWeb再接続で、古い登録に対する遅延処理を取り消す。 */
+/** Gesture Handler 3.3.0のWeb再接続で、古い登録に対する遅延処理を取り消す。 */
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -13,7 +13,6 @@ function patchGestureHandler() {
   const patchTargets = [
     { file: `src/${detectorPath}/attachHandlers.ts`, platform: "Platform" },
     { file: `lib/module/${detectorPath}/attachHandlers.js`, platform: "Platform" },
-    { file: `lib/commonjs/${detectorPath}/attachHandlers.js`, platform: "_reactNative.Platform" },
   ];
   const changes = patchTargets.flatMap(({ file, platform }) => {
     const path = join(packageRoot, file);
@@ -32,7 +31,7 @@ function patchGestureHandler() {
 
     if (source.includes(captureAttachment) && source.includes(storeAttachment)) return [];
     if (!source.includes(initialize) || !source.includes(storeGestures) || source.split(mountedCheck).length !== 3) {
-      throw new Error(`Gesture Handler 2.32.0のWeb修正を適用できませんでした: ${file}`);
+      throw new Error(`Gesture Handler 3.3.0のWeb修正を適用できませんでした: ${file}`);
     }
     const patched = source
       .replace(initialize, captureAttachment)
@@ -43,4 +42,4 @@ function patchGestureHandler() {
   for (const { path, patched } of changes) writeFileSync(path, patched);
 }
 
-if (JSON.parse(readFileSync(manifestPath, "utf8")).version === "2.32.0") patchGestureHandler();
+if (JSON.parse(readFileSync(manifestPath, "utf8")).version === "3.3.0") patchGestureHandler();

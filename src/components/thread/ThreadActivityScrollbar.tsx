@@ -203,7 +203,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
     useLayoutEffect(() => {
       scrollCallbacksRef.current = { onInteractionStart, onScrollToIndex, onDragEnd };
     }, [onInteractionStart, onScrollToIndex, onDragEnd]);
-    const trackRef = useRef<View>(null);
+    const trackRef = useRef<React.ComponentRef<typeof View>>(null);
     const trackPageYRef = useRef<number | null>(null);
     const trackHeightRef = useRef(0);
     const metricsRef = useRef<ResponseScrollMetrics>({

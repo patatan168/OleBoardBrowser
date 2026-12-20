@@ -148,7 +148,7 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const { isDark } = useAppTheme();
   const historySwipeEnabled = Boolean(useContext(IgnoreHistorySwipeContext));
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const scrollRef = useAnimatedRef<ScrollViewType>();
+  const scrollRef = useAnimatedRef<React.ComponentRef<typeof ScrollViewType>>();
   const scrollOffsetRef = useRef(0);
   const physicalScrollOffsetRef = useRef(0);
   const scrollbarBusyRef = useRef(false);

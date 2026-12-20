@@ -127,7 +127,7 @@ export function PostComposer({
   const [acceptingPolicy, setAcceptingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const imageUploadRef = useRef<ImageUploadPanelHandle>(null);
-  const messageInputRef = useRef<TextInput>(null);
+  const messageInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const submittingRef = useRef(false);
   const draftId = initialThreadDraft?.id;
   const target = useMemo(

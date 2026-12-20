@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# 現在のExpo SDKを維持しながら、依存ライブラリを互換範囲内で更新して検証する。
+# 最新の安定版Expo SDKに合わせて、依存ライブラリを互換範囲内で更新して検証する。
 # Usage: ./scripts/update-expo-libraries.sh [--allow-dirty]
 
 set -euo pipefail
@@ -54,8 +54,8 @@ before_versions="$(library_versions)"
 echo "EAS CLI最新版を確認します: ${eas_cli_package}"
 mise exec -- npx --yes --min-release-age=0 "${eas_cli_package}" --version
 
-echo "現在のExpo SDKメジャー内でExpo本体を更新します。"
-mise exec -- npx --yes "${npm_check_updates_package}" --target minor --filter expo -u
+echo "最新の安定版Expo SDKと対応するライブラリを更新します。"
+mise exec -- node ./scripts/update-expo-sdk.mjs
 mise exec -- npm install
 
 echo "現在のExpo SDKが要求するバージョンへ依存関係を揃えます。"

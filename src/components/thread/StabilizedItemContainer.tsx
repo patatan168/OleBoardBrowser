@@ -44,7 +44,7 @@ type AnimatedPositionedItemContainerProps = Pick<
   "animatePosition" | "children" | "onLayout" | "top"
 > & {
   containerTop: number;
-  containerRef: RefObject<View | null>;
+  containerRef: RefObject<React.ComponentRef<typeof View> | null>;
   placementOffset: number;
   stabilizationStyle: false | { height: number; overflow: "hidden" } | { minHeight: number };
 };
@@ -134,7 +134,7 @@ function AnimatedPositionedItemContainer({
 
 /** 診断有効時だけ、配置に使った値とは独立してネイティブの高さを確認する。 */
 function useCellLayoutAudit(
-  containerRef: RefObject<View | null>,
+  containerRef: RefObject<React.ComponentRef<typeof View> | null>,
   {
     auditModelId,
     correctionDebt,
@@ -174,7 +174,7 @@ function FabricCellLayoutAudit({
   containerRef,
   placement,
 }: {
-  containerRef: RefObject<View | null>;
+  containerRef: RefObject<React.ComponentRef<typeof View> | null>;
   placement: StabilizedItemContainerProps;
 }) {
   useCellLayoutAudit(containerRef, placement, false);
@@ -185,7 +185,7 @@ function FabricCellLayoutAudit({
 function FabricPositionedItemContainer(props: StabilizedItemContainerProps) {
   const { auditModelId, children, correctionDebt, expectedHeight, layoutCacheKey, onLayout, onPlacementLayout, top } =
     props;
-  const containerRef = useRef<View>(null);
+  const containerRef = useRef<React.ComponentRef<typeof View>>(null);
   // 大きな絶対座標でYogaの丸め誤差が出ないよう、原点で測って描画位置だけを移す。
   const placementOffset = PixelRatio.roundToNearestPixel(top - correctionDebt);
 
@@ -283,7 +283,7 @@ function LegacyStabilizedItemContainer(props: StabilizedItemContainerProps) {
     stableMountHeight,
     top,
   } = props;
-  const containerRef = useRef<View>(null);
+  const containerRef = useRef<React.ComponentRef<typeof View>>(null);
   const [mountStabilization] = useState(() => {
     const enabled = Platform.OS === "android";
     return {

@@ -1,6 +1,6 @@
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from "expo-network";
 import { useEffect, useRef, useState } from "react";
-import { AppState, type AppStateStatus, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import {
   reduceMediaPreviewDeferState,
   resolveMediaPreviewNetworkType,
@@ -15,7 +15,7 @@ import {
  * @returns 現在プレビュー取得を保留すべき場合はtrue。
  */
 export function useDeferMediaPreviewsOnCellular(enabled: boolean, simulateCellularNetwork = false) {
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef(AppState.currentState);
   const foregroundRefreshRevisionRef = useRef(0);
   const foregroundRefreshPendingRef = useRef(false);
   const [deferState, setDeferState] = useState(() => ({
@@ -71,7 +71,7 @@ export function useDeferMediaPreviewsOnCellular(enabled: boolean, simulateCellul
     }
 
     /** 復帰ごとに古い回線判定を破棄し、現在の回線種別を明示的に再取得する。 */
-    const handleAppStateChange = (appState: AppStateStatus) => {
+    const handleAppStateChange = (appState: typeof AppState.currentState) => {
       appStateRef.current = appState;
       foregroundRefreshRevisionRef.current += 1;
       const refreshRevision = foregroundRefreshRevisionRef.current;

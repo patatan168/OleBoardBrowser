@@ -35,7 +35,9 @@ React・OS・通信・保存を置換するテストでは、代替実装の境�
 
 ## ライブラリの更新
 
-`mise exec -- npm run lib-upd` は現在のExpo SDKメジャーを保ち、npm依存と[Androidの固定版](../plugins/androidLibraries.json)を更新します。更新前に依存定義の差分を確認してください。既存の変更に重ねて実行する場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。
+`mise exec -- npm run lib-upd` は、メジャーをまたいでExpo SDKをnpmの `latest` が指す正式版へ更新します。更新先のSDKに合わせてReact、React Native、Expo管理の依存をまとめて解決します。プレビュー版を検出した場合は停止します。Expo管理外のnpm依存と[Androidの固定版](../plugins/androidLibraries.json)は同一メジャー内で更新します。
+
+実行前に依存定義の差分を確認してください。既存の変更に重ねる場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。SDKのメジャーが変わった場合は、移行ガイドを確認し、ネイティブモジュールのビルドも検証してください。
 
 - Emoji2、Cronet、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
 - Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttpはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。

@@ -13,7 +13,7 @@ type Props = {
   scrollEnabled: boolean;
   estimatedItemHeight: (item: typeParseDat) => number;
   getItemLayoutCacheKey: (item: typeParseDat) => string;
-  onViewableItemsChanged: (info: { viewableItems: readonly { index: number | null }[] }) => void;
+  onViewableItemsChanged: (info: { viewableItems: readonly { index: number | null | undefined }[] }) => void;
   renderItem: (info: { item: typeParseDat; index: number; onItemLayout: () => void }) => ReactElement;
 };
 

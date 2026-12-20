@@ -52,7 +52,7 @@ export function useThreadSearchState({
   const activeSearchHighlightQuery = normalizedSearchQuery || initialHighlightQuery?.trim() || "";
   const activeSearchRegexMode = normalizedSearchQuery ? searchRegexMode : (initialHighlightRegexMode ?? false);
   const [searchVisible, setSearchVisible] = useState(false);
-  const searchInputRef = useRef<TextInput>(null);
+  const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const searchOpenedRef = useRef(false);
   const searchReturnPositionRef = useRef<StoredSearchReturnPosition | null>(null);
   const searchRestorePendingRef = useRef(false);

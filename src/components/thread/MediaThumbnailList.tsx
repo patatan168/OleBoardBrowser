@@ -90,7 +90,7 @@ function MediaGestureScrollView({
   horizontalSwipeEnabled,
   ...scrollViewProps
 }: MediaGestureScrollViewProps) {
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ignoreHistorySwipe = useContext(IgnoreHistorySwipeContext);
   const nativeScrollGesture = useMemo(() => {
     const scrollGesture = Gesture.Native();
