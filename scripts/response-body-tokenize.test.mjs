@@ -108,16 +108,16 @@ test("括弧を通常文として残し、直後のURL・安価・IDをそれぞ
   }
 });
 
-test("URLとIDのリンクは下線を引かず、リンク色と読み上げ用の役割を保つ", () => {
+test("URLだけに下線を引き、URLとIDのリンク色と読み上げ用の役割を保つ", () => {
   const elements = ResponseBody({
     tokens: tokenizeResponseBody("https://example.test/a ID:ABC", new Set(["ABC"]), new Set()),
     searchQuery: "",
   });
   const links = elements.filter((element) => element.props?.accessibilityRole === "link");
   assert.equal(links.length, 2);
-  for (const link of links) {
+  for (const [index, link] of links.entries()) {
     const style = Object.assign({}, ...link.props.style);
-    assert.equal(style.textDecorationLine, "none");
+    assert.equal(style.textDecorationLine, index === 0 ? "underline" : "none");
     assert.ok(style.color);
   }
 });

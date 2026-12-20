@@ -20,7 +20,10 @@ test("URL直後の日本語・絵文字をリンクへ含めず、既知ホス�
     links.map((n) => n.props.children),
     ["https://example.test/a", "youtube.com/watch?v=abc"],
   );
-  for (const link of links) await link.props.onPress();
+  for (const link of links) {
+    assert.equal(Object.assign({}, ...link.props.style).textDecorationLine, "underline");
+    await link.props.onPress();
+  }
   assert.deepEqual(opened, ["https://example.test/a", "https://youtube.com/watch?v=abc"]);
   assert.equal(result.props.children.map((n) => (typeof n === "string" ? n : n.props.children)).join(""), message);
 });

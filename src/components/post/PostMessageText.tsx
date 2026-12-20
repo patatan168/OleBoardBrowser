@@ -28,6 +28,6 @@ export function PostMessageText({ message, isDark = false }: { message: string; 
   return <Text>{parts}</Text>;
 }
 const styles = StyleSheet.create({
-  link: { color: "#2563eb", textDecorationLine: "none" },
+  link: { color: "#2563eb", textDecorationLine: "underline" },
   linkDark: { color: LINK_COLORS.dark },
 });
