@@ -76,7 +76,7 @@ export function ResponseBody({
             event.stopPropagation();
             onUrlPress(link.targetUrl, link.boardDestination);
           }}
-          style={[styles.url, { color: resolveResponseLinkColor(link.kind, isDark, customLinkColor) }]}
+          style={[styles.link, { color: resolveResponseLinkColor(link.kind, isDark, customLinkColor) }]}
         >
           {renderSearchHighlightedText({
             text: link.url,
@@ -115,7 +115,7 @@ export function ResponseBody({
             onIdentityPress(token.identityKind, token.value);
           }}
           style={[
-            styles.identity,
+            styles.link,
             { color: isDark ? LINK_COLORS.dark : LINK_COLORS.light },
             customColorsEnabled && { color: palette.link },
           ]}
@@ -149,8 +149,7 @@ export function ResponseBody({
 }
 
 const styles = StyleSheet.create({
-  url: { textDecorationLine: "underline" },
-  identity: { textDecorationLine: "none" },
+  link: { textDecorationLine: "underline" },
   plainText: { color: "#111827", textDecorationLine: "none" },
   plainTextDark: { color: "#e5e7eb" },
 });

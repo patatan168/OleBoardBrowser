@@ -11,3 +11,9 @@
   --font-rounded: "SF Pro Rounded", "Hiragino Maru Gothic ProN", Meiryo, "MS PGothic", sans-serif;
   --font-serif: Georgia, "Times New Roman", serif;
 }
+
+/* リンクに下線がある場合だけ、文字サイズに合わせて線幅を調整する。 */
+[role="link"],
+[role="link"] > span {
+  text-decoration-thickness: 0.08em;
+}

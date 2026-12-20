@@ -80,10 +80,52 @@ abstract class OlePreparedTextRecyclerResetFactory implements AsmClassVisitorFac
   }
 }
 
+/** RN 0.88の下線描画で、各行の元の太さを基準に線幅だけを増やす。 */
+@CompileStatic
+abstract class OleUnderlineWidthFactory implements AsmClassVisitorFactory<InstrumentationParameters.None> {
+  @Override
+  boolean isInstrumentable(ClassData data) {
+    return data.className == 'com.facebook.react.views.text.internal.span.ReactUnderlineSpan'
+  }
+
+  @Override
+  ClassVisitor createClassVisitor(ClassContext context, ClassVisitor delegate) {
+    return new ClassVisitor(Opcodes.ASM9, delegate) {
+      @Override
+      MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+        MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions)
+        if (!name.startsWith('onDraw$lambda$') || descriptor != '(Landroid/graphics/Paint;FF)F' ||
+            (access & Opcodes.ACC_STATIC) == 0) return original
+        return new MethodVisitor(Opcodes.ASM9, original) {
+          @Override
+          void visitCode() {
+            super.visitCode()
+            // 引数は装飾専用Paint、ベースライン、標準線幅。文字の計測と下線の中心位置は維持する。
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitVarInsn(Opcodes.FLOAD, 2)
+            // TextPaintのunderlineThicknessが0のとき、Canvasは1pxの極細線を描く。
+            visitInsn(Opcodes.FCONST_1)
+            visitMethodInsn(Opcodes.INVOKESTATIC, 'java/lang/Math', 'max', '(FF)F', false)
+            visitLdcInsn(1.3f)
+            visitInsn(Opcodes.FMUL)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'android/graphics/Paint', 'setStrokeWidth', '(F)V', false)
+          }
+
+          @Override
+          void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(Math.max(maxStack, 3), maxLocals)
+          }
+        }
+      }
+    }
+  }
+}
+
 project(':app') { app ->
   app.pluginManager.withPlugin('com.android.application') {
     def components = app.extensions.getByName('androidComponents')
     components.onVariants(components.selector()) { variant ->
+      variant.instrumentation.transformClassesWith(OleUnderlineWidthFactory, InstrumentationScope.ALL) { }
       variant.instrumentation.transformClassesWith(OlePreparedTextRecyclerResetFactory, InstrumentationScope.ALL) { }
     }
   }

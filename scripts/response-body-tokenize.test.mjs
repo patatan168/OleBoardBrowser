@@ -108,18 +108,31 @@ test("括弧を通常文として残し、直後のURL・安価・IDをそれぞ
   }
 });
 
-test("URLだけに下線を引き、URLとIDのリンク色と読み上げ用の役割を保つ", () => {
+test("本文のURL・既知ID・ワッチョイに下線を付け、識別子のタップ先を保つ", () => {
+  const wacchoi = "ﾜｯﾁｮｲ ab12-cd34";
+  const pressed = [];
   const elements = ResponseBody({
-    tokens: tokenizeResponseBody("https://example.test/a ID:ABC", new Set(["ABC"]), new Set()),
+    tokens: tokenizeResponseBody(
+      `https://example.test/a ID:ABC ${wacchoi} 通常文`,
+      new Set(["ABC"]),
+      new Set([wacchoi]),
+    ),
     searchQuery: "",
+    onIdentityPress: (...args) => pressed.push(args),
   });
   const links = elements.filter((element) => element.props?.accessibilityRole === "link");
-  assert.equal(links.length, 2);
-  for (const [index, link] of links.entries()) {
+  assert.equal(links.length, 3);
+  for (const link of links) {
     const style = Object.assign({}, ...link.props.style);
-    assert.equal(style.textDecorationLine, index === 0 ? "underline" : "none");
+    assert.equal(style.textDecorationLine, "underline");
     assert.ok(style.color);
   }
+  for (const link of links.slice(1)) link.props.onPress({ stopPropagation() {} });
+  assert.deepEqual(pressed, [
+    ["id", "ABC"],
+    ["wacchoi", wacchoi],
+  ]);
+  assert.equal(elements.at(-1), " 通常文");
 });
 
 test("描画するリンク要素とタップ・長押しの対象に括弧を含めない", () => {
