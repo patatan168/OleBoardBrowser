@@ -20,6 +20,7 @@ for (const initialScrollToEnd of [false, true]) {
         layouts = [],
         scrolls = [],
         jumps = [],
+        gestures = [],
         frames = [];
       const useRef = f.react.useRef;
       let initialMediaPosition;
@@ -41,7 +42,7 @@ for (const initialScrollToEnd of [false, true]) {
           ["@/components/common/SearchHighlightedText", "SearchHighlightedText"],
           ["./DonguriBadge", "DonguriBadge"],
           ["./ResponseAliasMarker", "ResponseAliasMarker"],
-          ["./PopupResponseBody", "PopupResponseBody"],
+          ["./AsciiArtText", "AsciiArtText"],
           ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
           ["./PopupResponseMedia", "PopupResponseMedia"],
           ["./PopupResponseSeparator", "PopupResponseSeparator"],
@@ -56,6 +57,7 @@ for (const initialScrollToEnd of [false, true]) {
           "@/global.css": {},
           react: {
             ...f.react,
+            memo: (component) => component,
             useRef: (initial) => {
               const ref = useRef(initial);
               refs.push(ref);
@@ -67,6 +69,7 @@ for (const initialScrollToEnd of [false, true]) {
             {
               StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
               Platform: { OS: "android", select: (choices) => choices.android ?? choices.default },
+              PixelRatio: { get: () => 2.625 },
               useWindowDimensions: () => ({ width: 400, height: 800 }),
             },
             { get: (target, key) => target[key] ?? key },
@@ -77,10 +80,20 @@ for (const initialScrollToEnd of [false, true]) {
             useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
           },
           "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
-          "./ResponseFlickGestureSurface": { ResponseHeaderFlickBackground: "ResponseHeaderFlickBackground" },
+          "./ResponseFlickGestureSurface": {
+            ResponseHeaderFlickBackground: "ResponseHeaderFlickBackground",
+            ResponseFlickGestureSurface: "ResponseFlickGestureSurface",
+          },
           "./ResponseHeaderFlow": { ResponseHeaderFlow: "ResponseHeaderFlow" },
           "./ResponseJumpButton": { ResponseJumpButton: "ResponseJumpButton", RESPONSE_JUMP_BUTTON_WIDTH: 20 },
-          "./usePopupResponseLongPressFlick": { usePopupResponseLongPressFlick: () => ({}) },
+          "./useResponseLongPressFlick": {
+            useResponseLongPressFlick: () => ({
+              begin: (item) => gestures.push(item.index),
+              move: () => gestures.push("move"),
+              finish: () => gestures.push("end"),
+              cancel: () => gestures.push("cancel"),
+            }),
+          },
           "./PopupMediaVisibility": { PopupMediaVisibilityController: MediaVisibility },
         },
         {
@@ -123,6 +136,7 @@ for (const initialScrollToEnd of [false, true]) {
         getResponseDisplay: (item) => ({ body: item.body, hidden: false, asciiArtEnabled: false }),
         getResponseAlias: () => null,
         getResponseDisplayName: () => "検証名",
+        getMediaLinks: () => [],
         getBodyTokens: (item) => [{ type: "text", text: item.body }],
         warningCounts: new Map(),
         revealedWarningMediaUrls: new Set(),
@@ -144,18 +158,39 @@ for (const initialScrollToEnd of [false, true]) {
       const rows = content.props.children;
       assert.deepEqual(initialMediaPosition, [5, initialScrollToEnd ? 4 : 3]);
       refs[0].current = { scrollTo: (value) => scrolls.push(value) };
-      rows[3].props.onLayout({ nativeEvent: { layout: { y: 200, height: 80 } } });
+      const renderedRows = Array.from(rows, (row) => {
+        const element = f.render(row.type, row.props);
+        return element.type?.name === "ResponseTreeIndent" ? f.render(element.type, element.props) : element;
+      });
+      renderedRows[3].props.onLayout({ nativeEvent: { layout: { y: 200, height: 80 } } });
       scroll.props.onLayout({ nativeEvent: { layout: { height: 100 } } });
       content.props.onLayout({ nativeEvent: { layout: { height: 400 } } });
       while (frames.length) frames.shift()();
       assert.deepEqual(layouts, [[3, 200, 80]]);
       assert.equal(scrolls.at(-1).y, initialScrollToEnd ? 300 : 190);
-      const renderedRows = Array.from(rows, (row) => f.render(row.type, row.props));
       const style = (row) => Object.assign({}, ...row.props.style.flat(Infinity).filter(Boolean));
       assert.deepEqual(
-        renderedRows.map((row) => style(row).marginLeft ?? 0),
+        renderedRows.map((row) => row.props.style.paddingLeft ?? 0),
         [0, 8, 16, 8, 0],
       );
+      assert.ok(!f.nodes(renderedRows).some((node) => node.type === "PopupResponseMedia"));
+      const gutters = renderedRows.flatMap((row) =>
+        f.nodes(row).filter((node) => node.type === "ResponseFlickGestureSurface"),
+      );
+      assert.deepEqual(
+        gutters.map((node) => node.props.style.width),
+        [8, 16, 8],
+      );
+      const target = gutters[1].props;
+      assert.equal(target.style.top, 0);
+      assert.equal(target.style.bottom, 0);
+      assert.equal(target.onPress, undefined);
+      target.onLongPressStart({});
+      target.onLongPressMove({});
+      target.onLongPressEnd({});
+      target.onLongPressStart({});
+      target.onLongPressCancel();
+      assert.deepEqual(gestures, [3, "move", "end", 3, "cancel"]);
       const focusedHeader = f.nodes(renderedRows[3]).find((node) => node.type?.name === "PopupResponseHeader");
       assert.equal(focusedHeader.props.item.index, 4);
       const header = f.nodes(f.render(focusedHeader.type, focusedHeader.props));

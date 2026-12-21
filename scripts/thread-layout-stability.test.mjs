@@ -262,6 +262,7 @@ function createHeaderCorrectionRuntime(physicalOffset = 285) {
     pendingItemContentCorrectionRef: pending,
     scheduleMeasuredLayoutCommitRef: { current: null },
     layoutCommitFrameRef: { current: null },
+    pendingLayoutStartRef: { current: Infinity },
     physicalOffsetRef: { current: physicalOffset },
     correctionDebtVisualRef: { current: 0 },
     correctionDebtVisualTargetRef: { current: 0 },
@@ -428,6 +429,17 @@ for (const delta of [-24, 24]) {
     assert.equal(runtime.debt.current, delta);
   });
 }
+
+test("同じフレームの実測は最も手前の変更位置を保持し、境界補正を優先する", () => {
+  const { context, item } = createHeaderCorrectionRuntime(80);
+  item("1", "1", { nativeEvent: { layout: { height: 240 } } });
+  assert.equal(context.pendingLayoutStartRef.current, 1);
+  context.scheduleMeasuredLayoutCommit(4);
+  assert.equal(context.pendingLayoutStartRef.current, 1);
+  context.scheduleMeasuredLayoutCommit();
+  context.scheduleMeasuredLayoutCommit(2);
+  assert.equal(context.pendingLayoutStartRef.current, 0);
+});
 
 test("スクロールで最新の実測高を配置済みなら、予約した再描画を省いて寸法を通知する", () => {
   const runtime = createHeaderCorrectionRuntime(80);
@@ -1299,6 +1311,7 @@ test("つまみジャンプ後に本文フリックを開始したら初回2レ�
     {
       useCallback: (fn) => fn,
       prioritizeJumpMountRef: priority,
+      nativeAutoScroll: { finish() {} },
       scrollActiveRef: active,
       scrollMotionRef: { current: { offset: 0, time: 0, velocity: 0 } },
       continuousProgrammaticScrollRef: { current: false },

@@ -75,6 +75,7 @@ export type ThreadVirtualizedListHandle = {
   /** 実測の到達可否を確認せず、現在のモデル上のレス末尾位置を返す。 */
   getResponseEndOffset: () => number;
   /** スクロール中の論理座標と、引っ張り更新領域を除いた本文末尾を返す。 */
+  advanceNativeAutoScroll?: (speed: number, time: number, offset: number, endOffset: number) => boolean;
   getAutoScrollPosition: () => { offset: number; endOffset: number };
   /** 自動スクロールから通常の描画範囲と高さ補正に戻す。 */
   finishAutoScroll: () => void;
@@ -103,7 +104,13 @@ export type ThreadVirtualizedListHandle = {
     viewPosition?: number;
     viewOffset?: number;
   }) => Promise<void>;
-  scrollToOffset: (params: { offset: number; animated?: boolean; continuous?: boolean }) => void;
+  scrollToOffset: (params: {
+    offset: number;
+    animated?: boolean;
+    continuous?: boolean;
+    /** 自走時だけ、実配置済みの範囲内で直接移動できる。 */
+    source?: "navigation" | "autoScroll";
+  }) => void;
   /** 子の長押し成立時に、同じタッチ列を追跡中の親ジェスチャーを中断する。 */
   cancelCompetingTouchGesture: () => void;
 };

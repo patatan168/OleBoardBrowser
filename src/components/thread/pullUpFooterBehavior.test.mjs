@@ -305,6 +305,7 @@ test("更新結果を取得できなければ、その更新が予約した末�
     const layoutChanges = [];
     let beginScroll;
     const refresh = loadCallback("./useThreadNavigation.tsx", "refreshResponses", {
+      applyTreeUpdate: noop,
       cancelActiveScrollGesture: noop,
       pendingRefreshRef: { current: null },
       waitForPullUpDisplay: noop,

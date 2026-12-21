@@ -30,6 +30,11 @@ import { Popup } from "./Popup";
 import { ResponseActionMenu } from "./ResponseActionMenu";
 import { createResponseBodyStyle } from "./responseBodyStyle";
 import { keyExtractor } from "./responseCellLayout";
+import {
+  getResponseCellMountCost,
+  mayRenderResponseBodyInChunks,
+  mayRenderResponseMedia,
+} from "./responseCellPreparation";
 import { ThreadAutoScrollSpeedModal } from "./ThreadAutoScrollSpeedModal";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
@@ -39,7 +44,7 @@ import { useThreadActions } from "./useThreadActions";
 import { useThreadAutoScroll } from "./useThreadAutoScroll";
 import { useThreadLoader } from "./useThreadLoader";
 import { useThreadNavigation } from "./useThreadNavigation";
-import { mayRenderResponseBodyInChunks, mayRenderResponseMedia, useThreadPresentation } from "./useThreadPresentation";
+import { useThreadPresentation } from "./useThreadPresentation";
 import { useThreadScreenCore } from "./useThreadScreenCore";
 import { useThreadScreenRuntime } from "./useThreadScreenRuntime";
 import { useThreadScrollController } from "./useThreadScrollController";
@@ -200,6 +205,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     getResponseAlias,
     getResponseDisplayName,
     getBodyTokens,
+    getMediaLinks,
     ownPostIndexes,
     replyToOwnPostIndexes,
     popupSearchHighlightColor,
@@ -211,7 +217,6 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     handleSearchAnchorInterrupted,
     estimateResponseHeight,
     getPreparedItemHeight,
-    getItemMountCost,
     getResponseFixedHeightAdjustment,
     getResponseLayoutCacheKey,
     itemLayoutCacheKeys,
@@ -290,10 +295,12 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     [edgeNavigationGesture, historySwipe],
   );
   const autoScrollAvailable =
-    interactionSettings.threadFooterActions.includes("autoScroll") && !props.tutorial && !searchVisible && !treeMode;
+    interactionSettings.threadFooterActions.includes("autoScroll") && !props.tutorial && !searchVisible;
   const autoScroll = useThreadAutoScroll({
     url,
     listRef,
+    speed: interactionSettings.autoScrollSpeed,
+    treeMode,
     available: autoScrollAvailable,
     paused:
       Boolean(props.autoScrollCovered || popupState || responseActionTarget || linkActionTarget) ||
@@ -490,6 +497,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       getResponseAlias,
       getResponseDisplayName,
       getBodyTokens,
+      getMediaLinks,
       warningCounts: negativeWarningCounts,
       revealedWarningMediaUrls,
       ownPostIndexes,
@@ -617,7 +625,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                     drawDistance={threadDrawDistance}
                     estimatedItemHeight={estimateResponseHeight}
                     getPreparedItemHeight={getPreparedItemHeight}
-                    getItemMountCost={getItemMountCost}
+                    getItemMountCost={getResponseCellMountCost}
                     mayRenderItemBodyInChunks={mayRenderResponseBodyInChunks}
                     mayRenderItemMedia={mayRenderResponseMedia}
                     getItemFixedHeightAdjustment={getResponseFixedHeightAdjustment}
@@ -831,9 +839,11 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       ) : null}
       {autoScrollSpeedVisible ? (
         <ThreadAutoScrollSpeedModal
-          speed={autoScroll.speed}
-          onChange={autoScroll.setSpeed}
-          onClose={() => setAutoScrollSpeedVisible(false)}
+          speed={interactionSettings.autoScrollSpeed}
+          onClose={(speed) => {
+            setAutoScrollSpeedVisible(false);
+            if (speed !== interactionSettings.autoScrollSpeed) props.onSaveAutoScrollSpeed?.(speed);
+          }}
         />
       ) : null}
       {!error && refreshNotice ? (

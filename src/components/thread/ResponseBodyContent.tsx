@@ -37,6 +37,7 @@ import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 type Props = Pick<
   ResponseItemProps,
   | "item"
+  | "quoted"
   | "renderTheme"
   | "displayBody"
   | "longResponseCollapsed"
@@ -161,6 +162,7 @@ export function useProgressiveBodyRender(
 /** 親のレイアウト補正を維持し、本文完了後にだけメディアをマウントする。 */
 export const ResponseBodyContent = memo(function ResponseBodyContent({
   item,
+  quoted,
   renderTheme,
   displayBody,
   longResponseCollapsed,
@@ -274,6 +276,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
         selectable: Platform.OS !== "android",
         style: [
           bodyStyle,
+          quoted && styles.quotedResponseText,
           chunkIndex > 0 && styles.responseBodyContinuation,
           bodyTokenChunks.length > 1 && styles.responseBodyChunk,
           widthStyle,
@@ -310,6 +313,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     };
   }, [
     bodyTokenChunks,
+    quoted,
     onLayout,
     displayBody,
     responseBodyWidth,

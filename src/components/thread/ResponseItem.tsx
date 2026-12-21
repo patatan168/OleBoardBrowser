@@ -1,14 +1,6 @@
 /** レス1件のヘッダー・本文・添付メディアを描画し、長押しや実測高を扱う。 */
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  type GestureResponderEvent,
-  type LayoutChangeEvent,
-  PixelRatio,
-  Platform,
-  Text,
-  type TextProps,
-  View,
-} from "react-native";
+import { type LayoutChangeEvent, PixelRatio, Platform, Text, type TextProps, View } from "react-native";
 import { renderSearchHighlightedText } from "@/components/common/SearchHighlightedText";
 import { DonguriBadge } from "@/components/thread/DonguriBadge";
 import { type MediaThumbnailGestureTouchHandlers, MediaThumbnailList } from "@/components/thread/MediaThumbnailList";
@@ -31,11 +23,13 @@ import { CellBottomSeparator } from "./ResponseCellSeparator";
 import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
 import { ResponseHeaderFlow } from "./ResponseHeaderFlow";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
+import { ResponseTreeIndent } from "./ResponseTreeIndent";
 import { getResponseHeaderInsets, getResponseTreeIndent } from "./responseCellLayout";
 import type { ResponseRenderTheme } from "./responseRenderTheme";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
 import { useResponseContentReady } from "./useResponseContentReady";
+import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 type ResponseHeaderLayoutProps = {
   horizontalPadding: number;
@@ -111,6 +105,7 @@ function ResponseHeaderLayout({
 }
 
 export type ResponseItemProps = {
+  quoted?: boolean;
   item: TreeResponse;
   renderTheme: ResponseRenderTheme;
   /** 親の一覧が同じ無地色を描いている場合、本文セルで背景を塗り重ねない。 */
@@ -182,6 +177,7 @@ export type ResponseItemProps = {
  * @returns レス本文、NGで閉じている場合はタップで開くプレースホルダー。
  */
 export const ResponseItem = memo(function ResponseItem({
+  quoted = false,
   item,
   renderTheme,
   inheritListBackground = false,
@@ -275,64 +271,22 @@ export const ResponseItem = memo(function ResponseItem({
     if (tapTargets !== null) onPress(typeof tapTargets === "number" ? [tapTargets] : tapTargets, item.index);
   }, [item.index, onPress, tapTargets]);
   const openTapTargets = tapTargets === null ? undefined : pressTapTargets;
-  const longPressFlickActiveRef = useRef(false);
-  const nativeLongPressFlickActiveRef = useRef(false);
-  /**
-   * 長押しの入力経路を記録し、Androidの親スクロールが操作を横取りしないようにする。
-   * @param event レスポンダーかネイティブジェスチャーから届いた長押しの入力。
-   */
+  const flick = useResponseLongPressFlick<TreeResponse>({
+    onStart: onLongPress,
+    onMove: onLongPressMove,
+    onEnd: onLongPressEnd,
+    onCancel: onLongPressCancel,
+  });
   const beginLongPressFlick = useCallback(
     (event: ResponseActionFlickPointerInput) => {
-      if ("nativeEvent" in event) {
-        disallowAndroidAncestorTouchInterception(event.currentTarget);
-      }
-      longPressFlickActiveRef.current = Platform.OS !== "web";
-      nativeLongPressFlickActiveRef.current = Platform.OS !== "web" && !("nativeEvent" in event);
-      onLongPress(item, event);
+      if ("nativeEvent" in event) disallowAndroidAncestorTouchInterception(event.currentTarget);
+      flick.begin(item, event);
     },
-    [item, onLongPress],
-  );
-  /** 長押しが続いている場合に、指の移動をレス操作へ渡す。 */
-  const moveLongPressFlick = useCallback(
-    (event: ResponseActionFlickPointerInput) => {
-      if (!longPressFlickActiveRef.current) return;
-      onLongPressMove(item, event);
-    },
-    [item, onLongPressMove],
-  );
-  /** 指を離した位置でフリック操作を確定し、入力経路の記録を解放する。 */
-  const finishLongPressFlick = useCallback(
-    (event: ResponseActionFlickPointerInput) => {
-      if (!longPressFlickActiveRef.current) return;
-      longPressFlickActiveRef.current = false;
-      nativeLongPressFlickActiveRef.current = false;
-      onLongPressEnd(item, event);
-    },
-    [item, onLongPressEnd],
-  );
-  /** ジェスチャーが中断されたら、操作の確定前にフリックと入力経路の記録を破棄する。 */
-  const cancelLongPressFlick = useCallback(() => {
-    if (!longPressFlickActiveRef.current) return;
-    longPressFlickActiveRef.current = false;
-    nativeLongPressFlickActiveRef.current = false;
-    onLongPressCancel();
-  }, [onLongPressCancel]);
-  const moveResponderLongPressFlick = (event: GestureResponderEvent) => {
-    if (!nativeLongPressFlickActiveRef.current) moveLongPressFlick(event);
-  };
-  const finishResponderLongPressFlick = (event: GestureResponderEvent) => {
-    if (!nativeLongPressFlickActiveRef.current) finishLongPressFlick(event);
-  };
-  const cancelResponderLongPressFlick = () => {
-    if (!nativeLongPressFlickActiveRef.current) cancelLongPressFlick();
-  };
-  const allowLongPressResponderTermination = useCallback(
-    () => nativeLongPressFlickActiveRef.current || !longPressFlickActiveRef.current,
-    [],
+    [item, flick],
   );
   // React Native 0.86のText実装は対応しているが、公開TextPropsから漏れているResponder属性を橋渡しする。
   const longPressResponderProps = {
-    onResponderTerminationRequest: allowLongPressResponderTermination,
+    onResponderTerminationRequest: flick.allowTermination,
   } as unknown as TextProps;
   useEffect(() => {
     traceThreadLayout("response-mount", {
@@ -380,20 +334,34 @@ export const ResponseItem = memo(function ResponseItem({
     renderTheme.isDark && isReplyToOwnPost && styles.replyToOwnResponseShellDark,
     isOwnPost && styles.ownResponseShell,
     renderTheme.isDark && isOwnPost && styles.ownResponseShellDark,
-    treeIndent > 0 && { marginLeft: treeIndent },
   ];
-  if (ngMatch) {
+  /** NGの折りたたみ中も同じレスの余白として扱い、短いタップでは開かない。 */
+  function withIndent(row: ReactNode) {
+    if (!treeIndent) return row;
     return (
+      <ResponseTreeIndent
+        indent={treeIndent}
+        onLongPressStart={beginLongPressFlick}
+        onLongPressMove={flick.move}
+        onLongPressEnd={flick.finish}
+        onLongPressCancel={flick.cancel}
+      >
+        {row}
+      </ResponseTreeIndent>
+    );
+  }
+  if (ngMatch) {
+    return withIndent(
       <ResponseLongPressSurface
         accessibilityLabel={`レス ${item.index} はNGです。タップで表示`}
         onLongPress={(event) => {
           if (event) beginLongPressFlick(event);
           else onLongPress(item);
         }}
-        onLongPressMove={moveLongPressFlick}
-        onLongPressEnd={finishLongPressFlick}
-        onLongPressCancel={cancelLongPressFlick}
-        onLongPressResponderTerminationRequest={allowLongPressResponderTermination}
+        onLongPressMove={flick.move}
+        onLongPressEnd={flick.finish}
+        onLongPressCancel={flick.cancel}
+        onLongPressResponderTerminationRequest={flick.allowTermination}
         onPress={() => onRevealNg(item.index)}
         pressedStyle={styles.responsePressed}
         style={shellStyle}
@@ -429,7 +397,7 @@ export const ResponseItem = memo(function ResponseItem({
           </Text>
         </View>
         <CellBottomSeparator isDark={renderTheme.isDark} spanResponseShell />
-      </ResponseLongPressSurface>
+      </ResponseLongPressSurface>,
     );
   }
   const content = (
@@ -438,10 +406,10 @@ export const ResponseItem = memo(function ResponseItem({
         horizontalPadding={interactionSettings.responseHorizontalPadding}
         topPadding={interactionSettings.responseSeparatorBottomPadding}
         onLongPressStart={beginLongPressFlick}
-        onLongPressMove={moveLongPressFlick}
-        onLongPressEnd={finishLongPressFlick}
-        onLongPressCancel={cancelLongPressFlick}
-        onLongPressResponderTerminationRequest={allowLongPressResponderTermination}
+        onLongPressMove={flick.move}
+        onLongPressEnd={flick.finish}
+        onLongPressCancel={flick.cancel}
+        onLongPressResponderTerminationRequest={flick.allowTermination}
         backgroundColor={highlightBackgroundColor}
         fixedTextHeight={
           headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined
@@ -515,6 +483,7 @@ export const ResponseItem = memo(function ResponseItem({
           }
           textStyle={[
             styles.responseHeaderText,
+            quoted && styles.quotedResponseText,
             {
               fontSize: interactionSettings.responseHeaderFontSize,
               lineHeight: interactionSettings.responseHeaderLineHeight,
@@ -525,7 +494,7 @@ export const ResponseItem = memo(function ResponseItem({
         >
           <ConfiguredLongPressText
             nestedLongPress={false}
-            accessibilityLabel={`${isOwnPost ? "自分のレス" : "レス"} ${item.index}${
+            accessibilityLabel={`${quoted ? "引用元 " : ""}${isOwnPost ? "自分のレス" : "レス"} ${item.index}${
               referenceCount > 0 ? `、安価${referenceCount}件` : ""
             }`}
             onLongPress={(event) => {
@@ -548,6 +517,7 @@ export const ResponseItem = memo(function ResponseItem({
               renderTheme.primaryTextStyle,
             ]}
           >
+            {quoted ? "❝ " : ""}
             {item.index}
             {referenceCount > 0 ? `(${referenceCount})` : ""}
           </ConfiguredLongPressText>
@@ -738,6 +708,7 @@ export const ResponseItem = memo(function ResponseItem({
         </ResponseHeaderFlow>
       </ResponseHeaderLayout>
       <ResponseBodyContent
+        quoted={quoted}
         item={item}
         renderTheme={renderTheme}
         displayBody={displayBody}
@@ -761,7 +732,7 @@ export const ResponseItem = memo(function ResponseItem({
         searchOrMode={searchOrMode}
         searchRegexMode={searchRegexMode}
         beginLongPressFlick={beginLongPressFlick}
-        allowLongPressResponderTermination={allowLongPressResponderTermination}
+        allowLongPressResponderTermination={flick.allowTermination}
         openTapTargets={openTapTargets}
         onLayout={handleBodyLayout}
         onContentReady={handleBodyContentReady}
@@ -775,9 +746,9 @@ export const ResponseItem = memo(function ResponseItem({
               onRevealWarningMedia={onRevealWarningMedia}
               onBackgroundPress={openTapTargets}
               onBackgroundLongPress={beginLongPressFlick}
-              onBackgroundLongPressMove={moveLongPressFlick}
-              onBackgroundLongPressEnd={finishLongPressFlick}
-              onBackgroundLongPressCancel={cancelLongPressFlick}
+              onBackgroundLongPressMove={flick.move}
+              onBackgroundLongPressEnd={flick.finish}
+              onBackgroundLongPressCancel={flick.cancel}
               gestureTouchHandlers={mediaGestureTouchHandlers}
               deferPreviews={deferMediaPreviews}
               preserveReadyPreviewsWhenSuspended
@@ -792,17 +763,10 @@ export const ResponseItem = memo(function ResponseItem({
     </>
   );
 
-  return (
+  return withIndent(
     <View
       nativeID={inheritListBackground ? "ole-response-shared-surface" : undefined}
-      onMoveShouldSetResponderCapture={() => longPressFlickActiveRef.current && !nativeLongPressFlickActiveRef.current}
-      onResponderMove={moveResponderLongPressFlick}
-      onResponderRelease={finishResponderLongPressFlick}
-      onResponderTerminate={cancelResponderLongPressFlick}
-      onResponderTerminationRequest={allowLongPressResponderTermination}
-      onTouchCancel={cancelResponderLongPressFlick}
-      onTouchEnd={finishResponderLongPressFlick}
-      onTouchMove={moveResponderLongPressFlick}
+      {...flick.responderProps}
       style={[
         styles.response,
         shellStyle,
@@ -817,6 +781,6 @@ export const ResponseItem = memo(function ResponseItem({
     >
       {content}
       <CellBottomSeparator isDark={renderTheme.isDark} spanResponseShell />
-    </View>
+    </View>,
   );
 });

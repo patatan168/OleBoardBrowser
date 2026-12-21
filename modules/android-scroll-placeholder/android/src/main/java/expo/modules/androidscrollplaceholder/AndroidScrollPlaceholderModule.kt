@@ -5,11 +5,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ScrollView
 import android.widget.TextView
 import com.facebook.react.R as ReactResources
 import expo.modules.kotlin.AppContext
@@ -21,8 +24,27 @@ import org.json.JSONObject
 
 /** 仮表示を線ごとのViewへ分割せず、1つの描画面として公開する。 */
 class AndroidScrollPlaceholderModule : Module() {
+  private val autoScroll = NativeAutoScroll()
+  private val mainHandler = Handler(Looper.getMainLooper())
+
   override fun definition() = ModuleDefinition {
     Name("AndroidScrollPlaceholder")
+    Function("driveAutoScroll") { tag: Int, speed: Double, end: Double ->
+      mainHandler.post {
+        if (speed <= 0) {
+          autoScroll.stop(tag)
+          return@post
+        }
+        val scroll = try {
+          appContext.findView<View>(tag) as? ScrollView
+        } catch (_: RuntimeException) {
+          null
+        } ?: return@post
+        autoScroll.update(scroll, speed, end)
+      }
+      Unit
+    }
+    OnDestroy { mainHandler.post { autoScroll.stop() } }
     Constant("supportsTextPreview") { true }
     Constant("supportsPreviewAnchors") { true }
     Constant("supportsScrollCorrection") { true }

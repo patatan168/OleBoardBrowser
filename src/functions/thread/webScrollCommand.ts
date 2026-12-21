@@ -19,7 +19,8 @@ export function createWebScrollCommand() {
     /** 移動元がすでに目標位置なら、scroll通知が来ない場合に備えて次のタスクで解除する。 */
     begin(target: number, observedOffset: number, animated = false) {
       clear();
-      const atTarget = Math.abs(observedOffset - target) <= RESPONSE_END_OFFSET_TOLERANCE;
+      // 自動スクロールの1px移動も、次のフレームで届くscroll通知まで命令を保持する。
+      const atTarget = observedOffset === target;
       const delay = atTarget ? 0 : animated ? ANIMATED_SCROLL_TIMEOUT_MS : SCROLL_GESTURE_IDLE_DELAY_MS;
       const timer = setTimeout(() => {
         if (pending === command) pending = null;

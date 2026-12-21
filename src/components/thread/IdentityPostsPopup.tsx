@@ -14,8 +14,10 @@ import { IdentityPopupList } from "./IdentityPopupList";
 import { IDENTITY_POPUP_INITIAL_RENDER_COUNT, resolveIdentityPopupPosition } from "./identityPopupPosition";
 import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
+import { getPopupBodyWidth, POPUP_ROW_BORDER, POPUP_ROW_PADDING } from "./popupTreeLayout";
 import { IDENTITY_POPUP_HEADER_HEIGHT, ThreadPopupHeader } from "./ThreadPopupHeader";
-import { usePopupResponseLongPressFlick } from "./usePopupResponseLongPressFlick";
+import { usePopupPanelWidth } from "./usePopupPanelWidth";
+import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 type Props = PopupResponseRowProps &
   PopupResponseFlickHandlers & {
@@ -59,6 +61,9 @@ export function IdentityPostsPopup({
   const { isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { panelWidth, density, onPanelLayout } = usePopupPanelWidth(windowWidth - insets.left - insets.right);
+  const bodyWidth = getPopupBodyWidth(panelWidth, 0, density);
+  const estimatedWidth = bodyWidth ?? Math.max(1, panelWidth - POPUP_ROW_PADDING * 2 - POPUP_ROW_BORDER);
   const verticalMargin = getPopupVerticalMargin(windowWidth, windowHeight, NATIVE_POPUP_VERTICAL_MARGIN);
   const maxDialogHeight = Math.max(1, windowHeight - insets.top - insets.bottom - verticalMargin * 2);
   const identityLabel = kind === "name" ? `名前:${value}` : kind === "wacchoi" ? `ﾜｯﾁｮｲ:${value}` : `ID:${value}`;
@@ -74,7 +79,7 @@ export function IdentityPostsPopup({
     [items, kind, responseIdentityIndex, sourceResponseNumber],
   );
   const mediaVisibilityRef = useRef<PopupMediaVisibilityController | null>(null);
-  const longPressFlick = usePopupResponseLongPressFlick({
+  const longPressFlick = useResponseLongPressFlick({
     onStart: onResponseLongPress,
     onMove: onResponseLongPressMove,
     onEnd: onResponseLongPressEnd,
@@ -96,8 +101,14 @@ export function IdentityPostsPopup({
 
   const layoutKey = useMemo(
     () =>
-      JSON.stringify([windowWidth, responseHeaderFontSize, responseHeaderLineHeight, responseBodyStyle, mediaSettings]),
-    [windowWidth, responseHeaderFontSize, responseHeaderLineHeight, responseBodyStyle, mediaSettings],
+      JSON.stringify([
+        estimatedWidth,
+        responseHeaderFontSize,
+        responseHeaderLineHeight,
+        responseBodyStyle,
+        mediaSettings,
+      ]),
+    [estimatedWidth, responseHeaderFontSize, responseHeaderLineHeight, responseBodyStyle, mediaSettings],
   );
   const getItemLayoutCacheKey = useCallback(
     (item: typeParseDat) => {
@@ -117,7 +128,7 @@ export function IdentityPostsPopup({
         responseHeaderLineHeight * 3 +
         estimateInitialResponseBodyHeight(
           display.body,
-          Math.max(1, windowWidth - insets.left - insets.right - 24),
+          estimatedWidth,
           bodyFontSize,
           bodyLineHeight,
           bodyTopMargin,
@@ -125,16 +136,7 @@ export function IdentityPostsPopup({
         )
       );
     },
-    [
-      bodyFontSize,
-      bodyLineHeight,
-      bodyTopMargin,
-      getResponseDisplay,
-      insets.left,
-      insets.right,
-      responseHeaderLineHeight,
-      windowWidth,
-    ],
+    [bodyFontSize, bodyLineHeight, bodyTopMargin, getResponseDisplay, estimatedWidth, responseHeaderLineHeight],
   );
 
   return (
@@ -149,6 +151,7 @@ export function IdentityPostsPopup({
           />
           <View
             accessibilityViewIsModal
+            onLayout={onPanelLayout}
             style={[
               styles.dialog,
               isDark && styles.dialogDark,
@@ -178,6 +181,7 @@ export function IdentityPostsPopup({
                   {...rowProps}
                   item={item}
                   variant="identity"
+                  bodyWidth={bodyWidth}
                   isDark={isDark}
                   sourceResponseNumber={sourceResponseNumber}
                   mediaSettings={mediaSettings}

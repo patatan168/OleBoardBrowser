@@ -1,4 +1,5 @@
 /** アンカーと投稿者の両ポップアップで、レス1件の表示と操作を共有する。 */
+import { memo } from "react";
 import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
@@ -10,6 +11,7 @@ import {
 import { DARK_THREAD_POPUP_SURFACE_COLOR, POPUP_SOURCE_RESPONSE_COLORS } from "@/constants/contrastColors";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
+import type { MediaLink } from "@/functions/media/mediaUrl";
 import type { ResponseAnchorTargetIndexes, TreeResponse } from "@/functions/thread/createResponseTree";
 import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
 import type { ResponseBodyToken } from "@/functions/thread/responseBodyTokens";
@@ -19,14 +21,16 @@ import {
   type ResponseIdentityKind,
 } from "@/functions/thread/responseIdentity";
 import type { BulletinBoardDestination } from "@/functions/thread/responseUrl";
+import { AsciiArtText } from "./AsciiArtText";
 import type { PopupMediaVisibilityController } from "./PopupMediaVisibility";
-import { PopupResponseBody } from "./PopupResponseBody";
 import { PopupResponseHeader } from "./PopupResponseHeader";
 import { PopupResponseMedia } from "./PopupResponseMedia";
 import { PopupResponseSeparator } from "./PopupResponseSeparator";
+import { POPUP_ROW_BORDER, POPUP_ROW_PADDING } from "./popupTreeLayout";
 import { ResponseBody } from "./RenderBody";
+import { ResponseTreeIndent } from "./ResponseTreeIndent";
 import type { ResponseDisplay } from "./responseContentTypes";
-import type { usePopupResponseLongPressFlick } from "./usePopupResponseLongPressFlick";
+import type { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 export type PopupResponseRowProps = {
   sourceResponseNumber?: number;
@@ -34,6 +38,7 @@ export type PopupResponseRowProps = {
   getResponseDisplay: (item: typeParseDat) => ResponseDisplay;
   getResponseAlias: (item: typeParseDat) => string | null;
   getResponseDisplayName: (item: typeParseDat) => string;
+  getMediaLinks: (item: typeParseDat) => readonly MediaLink[];
   getBodyTokens: (item: typeParseDat) => readonly ResponseBodyToken[];
   warningCounts: ReadonlyMap<number, number>;
   revealedWarningMediaUrls: ReadonlySet<string>;
@@ -70,19 +75,21 @@ type Props = PopupResponseRowProps & {
   variant: "anchor" | "identity";
   isDark: boolean;
   indent?: number;
+  bodyWidth?: number;
   highlightedAnchorTarget?: boolean;
-  flick: ReturnType<typeof usePopupResponseLongPressFlick<typeParseDat>>;
+  flick: ReturnType<typeof useResponseLongPressFlick<typeParseDat>>;
   mediaRowIndex: number;
   mediaVisibility: PopupMediaVisibilityController;
-  onLayout?: (event: LayoutChangeEvent) => void;
+  onLayout?: (event: LayoutChangeEvent, position: number, responseNumber: number) => void;
 };
 
 /** レスの引用先・識別子・メディア操作に元レス番号を添え、一覧ごとの配置と配色を適用する。 */
-export function PopupResponseRow({
+export const PopupResponseRow = memo(function PopupResponseRow({
   item,
   variant,
   isDark,
   indent = 0,
+  bodyWidth,
   highlightedAnchorTarget = false,
   flick,
   mediaRowIndex,
@@ -94,6 +101,7 @@ export function PopupResponseRow({
   getResponseAlias,
   getResponseDisplayName,
   getBodyTokens,
+  getMediaLinks,
   warningCounts,
   revealedWarningMediaUrls,
   ownPostIndexes,
@@ -121,6 +129,7 @@ export function PopupResponseRow({
   const anchorTargets = responseAnchorTargetIndexes.get(responseNumber);
   const tapTargets = anchorTargets?.length ? anchorTargets : referenceCount > 0 ? [responseNumber] : null;
   const responseDisplay = getResponseDisplay(item);
+  const mediaLinks = getMediaLinks(item);
   const isTree = variant === "anchor";
   const isOwn = ownPostIndexes.has(responseNumber);
   const isReplyToOwn = replyToOwnPostIndexes.has(responseNumber);
@@ -134,17 +143,42 @@ export function PopupResponseRow({
   };
   const beginFlick = (event: ResponseActionFlickPointerInput) => flick.begin(item, event);
 
-  return (
+  const handleLayout = onLayout
+    ? (event: LayoutChangeEvent) => onLayout(event, mediaRowIndex, responseNumber)
+    : undefined;
+  const body = (
+    <AsciiArtText
+      contentWidth={bodyWidth}
+      body={responseDisplay.body}
+      enabled={responseDisplay.asciiArtEnabled}
+      preferredFontSize={responseBodyStyle.fontSize}
+      onLongPress={(event) => {
+        event.stopPropagation();
+        beginFlick(event);
+      }}
+      onPress={onBackgroundPress ? onBodyPress : undefined}
+      selectable={Platform.OS !== "android"}
+      style={responseBodyStyle}
+    >
+      <ResponseBody
+        tokens={getBodyTokens(item)}
+        onPress={(targets) => onAnchorPress(targets, responseNumber)}
+        onUrlPress={onUrlPress}
+        onUrlLongPress={(url) => onUrlLongPress(url, responseNumber)}
+        onIdentityPress={(kind, value) =>
+          onIdentityPress(kind, kind === "id" ? getResponseIdKey(item.date, value) : value, value, responseNumber)
+        }
+        searchQuery={searchQuery}
+        searchOrMode={searchOrMode}
+        searchRegexMode={searchRegexMode}
+        searchHighlightColor={searchHighlightColor}
+      />
+    </AsciiArtText>
+  );
+  const row = (
     <View
-      onLayout={onLayout}
-      onMoveShouldSetResponderCapture={flick.shouldCaptureResponder}
-      onResponderMove={flick.moveResponder}
-      onResponderRelease={flick.finishResponder}
-      onResponderTerminate={flick.cancelResponder}
-      onResponderTerminationRequest={flick.allowTermination}
-      onTouchCancel={flick.cancelResponder}
-      onTouchEnd={flick.finishResponder}
-      onTouchMove={flick.moveResponder}
+      onLayout={indent > 0 ? undefined : handleLayout}
+      {...flick.responderProps}
       style={[
         styles.row,
         isTree && styles.treeRow,
@@ -154,7 +188,6 @@ export function PopupResponseRow({
         isTree && indent > 0 && (isDark ? styles.treeReplyDark : styles.treeReply),
         isReplyToOwn && (isDark ? styles.replyToOwnDark : styles.replyToOwn),
         isOwn && (isDark ? styles.ownDark : styles.own),
-        indent > 0 && { marginLeft: indent },
       ]}
     >
       <PopupResponseHeader
@@ -180,58 +213,51 @@ export function PopupResponseRow({
         onIdentityPress={onIdentityPress}
         onJumpToResponse={onJumpToResponse}
       />
-      <PopupResponseBody
-        body={responseDisplay.body}
-        enabled={responseDisplay.asciiArtEnabled}
-        preferredFontSize={responseBodyStyle.fontSize}
-        onLongPress={(event) => {
-          event.stopPropagation();
-          beginFlick(event);
-        }}
-        onPress={onBackgroundPress ? onBodyPress : undefined}
-        selectable={Platform.OS !== "android"}
-        style={responseBodyStyle}
-      >
-        <ResponseBody
-          tokens={getBodyTokens(item)}
-          onPress={(targets) => onAnchorPress(targets, responseNumber)}
-          onUrlPress={onUrlPress}
-          onUrlLongPress={(url) => onUrlLongPress(url, responseNumber)}
-          onIdentityPress={(kind, value) =>
-            onIdentityPress(kind, kind === "id" ? getResponseIdKey(item.date, value) : value, value, responseNumber)
-          }
-          searchQuery={searchQuery}
-          searchOrMode={searchOrMode}
-          searchRegexMode={searchRegexMode}
-          searchHighlightColor={searchHighlightColor}
+      {Platform.OS === "android" ? <View style={styles.body}>{body}</View> : body}
+      {mediaLinks.length > 0 ? (
+        <PopupResponseMedia
+          mediaLinks={mediaLinks}
+          settings={mediaSettings}
+          warningCount={warningCounts.get(responseNumber) ?? 0}
+          revealedWarningMediaUrls={revealedWarningMediaUrls}
+          onRevealWarningMedia={onRevealWarningMedia}
+          onBackgroundPress={onBackgroundPress}
+          onBackgroundLongPress={beginFlick}
+          onBackgroundLongPressMove={flick.move}
+          onBackgroundLongPressEnd={flick.finish}
+          onBackgroundLongPressCancel={flick.cancel}
+          deferPreviews={deferMediaPreviews}
+          mediaRowIndex={mediaRowIndex}
+          mediaVisibility={mediaVisibility}
         />
-      </PopupResponseBody>
-      <PopupResponseMedia
-        body={item.body}
-        settings={mediaSettings}
-        warningCount={warningCounts.get(responseNumber) ?? 0}
-        revealedWarningMediaUrls={revealedWarningMediaUrls}
-        onRevealWarningMedia={onRevealWarningMedia}
-        onBackgroundPress={onBackgroundPress}
-        onBackgroundLongPress={beginFlick}
-        onBackgroundLongPressMove={flick.move}
-        onBackgroundLongPressEnd={flick.finish}
-        onBackgroundLongPressCancel={flick.cancel}
-        deferPreviews={deferMediaPreviews}
-        mediaRowIndex={mediaRowIndex}
-        mediaVisibility={mediaVisibility}
-      />
+      ) : null}
       <PopupResponseSeparator isDark={isDark} />
     </View>
   );
-}
+  return indent > 0 ? (
+    <ResponseTreeIndent
+      indent={indent}
+      onLayout={handleLayout}
+      onLongPressStart={beginFlick}
+      onLongPressMove={flick.move}
+      onLongPressEnd={flick.finish}
+      onLongPressCancel={flick.cancel}
+    >
+      {row}
+    </ResponseTreeIndent>
+  ) : (
+    row
+  );
+});
 
 const styles = StyleSheet.create({
+  // AndroidのTextは左端を切り捨てるため、親Viewでヘッダーと同じピクセルに揃える。
+  body: { width: "100%" },
   row: {
     position: "relative",
-    paddingHorizontal: 10,
+    paddingHorizontal: POPUP_ROW_PADDING,
     paddingVertical: 10,
-    borderLeftWidth: 4,
+    borderLeftWidth: POPUP_ROW_BORDER,
     borderLeftColor: "#e5e7eb",
   },
   treeRow: { paddingVertical: 9, backgroundColor: "#fff" },

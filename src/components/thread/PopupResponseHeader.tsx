@@ -17,7 +17,7 @@ import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
 import { ResponseHeaderFlow } from "./ResponseHeaderFlow";
 import { RESPONSE_JUMP_BUTTON_WIDTH, ResponseJumpButton } from "./ResponseJumpButton";
 import { threadScreenStyles } from "./ThreadScreen.styles";
-import type { usePopupResponseLongPressFlick } from "./usePopupResponseLongPressFlick";
+import type { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 type Props = {
   item: TreeResponse;
@@ -32,7 +32,7 @@ type Props = {
   fontSize: number;
   lineHeight: number;
   search: Pick<Parameters<typeof SearchHighlightedText>[0], "query" | "backgroundColor" | "orMode" | "regexMode">;
-  flick: Pick<ReturnType<typeof usePopupResponseLongPressFlick<typeParseDat>>, "begin" | "move" | "finish" | "cancel">;
+  flick: Pick<ReturnType<typeof useResponseLongPressFlick<typeParseDat>>, "begin" | "move" | "finish" | "cancel">;
   onAnchorPress: (targets: readonly number[], sourceResponseNumber: number) => void;
   onIdentityPress: (kind: ResponseIdentityKind, key: string, value: string, sourceResponseNumber: number) => void;
   onJumpToResponse: (responseNumber: number) => void;

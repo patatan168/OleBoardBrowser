@@ -405,7 +405,7 @@ export type ThreadNavigationLoaderDependencies = Pick<ThreadLoader, "loadThread"
 /** Navigationが利用する操作。 */
 export type ThreadNavigationPresentationDependencies = Pick<
   ThreadPresentation,
-  "showReadMarkerAtEnd" | "visibleOwnPostTargets" | "handleOpenOwnPosts" | "displayedDat"
+  "applyTreeUpdate" | "showReadMarkerAtEnd" | "visibleOwnPostTargets" | "handleOpenOwnPosts" | "displayedDat"
 >;
 
 /** MediaGestureが利用する画面状態。 */

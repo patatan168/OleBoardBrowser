@@ -11,6 +11,8 @@ export type ResponseAnchorTargetIndexes = ReadonlyMap<number, readonly number[]>
  * 通常表示は解析済みDATの参照をそのまま使い、未指定値を深さ0・親なしとして扱う。
  */
 export type TreeResponse = typeParseDat & {
+  /** 更新直後の枝の先頭でだけ再掲する既存の安価先。 */
+  treeRepost?: typeParseDat;
   /** 根から数えた実際の返信の深さ。 */
   treeDepth?: number;
   treeParent?: number | null;
@@ -99,6 +101,11 @@ function createResponseRelations(
   return { itemByIndex, childrenByParent, roots };
 }
 
+/** 一覧・検索・ポップアップ・新着で共通の表示段を設定し、上限を超えた深さも保持する。 */
+export function createTreeRow(item: typeParseDat, depth: number, parent: number | null): TreeResponse {
+  return { ...item, treeDepth: depth, treeParent: parent, treeIndentLevel: Math.min(depth, MAX_TREE_INDENT_LEVEL) };
+}
+
 /** 深さ優先順でレスを追加し、親子を1段ずつ最大10段まで字下げする。 */
 function appendResponseBranches(
   result: TreeResponse[],
@@ -117,12 +124,7 @@ function appendResponseBranches(
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current) break;
-    result.push({
-      ...current.item,
-      treeDepth: current.depth,
-      treeParent: current.parentIndex,
-      treeIndentLevel: Math.min(current.depth, MAX_TREE_INDENT_LEVEL),
-    });
+    result.push(createTreeRow(current.item, current.depth, current.parentIndex));
     const children = childrenByParent.get(current.item.index);
     if (!children) continue;
     for (let index = children.length - 1; index >= 0; index -= 1) {

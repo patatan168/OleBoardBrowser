@@ -10,9 +10,10 @@ import { DARK_THREAD_POPUP_SURFACE_COLOR, LIGHT_MODE_CONTRAST_COLORS } from "@/c
 import type { createResponseContextModel, TreeResponse } from "@/functions/thread/createResponseTree";
 import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
-import { createPopupTreeRows } from "./popupTreeLayout";
+import { createPopupTreeRows, getPopupBodyWidth } from "./popupTreeLayout";
 import { ThreadPopupHeader } from "./ThreadPopupHeader";
-import { usePopupResponseLongPressFlick } from "./usePopupResponseLongPressFlick";
+import { usePopupPanelWidth } from "./usePopupPanelWidth";
+import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 type PopupPosition = {
   x: number;
@@ -44,6 +45,7 @@ const NATIVE_POPUP_VERTICAL_MARGIN = 64;
 type TreePanelProps = PopupResponseRowProps &
   PopupResponseFlickHandlers & {
     tree: TreeResponse[];
+    initialWidth: number;
     title: string;
     highlightedTargetResponseNumbers: ReadonlySet<number>;
     initialScrollToEnd?: boolean;
@@ -58,6 +60,7 @@ type TreePanelProps = PopupResponseRowProps &
 /** レスツリー本体と、履歴戻り・全体を閉じる操作を表示する。 */
 function TreePanel({
   tree,
+  initialWidth,
   title,
   highlightedTargetResponseNumbers,
   sourceResponseNumber,
@@ -75,6 +78,7 @@ function TreePanel({
   ...rowProps
 }: TreePanelProps) {
   const { isDark } = useAppTheme();
+  const { panelWidth, density, onPanelLayout } = usePopupPanelWidth(initialWidth);
   const rows = useMemo(() => createPopupTreeRows(tree), [tree]);
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const focusedResponseLayoutRef = useRef<{ y: number; height: number } | null>(null);
@@ -85,7 +89,7 @@ function TreePanel({
   const [contentHeight, setContentHeight] = useState(0);
   const initialScrollHandledRef = useRef(!initialScrollToEnd && focusedResponseNumber === null);
   const initialScrollFrameRef = useRef<number | null>(null);
-  const longPressFlick = usePopupResponseLongPressFlick({
+  const longPressFlick = useResponseLongPressFlick({
     onStart: onResponseLongPress,
     onMove: onResponseLongPressMove,
     onEnd: onResponseLongPressEnd,
@@ -171,20 +175,23 @@ function TreePanel({
     setHeaderHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
   }, []);
 
-  /** 中央へ置くレスのコンテンツ内位置を保持する。 */
-  const handleFocusedResponseLayout = useCallback(
-    (event: LayoutChangeEvent) => {
+  /** 行の計測処理を共有し、パネルの高さだけが変わっても各行の操作を作り直さない。 */
+  const handleRowLayout = useCallback(
+    (event: LayoutChangeEvent, position: number, number: number) => {
       const { y, height } = event.nativeEvent.layout;
+      mediaVisibility.setRowLayout(position, y, height);
+      if (number !== focusedResponseNumber) return;
       focusedResponseLayoutRef.current = { y, height };
       scrollFocusedResponseToCenter();
     },
-    [scrollFocusedResponseToCenter],
+    [focusedResponseNumber, mediaVisibility, scrollFocusedResponseToCenter],
   );
 
   /** ポップアップの表示領域高を保持し、レス配置済みなら中央へ移動する。 */
   const handleViewportLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const nextHeight = event.nativeEvent.layout.height;
+      onPanelLayout?.(event);
       viewportHeightRef.current = nextHeight;
       mediaVisibility.setViewportHeight(nextHeight);
       if (nextHeight === viewportHeight) {
@@ -194,7 +201,7 @@ function TreePanel({
       setViewportHeight(nextHeight);
       scrollFocusedResponseToCenter();
     },
-    [mediaVisibility, scrollFocusedResponseToCenter, viewportHeight],
+    [mediaVisibility, onPanelLayout, scrollFocusedResponseToCenter, viewportHeight],
   );
 
   /** 余白を含まないレス一覧の実寸を保持し、スクロールの必要性を判定する。 */
@@ -238,15 +245,12 @@ function TreePanel({
               isDark={isDark}
               sourceResponseNumber={sourceResponseNumber}
               indent={indent}
+              bodyWidth={getPopupBodyWidth(panelWidth, indent, density)}
               highlightedAnchorTarget={highlightedTargetResponseNumbers.has(item.index)}
               flick={longPressFlick}
               mediaRowIndex={itemPosition}
               mediaVisibility={mediaVisibility}
-              onLayout={(event) => {
-                const { y, height } = event.nativeEvent.layout;
-                mediaVisibility.setRowLayout(itemPosition, y, height);
-                if (item.index === focusedResponseNumber) handleFocusedResponseLayout(event);
-              }}
+              onLayout={handleRowLayout}
             />
           ))}
         </View>
@@ -338,6 +342,7 @@ export function Popup({
       key={panelKey}
       {...panelProps}
       tree={tree}
+      initialWidth={windowWidth - insets.left - insets.right}
       title={title}
       highlightedTargetResponseNumbers={highlightedTargetResponseNumbers}
       sourceResponseNumber={sourceResponseNumber}

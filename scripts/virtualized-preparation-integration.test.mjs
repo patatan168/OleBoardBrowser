@@ -84,7 +84,7 @@ test("板・スレッド一覧は要求窓に余裕があっても実配置不�
   assert.equal(retained, 1);
 });
 
-test("レス一覧も実配置不足から補充し、モデル変更と命令スクロール中は通常補充を発行しない", () => {
+test("レス一覧は自走中も配置不足を補い、つまみ操作とモデル変更中は補充を保留する", () => {
   let offset = 5101,
     revisions = 0,
     emittedRange;
@@ -159,7 +159,7 @@ test("レス一覧も実配置不足から補充し、モデル変更と命令�
   callback();
   assert.equal(revisions, 1, "同じ可視帯の補充要求は繰り返さない");
   offset = 5301;
-  context.continuousProgrammaticScrollRef.current = true;
+  context.continuousProgrammaticScrollRef.current = "navigation";
   context.nativeRebasePendingRef.current = true;
   callback();
   assert.equal(revisions, 1);
@@ -170,27 +170,42 @@ test("レス一覧も実配置不足から補充し、モデル変更と命令�
   assert.equal(revisions, 1);
   assert.equal(emittedRange.start, 53, "連続移動の終了後は実際のスクロール座標を使う");
 
+  // 同じ位置でつまみから自走に移る。画面内はすべて配置済みだが、次の行が未配置。
+  context.committedModelRef.current = model;
+  context.nativeRebasePendingRef.current = false;
+  context.scrollActiveRef.current = false;
+  context.continuousProgrammaticScrollRef.current = "navigation";
+  for (let i = 59; i <= 61; i++) indices.add(i);
+  callback();
+  assert.equal(revisions, 1, "つまみ移動は表示範囲だけを優先する");
+  context.continuousProgrammaticScrollRef.current = "autoScroll";
+  callback();
+  assert.equal(revisions, 2, "自走は次のセルが画面に入る前に補充する");
+  callback();
+  assert.equal(revisions, 2, "同じ可視帯の自走で補充を繰り返さない");
+  context.continuousProgrammaticScrollRef.current = false;
+  context.scrollActiveRef.current = true;
+
   model.heights[53] = 3200;
   model.offsetForIndex = (index) => index * 100 + (index > 53 ? 3100 : 0);
   model.indexAtOffset = (value) =>
     value < 5300 ? Math.floor(value / 100) : Math.max(53, Math.floor((value - 3100) / 100));
-  context.committedModelRef.current = model;
   context.laidOutCoverageRef.current.getLaidOutRange = () => ({ start: 0, end: 99 });
   context.scrollMotionRef.current.velocity = 4;
   offset = 5400;
   callback();
-  assert.equal(revisions, 2, "先読み中の長文へ最初に入った時に本文を準備する");
+  assert.equal(revisions, 3, "先読み中の長文へ最初に入った時に本文を準備する");
   offset = 5520;
   callback();
-  assert.equal(revisions, 2, "同じ長文の同じ半画面内では再描画を増やさない");
+  assert.equal(revisions, 3, "同じ長文の同じ半画面内では再描画を増やさない");
   offset = 5740;
   callback();
-  assert.equal(revisions, 3, "セルが変わらない長文でも半画面先へ本文を準備する");
+  assert.equal(revisions, 4, "セルが変わらない長文でも半画面先へ本文を準備する");
   offset = 5000;
   callback();
   offset = 5510;
   callback();
-  assert.equal(revisions, 4, "長文から離れた後は、前回より手前へ戻っても本文を準備する");
+  assert.equal(revisions, 5, "長文から離れた後は、前回より手前へ戻っても本文を準備する");
 });
 
 test("両方のスクロールで進行側の配置公開だけを最大半画面早める", () => {
@@ -211,7 +226,7 @@ test("両方のスクロールで進行側の配置公開だけを最大半画�
   context.scrollActiveRef.current = true;
   assert.deepEqual({ ...getRange() }, { start: 10, end: 21 });
   context.scrollActiveRef.current = false;
-  context.continuousProgrammaticScrollRef.current = true;
+  context.continuousProgrammaticScrollRef.current = "navigation";
   context.scrollMotionRef.current.velocity = -100;
   assert.deepEqual({ ...getRange() }, { start: 6, end: 17 });
 });

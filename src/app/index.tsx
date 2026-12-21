@@ -686,6 +686,13 @@ export default function HomeScreen() {
             initialHighlightRegexMode={thread.initialHighlightRegexMode}
             mediaSettings={mediaSettings}
             interactionSettings={thread.layoutTest?.displaySettings ?? interactionSettings}
+            onSaveAutoScrollSpeed={(autoScrollSpeed) => {
+              const settings = thread.layoutTest?.displaySettings ?? interactionSettingsQueue.getCurrent();
+              const save = thread.layoutTest ? updateLayoutTestDisplaySettings : updateInteractionSettings;
+              void save({ ...settings, autoScrollSpeed }).catch(() =>
+                reportError("自動スクロールの速度を保存できませんでした", "速度を選び直してください。"),
+              );
+            }}
             uploadSettings={uploadSettings}
             ngRules={thread.layoutTest?.ngRules ?? ngRules}
             responseAliases={thread.layoutTest?.aliases ?? responseAliases}

@@ -57,6 +57,7 @@ type NativeProps = ViewProps & {
 const nativeModule =
   Platform.OS === "android"
     ? requireOptionalNativeModule<{
+        driveAutoScroll?: (tag: number, speed: number, end: number) => void;
         supportsTextPreview?: boolean;
         supportsPreviewAnchors?: boolean;
         supportsScrollCorrection?: boolean;
@@ -68,6 +69,8 @@ const nativeModule =
         supportsResponseSurfaceOcclusion?: boolean;
       }>("AndroidScrollPlaceholder")
     : null;
+/** 旧APKでは自走をJS側で処理する。 */
+export const driveNativeAutoScroll = nativeModule?.driveAutoScroll;
 /** Canvas本文に未対応のAPKでは事前計測も行わない。 */
 export const supportsNativeTextPreview = nativeModule?.supportsTextPreview === true;
 /** アンカーの色を描けるAPKでだけ対象を広げる。 */

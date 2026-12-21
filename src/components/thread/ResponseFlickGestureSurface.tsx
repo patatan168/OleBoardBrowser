@@ -44,25 +44,24 @@ export function ResponseFlickGestureSurface({
   const longPressDelay = useThreadActionLongPressDelay();
   const lastLongPressAtRef = useRef(0);
   const { beginPreemption, cancelPreemption, commitPreemption } = useLongPressGesturePreemption();
-  const longPressGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .maxPointers(1)
-        .activateAfterLongPress(longPressDelay)
-        .shouldCancelWhenOutside(false)
-        .runOnJS(true)
-        .onStart((event) => {
-          commitPreemption();
-          lastLongPressAtRef.current = Date.now();
-          onLongPressStart(toPointer(event.absoluteX, event.absoluteY));
-        })
-        .onUpdate((event) => onLongPressMove(toPointer(event.absoluteX, event.absoluteY)))
-        .onEnd((event, success) => {
-          if (success) onLongPressEnd(toPointer(event.absoluteX, event.absoluteY));
-          else onLongPressCancel();
-        }),
-    [commitPreemption, longPressDelay, onLongPressCancel, onLongPressEnd, onLongPressMove, onLongPressStart],
-  );
+  const longPressGesture = useMemo(() => {
+    if (Platform.OS === "web") return null;
+    return Gesture.Pan()
+      .maxPointers(1)
+      .activateAfterLongPress(longPressDelay)
+      .shouldCancelWhenOutside(false)
+      .runOnJS(true)
+      .onStart((event) => {
+        commitPreemption();
+        lastLongPressAtRef.current = Date.now();
+        onLongPressStart(toPointer(event.absoluteX, event.absoluteY));
+      })
+      .onUpdate((event) => onLongPressMove(toPointer(event.absoluteX, event.absoluteY)))
+      .onEnd((event, success) => {
+        if (success) onLongPressEnd(toPointer(event.absoluteX, event.absoluteY));
+        else onLongPressCancel();
+      });
+  }, [commitPreemption, longPressDelay, onLongPressCancel, onLongPressEnd, onLongPressMove, onLongPressStart]);
 
   const surface = (
     <Pressable
@@ -91,6 +90,6 @@ export function ResponseFlickGestureSurface({
     />
   );
 
-  if (Platform.OS === "web") return surface;
+  if (!longPressGesture) return surface;
   return <GestureDetector gesture={longPressGesture}>{surface}</GestureDetector>;
 }

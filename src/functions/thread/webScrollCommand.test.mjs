@@ -56,3 +56,13 @@ test("同じ座標への命令は次のタスクで期限切れになり、明�
   assert.equal(timers[1].cancelled, true);
   assert.equal(command.observe(130), false);
 });
+
+test("自動スクロールの1pxずつの移動は次のフレームでも手動操作に切り替わらない", () => {
+  const { command, timers } = fixture();
+  for (let offset = 0; offset < 60; offset++) {
+    command.begin(offset + 1, offset);
+    assert.equal(timers[offset].delay, SCROLL_GESTURE_IDLE_DELAY_MS);
+    assert.equal(command.observe(offset + 1), true);
+  }
+  assert.equal(command.observe(65), false);
+});

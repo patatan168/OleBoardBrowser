@@ -17,12 +17,13 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       const actions = [];
       const flick = {
         begin: (item, event) => actions.push(["longPress", item.index, event]),
-        moveResponder: (event) => actions.push(["move", event]),
+        responderProps: { onResponderMove: (event) => actions.push(["move", event]) },
       };
       const native = new Proxy(
         {
           StyleSheet: { create: (styles) => styles },
           Platform: { OS: "android", select: (choices) => choices.android ?? choices.default },
+          PixelRatio: { get: () => 2.625 },
           useWindowDimensions: () => ({ width: 400, height: 800 }),
         },
         { get: (target, key) => target[key] ?? key },
@@ -32,7 +33,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ["@/components/common/SearchHighlightedText", "SearchHighlightedText"],
           ["./DonguriBadge", "DonguriBadge"],
           ["./ResponseAliasMarker", "ResponseAliasMarker"],
-          ["./PopupResponseBody", "PopupResponseBody"],
+          ["./AsciiArtText", "AsciiArtText"],
           ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
           ["./PopupResponseMedia", "PopupResponseMedia"],
           ["./PopupResponseSeparator", "PopupResponseSeparator"],
@@ -46,7 +47,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ...children,
           "@/global.css": {},
           "../global.css": {},
-          react: f.react,
+          react: { ...f.react, memo: (component) => component },
           "react/jsx-runtime": f.jsx,
           "react-native": native,
           "react-native-gesture-handler": { GestureHandlerRootView: "GestureHandlerRootView" },
@@ -58,7 +59,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           "./ResponseFlickGestureSurface": { ResponseHeaderFlickBackground: "ResponseHeaderFlickBackground" },
           "./ResponseHeaderFlow": { ResponseHeaderFlow: "ResponseHeaderFlow" },
           "./ResponseJumpButton": { ResponseJumpButton: "ResponseJumpButton", RESPONSE_JUMP_BUTTON_WIDTH: 20 },
-          "./usePopupResponseLongPressFlick": { usePopupResponseLongPressFlick: () => flick },
+          "./useResponseLongPressFlick": { useResponseLongPressFlick: () => flick },
         },
         { requestAnimationFrame: () => 1, cancelAnimationFrame() {} },
       );
@@ -93,6 +94,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         getResponseDisplay: () => ({ body: item.body, hidden: false, asciiArtEnabled: false }),
         getResponseAlias: () => null,
         getResponseDisplayName: () => item.name,
+        getMediaLinks: (item) => [{ type: "image", url: `https://media.example.invalid/${item.index}.png` }],
         getBodyTokens: () => [{ type: "text", text: item.body }],
         warningCounts: new Map(),
         revealedWarningMediaUrls: new Set(),
@@ -156,11 +158,21 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       }
       const body = nodes.find((node) => node.type === "ResponseBody");
       assert.ok(body, "本文部品が生成される");
-      const text = nodes.find((node) => node.type === "PopupResponseBody" && node.props.style === style);
+      const text = nodes.find((node) => node.type === "AsciiArtText" && node.props.style === style);
       assert.ok(text, "指定スタイルを持つ本文表示が生成される");
+      assert.equal(text.props.contentWidth, 987 / 2.625);
+      assert.equal(text.props.preferredFontSize, 21);
+      assert.equal(text.props.enabled, false);
+      assert.equal(text.props.body, item.body);
+      assert.equal(text.props.children, body);
+      assert.equal(text.props.onLayout, undefined);
+      const container = nodes.find((node) => node.type === "View" && node.props.children === text);
+      assert.equal(container.props.style.width, "100%");
+      assert.equal(container.props.onLayout, undefined);
       assert.equal(body.props.tokens[0].text, "検証本文");
       const media = nodes.find((node) => node.type === "PopupResponseMedia");
-      const row = nodes.find((node) => node.props.onResponderMove === flick.moveResponder);
+      assert.equal(media.props.mediaLinks[0].url, "https://media.example.invalid/1.png");
+      const row = nodes.find((node) => node.props.onResponderMove === flick.responderProps.onResponderMove);
       const event = { stopPropagation: () => actions.push(["stopPropagation"]) };
       text.props.onPress(event);
       media.props.onBackgroundPress();

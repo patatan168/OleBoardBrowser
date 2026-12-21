@@ -197,7 +197,7 @@ test("通常の連続移動は補正用stateを更新せず、補正要求と取
 });
 
 /** 実際の命令スクロールを取り出し、Fabric配置前のnative移動と範囲更新の予約を観測する。 */
-function createScrollCommand({ platform = "android", supported = true, continuous = true } = {}) {
+function createScrollCommand({ platform = "android", supported = true, continuous = true, canAdvanceAutoScroll } = {}) {
   const events = [];
   const physicalOffsetRef = { current: 0 };
   const pendingHeaderLayouts = new Map();
@@ -208,9 +208,11 @@ function createScrollCommand({ platform = "android", supported = true, continuou
     (node) => node.initializer.arguments[0],
   );
   const scroll = vm.runInNewContext(callback, {
+    nativeAutoScroll: { stop() {} },
     Platform: { OS: platform },
     supportsNativeScrollCorrection: supported,
     continuousProgrammaticScrollRef: { current: continuous },
+    canAdvanceAutoScroll,
     pendingBoundaryLayoutsRef: { current: pendingHeaderLayouts },
     pendingItemContentCorrectionRef: { current: null },
     getLogicalContentHeight: () => 10000,
@@ -234,6 +236,62 @@ function createScrollCommand({ platform = "android", supported = true, continuou
   });
   return { scroll, events, physicalOffsetRef, pendingHeaderLayouts, debt };
 }
+
+test("自走では実測済みかつ配置済みの可視帯だけを直接送り、補正時は配置と同期する", () => {
+  const callback = extract(
+    listText,
+    (node) => ts.isVariableDeclaration(node) && node.name.getText() === "canAdvanceAutoScroll",
+    (node) => node.initializer.arguments[0],
+  );
+  const model = { indexAtOffset: (y) => Math.floor(y / 100), isRangeMeasured: () => true };
+  const revision = { current: 1 };
+  const coverage = {
+    current: { getLaidOutRange: ({ start, end }) => (start === 4 && end === 12 ? { start, end } : null) },
+  };
+  const pendingLayoutStartRef = { current: Infinity };
+  const layoutCommitFrameRef = { current: null };
+  const canAdvanceAutoScroll = vm.runInNewContext(callback, {
+    pendingLayoutStartRef,
+    modelRef: { current: model },
+    committedMeasurementRef: { current: { model, revision: 1 } },
+    measuredLayoutRevisionRef: revision,
+    viewportHeightRef: { current: 800 },
+    lastNativePhysicalOffsetRef: { current: 300 },
+    correctionDebtRef: { current: 100 },
+    loadedRef: { current: true },
+    scrollActiveRef: { current: false },
+    anchorRequestRef: { current: null },
+    layoutCommitFrameRef,
+    laidOutCoverageRef: coverage,
+    getThreadLayoutAuditModelId: () => 1,
+  });
+  const { scroll, events } = createScrollCommand({ canAdvanceAutoScroll });
+  const send = (offset, synchronize = false) => {
+    events.length = 0;
+    scroll(offset, false, true, synchronize, "autoScroll");
+    return events.find((event) => event.type === "command").applyWithLayout;
+  };
+  assert.equal(send(402), false);
+  assert.equal(events.find((event) => event.type === "native-before-layout").y, 302);
+  assert.equal(send(404, true), true);
+  assert.equal(send(500), true, "次のセルが未配置");
+  revision.current++;
+  assert.equal(send(406), true, "実測高の反映待ち");
+  pendingLayoutStartRef.current = 13;
+  layoutCommitFrameRef.current = 1;
+  assert.equal(send(408), false, "移動先の画面より下の実測だけなら進める");
+  assert.equal(send(500), true, "変更セルが画面に入る前に同期する");
+  pendingLayoutStartRef.current = 12;
+  assert.equal(send(408), true, "画面下端のセルの変更を待つ");
+  pendingLayoutStartRef.current = 0;
+  assert.equal(send(408), true, "境界の補正は常に待つ");
+  layoutCommitFrameRef.current = null;
+  pendingLayoutStartRef.current = 13;
+  assert.equal(send(408), false, "描画待ちでも画面より下だけなら進める");
+  revision.current--;
+  model.isRangeMeasured = () => false;
+  assert.equal(send(408), true, "推定高だけでは直接移動しない");
+});
 
 test("Androidの連続バー移動は範囲を即時準備し、native移動をセル配置と同じcommitへ渡す", () => {
   const scenario = createScrollCommand();
@@ -506,6 +564,43 @@ function extractMethod(name) {
   }).outputText;
 }
 
+test("自走の配置同期では先読みを止めず、つまみへ移った時だけ保留する", () => {
+  const continuousProgrammaticScrollRef = { current: false };
+  const scroll = vm.runInNewContext(extractMethod("scrollToOffset"), {
+    continuousProgrammaticScrollRef,
+    prioritizeJumpMountRef: { current: false },
+    scrollMotionRef: { current: null },
+    physicalOffsetRef: { current: 0 },
+    interruptContentEndNavigation() {},
+    cancelEndpointJumpRender() {},
+    observeScrollMotion() {},
+    scrollToLogicalOffset() {},
+    performance: { now: () => 0 },
+  });
+  const active = extract(
+    listText,
+    (node) => ts.isVariableDeclaration(node) && node.name.getText() === "deferOffscreenPreparation",
+    (node) => node.initializer.arguments[1],
+  );
+  const shouldDefer = () =>
+    vm.runInNewContext(active, {
+      continuousProgrammaticScrollRef,
+      Platform: { OS: "android" },
+      supportsNativeScrollCorrection: true,
+      nativeCorrection: { rebase: true },
+      anchorRequest: null,
+      endpointJumpRender: null,
+      isModelTransition: false,
+    });
+  scroll({ offset: 500, continuous: true, source: "autoScroll" });
+  assert.equal(continuousProgrammaticScrollRef.current, "autoScroll");
+  assert.equal(shouldDefer(), false);
+  scroll({ offset: 4200, continuous: true });
+  assert.equal(shouldDefer(), true);
+  scroll({ offset: 400 });
+  assert.equal(shouldDefer(), false);
+});
+
 /** 先頭確定の実メソッドを取り出し、離指時の移動と描画窓の順序を検証する。 */
 function createStartCommand({ platform = "android", supported = true, lastNativeOffset = 50000, fresh = true } = {}) {
   const events = [];
@@ -532,7 +627,7 @@ function createStartCommand({ platform = "android", supported = true, lastNative
 test("バー離指の先頭確定も配置と同時に動かし、先頭2件だけの窓や旧命令への取消を挟まない", () => {
   const scenario = createStartCommand();
   scenario.callback({ continuous: true });
-  assert.equal(scenario.continuous.current, true);
+  assert.equal(scenario.continuous.current, "navigation");
   assert.deepEqual(scenario.events, ["full-viewport-window", { animated: false, reflect: true }]);
 });
 
@@ -595,7 +690,7 @@ test("バーの末尾確定は全viewportを準備し、到達確認には実際
       nativeScrollRevisionRef: { current: 2 },
     });
     assert.equal(callback(owner), 1);
-    assert.equal(continuous.current, atomic);
+    assert.equal(continuous.current, atomic ? "navigation" : false);
     assert.equal(events[0], atomic ? "full-viewport-window" : "partial-endpoint-window");
     assert.equal(events[1].nativeOffset, 600);
     assert.equal(events[1].nativeObservationFresh, false);

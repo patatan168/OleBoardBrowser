@@ -39,6 +39,7 @@ export type ThreadScreenProps = {
   initialHighlightRegexMode?: boolean;
   mediaSettings: MediaDisplaySettings;
   interactionSettings: InteractionSettings;
+  onSaveAutoScrollSpeed?: (speed: number) => void;
   uploadSettings: UploadSettings;
   ngRules: readonly NgRule[];
   responseAliases: readonly BoardResponseAlias[];

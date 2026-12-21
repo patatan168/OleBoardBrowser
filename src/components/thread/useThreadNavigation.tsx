@@ -146,7 +146,8 @@ export function useThreadNavigation(
     getLastBodyVisibleResponseNumber,
   } = core;
   const { loadThread } = loader;
-  const { showReadMarkerAtEnd, visibleOwnPostTargets, handleOpenOwnPosts, displayedDat } = presentation;
+  const { applyTreeUpdate, showReadMarkerAtEnd, visibleOwnPostTargets, handleOpenOwnPosts, displayedDat } =
+    presentation;
   const pullUpRefreshEnabled =
     displayedDat.length > 0 && shouldEnablePullUpRefresh(Platform.OS, offline && !layoutTestRefreshDat);
   /** 通常表示とアンカー関係をたどるツリー表示を切り替える。 */
@@ -563,6 +564,7 @@ export function useThreadNavigation(
           onResponseCountResolved: (responseCountAfterRefresh) => {
             if (refreshGenerationRef.current !== refreshGeneration || urlRef.current !== refreshUrl) return;
             responseCountResolved = true;
+            applyTreeUpdate(responseCountBeforeRefresh, responseCountAfterRefresh);
             const responseCountUnchanged = responseCountAfterRefresh === responseCountBeforeRefresh;
             const followsLatest =
               pendingRefresh.position === "latest" &&
@@ -629,6 +631,7 @@ export function useThreadNavigation(
       refreshGenerationRef,
       pendingFirstJumpRef,
       getLastBodyVisibleResponseNumber,
+      applyTreeUpdate,
       onResponseCountChange,
     ],
   );

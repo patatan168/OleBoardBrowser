@@ -88,6 +88,7 @@ export const threadScreenStyles = StyleSheet.create({
   ngPlaceholderNumber: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 12, fontWeight: "700" },
   ngPlaceholderText: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 13, fontWeight: "600" },
   responseHeaderHighlight: { position: "absolute", borderRadius: 7 },
+  quotedResponseText: { opacity: 0.65 },
   responseHeaderText: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 12, lineHeight: 20 },
   responseNumber: {
     color: "#334155",

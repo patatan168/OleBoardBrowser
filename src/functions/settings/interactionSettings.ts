@@ -26,6 +26,9 @@ const STORAGE_KEY = "interaction-settings-v1";
 export const MIN_RESPONSE_REFERENCE_THRESHOLD = 1;
 export const MAX_RESPONSE_REFERENCE_THRESHOLD = 20;
 export const MAX_RESPONSE_HIGHLIGHT_LEVELS = 4;
+export const MIN_AUTO_SCROLL_SPEED = 20;
+export const MAX_AUTO_SCROLL_SPEED = 600;
+export const AUTO_SCROLL_SPEED_STEP = 10;
 export const MIN_THREAD_SCROLLBAR_WIDTH = 20;
 export const MAX_THREAD_SCROLLBAR_WIDTH = 64;
 export const THREAD_SCROLLBAR_WIDTH_STEP = 4;
@@ -215,6 +218,7 @@ export type InteractionSettings = {
   edgeNavigationGestureDistance: number;
   historySwipeMapping: HistorySwipeMapping;
   historySwipeDistance: number;
+  autoScrollSpeed: number;
   threadActionLongPressDelay: number;
   responseActionFlickMapping: ResponseActionFlickMapping;
   /** 保存名を維持しつつ、レス・板・スレッド一覧で共用するスクロールバー設定。 */
@@ -266,6 +270,7 @@ export const DEFAULT_INTERACTION_SETTINGS: InteractionSettings = {
   edgeNavigationGestureDistance: 32,
   historySwipeMapping: DEFAULT_HISTORY_SWIPE_MAPPING,
   historySwipeDistance: DEFAULT_HISTORY_SWIPE_DISTANCE,
+  autoScrollSpeed: 120,
   threadActionLongPressDelay: DEFAULT_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   responseActionFlickMapping: DEFAULT_RESPONSE_ACTION_FLICK_MAPPING,
   threadScrollbarEnabled: true,
@@ -620,6 +625,13 @@ export function normalizeInteractionSettings(value: unknown): InteractionSetting
       MIN_HISTORY_SWIPE_DISTANCE,
       MAX_HISTORY_SWIPE_DISTANCE,
       HISTORY_SWIPE_DISTANCE_STEP,
+    ),
+    autoScrollSpeed: normalizeSteppedNumber(
+      settings.autoScrollSpeed,
+      DEFAULT_INTERACTION_SETTINGS.autoScrollSpeed,
+      MIN_AUTO_SCROLL_SPEED,
+      MAX_AUTO_SCROLL_SPEED,
+      AUTO_SCROLL_SPEED_STEP,
     ),
     threadActionLongPressDelay: normalizeSteppedNumber(
       settings.threadActionLongPressDelay,

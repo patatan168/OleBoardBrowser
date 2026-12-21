@@ -117,8 +117,8 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
    * @param item 一覧上のレス。
    * @returns 既読線と未展開時の操作ボタンを含む初期高（dp）。
    */
-  const estimateResponseHeight = useCallback(
-    (item: TreeResponse) => {
+  const estimateRow = useCallback(
+    (item: TreeResponse, quoted: boolean) => {
       if (ngMatchesByIndex.get(item.index)?.displayMode === "tap-to-reveal" && !revealedNgIndexes.has(item.index)) {
         return 48;
       }
@@ -195,7 +195,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
           collapsedBody === null ? item.bodyLayoutHint : undefined,
         );
       if (collapsedBody !== null) estimate += COLLAPSE_CONTROL_ESTIMATED_HEIGHT;
-      if (item.index === readMarkerResponseNumber || item.index === readMarkerAfterResponseNumber) {
+      if (!quoted && (item.index === readMarkerResponseNumber || item.index === readMarkerAfterResponseNumber)) {
         estimate += READ_MARKER_ESTIMATED_HEIGHT;
       }
       const mediaLayoutHint = item.mediaLayoutHint;
@@ -238,6 +238,12 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       treeMode,
       viewportWidth,
     ],
+  );
+
+  /** 引用を伴うセルだけ親の高さを足す。既読線は新着側に一度だけ含める。 */
+  const estimateResponseHeight = useCallback(
+    (item: TreeResponse) => estimateRow(item, false) + (item.treeRepost ? estimateRow(item.treeRepost, true) : 0),
+    [estimateRow],
   );
 
   /**
@@ -378,7 +384,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       const wacchoiOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index);
       const asciiArtOverride = asciiArtOverrides.get(item.hash);
       const marker = getResponseLayoutMarker(item.index, readMarkerResponseNumber, readMarkerAfterResponseNumber);
-      return getOrCreateResponseLayoutCacheKey({
+      const key = getOrCreateResponseLayoutCacheKey({
         asciiArtOverride,
         contextKey: responseLayoutContextKey,
         idOccurrence,
@@ -391,6 +397,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
         secondaryIdOccurrence,
         wacchoiOccurrence,
       });
+      return item.treeRepost ? `${key}:repost:${item.treeRepost.hash}` : key;
     },
     [
       asciiArtOverrides,

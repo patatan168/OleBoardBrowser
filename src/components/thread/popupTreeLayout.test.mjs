@@ -1,7 +1,7 @@
 /** ポップアップが実際の深さに関わらず、返信ツリーの表示段を使うことを検証する。 */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPopupTreeRows } from "./popupTreeLayout.ts";
+import { createPopupTreeRows, getPopupBodyWidth } from "./popupTreeLayout.ts";
 
 test("10段より深い返信では表示段に対応する字下げ幅を使う", () => {
   const rows = createPopupTreeRows([
@@ -14,4 +14,13 @@ test("10段より深い返信では表示段に対応する字下げ幅を使う
     rows.map((row) => row.indent),
     [0, 72, 80, 80],
   );
+});
+
+test("Androidは左右端を独立に丸めて、10段目でも本文を1px広く見積もらない", () => {
+  assert.equal(getPopupBodyWidth(360, 0, 2), 336);
+  assert.equal(getPopupBodyWidth(360, 80, 2), 256);
+  assert.equal(getPopupBodyWidth(1080 / 2.625, 80, 2.625), (1054 - 247) / 2.625);
+  for (const width of [0, 100, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(getPopupBodyWidth(width, 80, 2.625), undefined);
+  }
 });

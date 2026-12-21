@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import {
+  findNodeHandle,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -75,11 +76,13 @@ import {
 import { createWebScrollCommand } from "@/functions/thread/webScrollCommand";
 import { LaidOutScrollPlaceholder } from "./LaidOutScrollPlaceholder";
 import {
+  driveNativeAutoScroll,
   requiresAnimatedScrollPlaceholderOffset,
   supportsNativeMomentumStop,
   supportsNativeResponseMountedCellCoverage,
   supportsNativeScrollCorrection,
 } from "./NativeThreadScrollPlaceholder";
+import { createNativeAutoScroll } from "./nativeAutoScroll";
 import { ResponseBodyFrameContext, useResponseBodyFrameScheduler } from "./ResponseBodyFrameContext";
 import type { ItemLayoutMeasurement } from "./StabilizedItemContainer";
 import { ThreadCompetingGestureProvider } from "./ThreadCompetingGestureContext";
@@ -218,6 +221,10 @@ const ThreadVirtualizedListInner = <T,>(
   forwardedRef: ForwardedRef<ThreadVirtualizedListHandle>,
 ) => {
   const scrollRef = useAnimatedRef<React.ComponentRef<typeof ScrollView>>();
+  const [nativeAutoScroll] = useState(() =>
+    createNativeAutoScroll(driveNativeAutoScroll, () => findNodeHandle(scrollRef.current) ?? null),
+  );
+  useEffect(() => nativeAutoScroll.finish, [nativeAutoScroll]);
   const mountedCellContainerRef = useRef<React.ComponentRef<typeof View>>(null);
   const nativeScrollOffset = useSharedValue(0);
   const physicalOffsetRef = useRef(0);
@@ -246,7 +253,7 @@ const ThreadVirtualizedListInner = <T,>(
   const longBodyPreparationRef = useRef({ modelId: -1, index: -1, step: -1 });
   const reverseBodyPreparationRef = useRef({ modelId: -1, index: -1 });
   const [, setPreparationRevision] = useState(0);
-  const continuousProgrammaticScrollRef = useRef(false);
+  const continuousProgrammaticScrollRef = useRef<false | "navigation" | "autoScroll">(false);
   // 通常スクロールは可視範囲を一括生成し、位置指定ジャンプだけ初回生成数をさらに絞る。
   const prioritizeJumpMountRef = useRef(false);
   const [webScrollCommand] = useState(() => (Platform.OS === "web" ? createWebScrollCommand() : null));
@@ -260,6 +267,7 @@ const ThreadVirtualizedListInner = <T,>(
     transitionsReadyRef: initialPositionTransitionsReadyRef,
   } = useThreadInitialLoad(initialDataReady, onLoad);
   const measuredLayoutRevisionRef = useRef(0);
+  const pendingLayoutStartRef = useRef(Infinity);
   const committedMeasurementRef = useRef<{ model: HeightIndex<T>; revision: number } | null>(null);
   const layoutCommitFrameRef = useRef<number | null>(null);
   const [responseEndController] = useState(createResponseEndNavigationController);
@@ -389,7 +397,7 @@ const ThreadVirtualizedListInner = <T,>(
   const observeScrollMotion = useCallback(
     (nextOffset: number, nextTime: number) => {
       const previousMotion = scrollMotionRef.current;
-      const continuous = continuousProgrammaticScrollRef.current;
+      const continuous = Boolean(continuousProgrammaticScrollRef.current);
       const velocity = getVirtualizedScrollVelocity(previousMotion, nextOffset, nextTime, continuous);
       scrollMotionRef.current = { offset: nextOffset, time: nextTime, velocity };
       const previousFastDirection =
@@ -465,8 +473,8 @@ const ThreadVirtualizedListInner = <T,>(
     const canPrepareDuringScroll =
       Platform.OS === "android" &&
       loadedRef.current &&
-      scrollActiveRef.current &&
-      !continuousProgrammaticScrollRef.current &&
+      (continuousProgrammaticScrollRef.current === "autoScroll" ||
+        (scrollActiveRef.current && !continuousProgrammaticScrollRef.current)) &&
       !prioritizeJumpMountRef.current &&
       !anchorRequestRef.current &&
       !endpointJumpRenderRef.current &&
@@ -733,6 +741,36 @@ const ThreadVirtualizedListInner = <T,>(
       nativeObservationFreshRef.current && Math.abs(lastNativePhysicalOffsetRef.current - physicalOffset) < 0.5;
   }, []);
 
+  /** 自走先までのセルが現在の高さで配置済みなら、移動だけのために一覧を再描画しない。 */
+  const canAdvanceAutoScroll = useCallback((offset: number) => {
+    const current = modelRef.current;
+    const measurement = committedMeasurementRef.current;
+    const height = viewportHeightRef.current;
+    const observed = lastNativePhysicalOffsetRef.current + correctionDebtRef.current;
+    if (
+      !loadedRef.current ||
+      scrollActiveRef.current ||
+      anchorRequestRef.current ||
+      height <= 0 ||
+      offset < observed ||
+      offset - observed >= height ||
+      measurement?.model !== current
+    )
+      return false;
+
+    const start = current.indexAtOffset(observed);
+    const end = current.indexAtOffset(offset + height);
+    if (layoutCommitFrameRef.current !== null || measurement.revision !== measuredLayoutRevisionRef.current) {
+      // 先読み中のセルが移動先より下だけなら、可視範囲の配置は変わらない。
+      const first = pendingLayoutStartRef.current;
+      if (!Number.isFinite(first) || first <= end) return false;
+    }
+    return (
+      current.isRangeMeasured(start, end) &&
+      laidOutCoverageRef.current?.getLaidOutRange({ start, end }, getThreadLayoutAuditModelId(current)) != null
+    );
+  }, []);
+
   /**
    * 希望座標の観測とは別に、明示移動を移動先セルと同じnative配置へ渡せるようにする。
    * @param offset 移動先の論理座標。
@@ -747,9 +785,10 @@ const ThreadVirtualizedListInner = <T,>(
       animated = false,
       reflectBeforeNative = true,
       synchronizeLayout = false,
-      source: "navigation" | "layout" = "navigation",
+      source: "navigation" | "layout" | "autoScroll" = "navigation",
     ) => {
-      if (source === "navigation") {
+      nativeAutoScroll.stop();
+      if (source !== "layout") {
         // 明示移動を優先し、旧表示位置を基準にした補正は持ち越さない。
         for (const layout of pendingBoundaryLayoutsRef.current.values()) layout.applyLayout();
         pendingBoundaryLayoutsRef.current.clear();
@@ -772,8 +811,11 @@ const ThreadVirtualizedListInner = <T,>(
       const commitWithLayout =
         Platform.OS === "android" &&
         supportsNativeScrollCorrection &&
-        (continuousProgrammaticScrollRef.current || synchronizeLayout || resetsDebt) &&
-        !animated;
+        !animated &&
+        (synchronizeLayout ||
+          resetsDebt ||
+          (continuousProgrammaticScrollRef.current &&
+            (source !== "autoScroll" || !canAdvanceAutoScroll(logicalOffset))));
       // 明示移動は旧フリックも同じ配置フレームで終了し、移動先を慣性に上書きさせない。
       recordNativeOffsetCommand(physicalOffset, commitWithLayout, synchronizeLayout || resetsDebt);
       webScrollCommand?.begin(physicalOffset, lastNativePhysicalOffsetRef.current, animated);
@@ -786,6 +828,8 @@ const ThreadVirtualizedListInner = <T,>(
       }
     },
     [
+      canAdvanceAutoScroll,
+      nativeAutoScroll,
       getLogicalContentHeight,
       recordNativeOffsetCommand,
       scheduleVisibleRangeUpdate,
@@ -1001,6 +1045,7 @@ const ThreadVirtualizedListInner = <T,>(
 
   /** 全platformの利用者スクロール開始時に、自動移動の所有権を同じ順序で停止する。 */
   const beginUserScroll = useCallback(() => {
+    nativeAutoScroll.finish();
     prioritizeJumpMountRef.current = false;
     continuousProgrammaticScrollRef.current = false;
     scrollMotionRef.current = { offset: physicalOffsetRef.current, time: 0, velocity: 0 };
@@ -1013,7 +1058,7 @@ const ThreadVirtualizedListInner = <T,>(
     suspendAnchorOnUserScroll();
     contentStartJumpPendingRef.current = false;
     scrollActiveRef.current = true;
-  }, [cancelEndpointJumpRender, interruptContentEndNavigation, suspendAnchorOnUserScroll]);
+  }, [cancelEndpointJumpRender, interruptContentEndNavigation, nativeAutoScroll, suspendAnchorOnUserScroll]);
 
   /** 現在のレス本文末尾と、引っ張り更新に利用できるレイアウト状態を返す。 */
   const getResponseEndSnapshot = useCallback((): PullUpResponseEndSnapshot => {
@@ -1213,7 +1258,7 @@ const ThreadVirtualizedListInner = <T,>(
     (owner: ResponseEndNavigationOwner, resolvePullUpFooter?: (settled: boolean) => void) => {
       refreshViewportAnchorRef.current = null;
       continuousProgrammaticScrollRef.current =
-        owner === "scrollbar" && Platform.OS === "android" && supportsNativeScrollCorrection;
+        owner === "scrollbar" && Platform.OS === "android" && supportsNativeScrollCorrection ? "navigation" : false;
       if (continuousProgrammaticScrollRef.current) prioritizeJumpMountRef.current = false;
       const requestId = nextResponseEndRequestId();
       if (resolvePullUpFooter) {
@@ -1285,10 +1330,27 @@ const ThreadVirtualizedListInner = <T,>(
       },
       getResponseEndSnapshot,
       getResponseEndOffset,
+      advanceNativeAutoScroll(speed, time, offset, endOffset) {
+        if (nativeRebasePendingRef.current || !supportsNativeScrollCorrection) {
+          nativeAutoScroll.stop();
+          return false;
+        }
+        if (!nativeAutoScroll.advance(speed, time, offset, endOffset, correctionDebtRef.current, canAdvanceAutoScroll))
+          return false;
+        if (continuousProgrammaticScrollRef.current !== "autoScroll") {
+          prioritizeJumpMountRef.current = false;
+          interruptContentEndNavigation("navigation");
+          cancelEndpointJumpRender();
+          continuousProgrammaticScrollRef.current = "autoScroll";
+        }
+        observeScrollMotion(offset, performance.now());
+        return true;
+      },
       getAutoScrollPosition() {
         return { offset: getLogicalOffset(), endOffset: getResponseEndOffset() };
       },
       finishAutoScroll() {
+        nativeAutoScroll.finish();
         if (!continuousProgrammaticScrollRef.current || scrollActiveRef.current) return;
         continuousProgrammaticScrollRef.current = false;
         finishUserScroll();
@@ -1363,7 +1425,7 @@ const ThreadVirtualizedListInner = <T,>(
       },
       scrollToStart({ animated = false, continuous = false } = {}) {
         const commitWithLayout = continuous && Platform.OS === "android" && supportsNativeScrollCorrection && !animated;
-        continuousProgrammaticScrollRef.current = commitWithLayout;
+        continuousProgrammaticScrollRef.current = commitWithLayout ? "navigation" : false;
         scrollMotionRef.current = { offset: physicalOffsetRef.current, time: 0, velocity: 0 };
         interruptContentEndNavigation("navigation");
         if (commitWithLayout) {
@@ -1380,7 +1442,7 @@ const ThreadVirtualizedListInner = <T,>(
       },
       scrollToIndex({ index, animated = false, continuous = false, viewPosition = 0, viewOffset = 0 }) {
         prioritizeJumpMountRef.current = !continuous;
-        continuousProgrammaticScrollRef.current = continuous;
+        continuousProgrammaticScrollRef.current = continuous ? "navigation" : false;
         interruptContentEndNavigation("navigation");
         cancelEndpointJumpRender();
         const currentModel = modelRef.current;
@@ -1393,20 +1455,22 @@ const ThreadVirtualizedListInner = <T,>(
         scrollToLogicalOffset(offset, animated);
         return Promise.resolve();
       },
-      scrollToOffset({ offset, animated = false, continuous = false }) {
+      scrollToOffset({ offset, animated = false, continuous = false, source }) {
         prioritizeJumpMountRef.current = !continuous;
-        continuousProgrammaticScrollRef.current = continuous;
+        continuousProgrammaticScrollRef.current = continuous ? (source ?? "navigation") : false;
         interruptContentEndNavigation("navigation");
         cancelEndpointJumpRender();
         if (continuous) observeScrollMotion(Math.max(0, offset), performance.now());
         else scrollMotionRef.current = { offset: physicalOffsetRef.current, time: 0, velocity: 0 };
-        scrollToLogicalOffset(offset, animated);
+        scrollToLogicalOffset(offset, animated, true, false, source);
       },
       cancelCompetingTouchGesture,
       stopScrollbarMomentum,
     }),
     [
       beginEndpointJumpRender,
+      nativeAutoScroll,
+      canAdvanceAutoScroll,
       getPreparedItemHeight,
       prepareItemHeight,
       cancelCompetingTouchGesture,
@@ -1498,7 +1562,12 @@ const ThreadVirtualizedListInner = <T,>(
         const nextTime = nativeTimestamp ?? (Number.isFinite(event.timeStamp) ? event.timeStamp : performance.now());
         observeScrollMotion(nextOffset, nextTime);
       }
-      if (webScrollCommand?.observe(nextOffset) === false && !scrollActiveRef.current) {
+      // Webでは移動終了時に最終座標が再通知される。同じ位置の通知で自動スクロールを止めない。
+      if (
+        webScrollCommand?.observe(nextOffset) === false &&
+        nextOffset !== lastNativePhysicalOffsetRef.current &&
+        !scrollActiveRef.current
+      ) {
         beginUserScroll();
         onWebUserScrollStart?.();
       }
@@ -1558,104 +1627,109 @@ const ThreadVirtualizedListInner = <T,>(
   }, [beginUserScroll, onWebUserScrollStart, webScrollCommand]);
 
   /** 同じフレームに届いた複数セルの実測結果を、1回の再描画と寸法通知へまとめる。 */
-  const scheduleMeasuredLayoutCommit = useCallback(() => {
-    if (layoutCommitFrameRef.current !== null) return;
-    layoutCommitFrameRef.current = requestAnimationFrame(() => {
-      layoutCommitFrameRef.current = null;
-      const boundaryLayouts = [...pendingBoundaryLayoutsRef.current.entries()];
-      pendingBoundaryLayoutsRef.current.clear();
-      const refreshOffsetBefore = getRefreshViewportOffset();
-      const boundary = refreshOffsetBefore === null ? getVisibleReadBoundary() : null;
-      let boundaryDelta = 0;
-      for (const [itemKey, layout] of boundaryLayouts) {
-        if (!layout.applyLayout()) continue;
-        const index = modelRef.current.indexForItemKey(itemKey);
-        const height = modelRef.current.heights[index];
-        if (height === undefined) continue;
-        modelRef.current.update(index, height + layout.delta);
-        if (boundary && (index < boundary.index || (index === boundary.index && boundary.includeItem)))
-          boundaryDelta += layout.delta;
-      }
-      if (boundaryDelta !== 0) {
-        correctionDebtRef.current += boundaryDelta;
-        itemPositionTransitionSuppressionRef.current = true;
-      }
-      const contentCorrection = pendingItemContentCorrectionRef.current;
-      pendingItemContentCorrectionRef.current = null;
-      const header = contentCorrection?.header;
-      const headerDelta = header?.applyLayout() ? header.delta : 0;
-      if (contentCorrection && headerDelta !== 0) {
-        const currentModel = modelRef.current;
-        const index = currentModel.indexForItemKey(contentCorrection.itemKey);
-        const height = currentModel.heights[index];
-        if (height !== undefined) {
-          // 保持していたヘッダーの実測差分を外寸にも同時反映し、後続セルも先に動かさない。
-          currentModel.update(index, height + headerDelta);
+  const scheduleMeasuredLayoutCommit = useCallback(
+    (firstChangedIndex = 0) => {
+      // 境界や本文内の位置補正では既定値の0を使い、画面全体の配置を待つ。
+      pendingLayoutStartRef.current = Math.min(pendingLayoutStartRef.current, firstChangedIndex);
+      if (layoutCommitFrameRef.current !== null) return;
+      layoutCommitFrameRef.current = requestAnimationFrame(() => {
+        layoutCommitFrameRef.current = null;
+        const boundaryLayouts = [...pendingBoundaryLayoutsRef.current.entries()];
+        pendingBoundaryLayoutsRef.current.clear();
+        const refreshOffsetBefore = getRefreshViewportOffset();
+        const boundary = refreshOffsetBefore === null ? getVisibleReadBoundary() : null;
+        let boundaryDelta = 0;
+        for (const [itemKey, layout] of boundaryLayouts) {
+          if (!layout.applyLayout()) continue;
+          const index = modelRef.current.indexForItemKey(itemKey);
+          const height = modelRef.current.heights[index];
+          if (height === undefined) continue;
+          modelRef.current.update(index, height + layout.delta);
+          if (boundary && (index < boundary.index || (index === boundary.index && boundary.includeItem)))
+            boundaryDelta += layout.delta;
         }
-      }
-      if (
-        refreshOffsetBefore === null &&
-        contentCorrection &&
-        modelRef.current.indexForItemKey(contentCorrection.itemKey) >= 0 &&
-        !anchorRequestRef.current &&
-        !isContentEndNavigationActive()
-      ) {
-        correctionDebtRef.current += contentCorrection.bodyDelta + headerDelta;
-        itemPositionTransitionSuppressionRef.current = true;
-      }
-      if (refreshOffsetBefore !== null) {
-        correctionDebtRef.current += (getRefreshViewportOffset() ?? refreshOffsetBefore) - refreshOffsetBefore;
-        itemPositionTransitionSuppressionRef.current = true;
-      }
-      traceThreadLayout("layout-commit", {
-        correctionDebt: correctionDebtRef.current,
-        physicalOffset: physicalOffsetRef.current,
-        refreshOffset: getRefreshViewportOffset(),
-        scrollActive: scrollActiveRef.current,
-        visualDebt: correctionDebtVisualRef.current,
+        if (boundaryDelta !== 0) {
+          correctionDebtRef.current += boundaryDelta;
+          itemPositionTransitionSuppressionRef.current = true;
+        }
+        const contentCorrection = pendingItemContentCorrectionRef.current;
+        pendingItemContentCorrectionRef.current = null;
+        const header = contentCorrection?.header;
+        const headerDelta = header?.applyLayout() ? header.delta : 0;
+        if (contentCorrection && headerDelta !== 0) {
+          const currentModel = modelRef.current;
+          const index = currentModel.indexForItemKey(contentCorrection.itemKey);
+          const height = currentModel.heights[index];
+          if (height !== undefined) {
+            // 保持していたヘッダーの実測差分を外寸にも同時反映し、後続セルも先に動かさない。
+            currentModel.update(index, height + headerDelta);
+          }
+        }
+        if (
+          refreshOffsetBefore === null &&
+          contentCorrection &&
+          modelRef.current.indexForItemKey(contentCorrection.itemKey) >= 0 &&
+          !anchorRequestRef.current &&
+          !isContentEndNavigationActive()
+        ) {
+          correctionDebtRef.current += contentCorrection.bodyDelta + headerDelta;
+          itemPositionTransitionSuppressionRef.current = true;
+        }
+        if (refreshOffsetBefore !== null) {
+          correctionDebtRef.current += (getRefreshViewportOffset() ?? refreshOffsetBefore) - refreshOffsetBefore;
+          itemPositionTransitionSuppressionRef.current = true;
+        }
+        traceThreadLayout("layout-commit", {
+          correctionDebt: correctionDebtRef.current,
+          physicalOffset: physicalOffsetRef.current,
+          refreshOffset: getRefreshViewportOffset(),
+          scrollActive: scrollActiveRef.current,
+          visualDebt: correctionDebtVisualRef.current,
+        });
+        const visualDelta = correctionDebtRef.current - correctionDebtVisualTargetRef.current;
+        scheduleVisualCorrectionDebt(
+          correctionDebtRef.current,
+          boundaryLayouts.length > 0 ||
+            contentCorrection !== null ||
+            !initialPositionTransitionsReadyRef.current ||
+            scrollActiveRef.current ||
+            shouldApplyVisualCorrectionImmediately(visualDelta),
+        );
+        const committedMeasurement = committedMeasurementRef.current;
+        // 次の移動で実測高がすでに描画へ入っている場合は、寸法通知だけを行う。
+        const measurementAlreadyRendered =
+          (scrollActiveRef.current || continuousProgrammaticScrollRef.current) &&
+          boundaryLayouts.length === 0 &&
+          contentCorrection === null &&
+          refreshOffsetBefore === null &&
+          committedMeasurement?.model === modelRef.current &&
+          committedMeasurement.revision === measuredLayoutRevisionRef.current;
+        if (!measurementAlreadyRendered) forceLayoutRevision((current) => current + 1);
+        invalidateResponseEndGeometry();
+        if (isContentEndNavigationActive()) updateResponseEndNavigationLayout();
+        updateVisibleRange();
+        onContentSizeChange?.(0, getLogicalContentHeight());
+        onResponseContentSizeChange?.(modelRef.current.totalHeight + CONTENT_BOTTOM_PADDING);
+        invalidateAnchorSettlement();
       });
-      const visualDelta = correctionDebtRef.current - correctionDebtVisualTargetRef.current;
-      scheduleVisualCorrectionDebt(
-        correctionDebtRef.current,
-        boundaryLayouts.length > 0 ||
-          contentCorrection !== null ||
-          !initialPositionTransitionsReadyRef.current ||
-          scrollActiveRef.current ||
-          shouldApplyVisualCorrectionImmediately(visualDelta),
-      );
-      const committedMeasurement = committedMeasurementRef.current;
-      // 次の移動で実測高がすでに描画へ入っている場合は、寸法通知だけを行う。
-      const measurementAlreadyRendered =
-        (scrollActiveRef.current || continuousProgrammaticScrollRef.current) &&
-        boundaryLayouts.length === 0 &&
-        contentCorrection === null &&
-        refreshOffsetBefore === null &&
-        committedMeasurement?.model === modelRef.current &&
-        committedMeasurement.revision === measuredLayoutRevisionRef.current;
-      if (!measurementAlreadyRendered) forceLayoutRevision((current) => current + 1);
-      invalidateResponseEndGeometry();
-      if (isContentEndNavigationActive()) updateResponseEndNavigationLayout();
-      updateVisibleRange();
-      onContentSizeChange?.(0, getLogicalContentHeight());
-      onResponseContentSizeChange?.(modelRef.current.totalHeight + CONTENT_BOTTOM_PADDING);
-      invalidateAnchorSettlement();
-    });
-  }, [
-    getLogicalContentHeight,
-    getRefreshViewportOffset,
-    getVisibleReadBoundary,
-    invalidateAnchorSettlement,
-    invalidateResponseEndGeometry,
-    isContentEndNavigationActive,
-    onContentSizeChange,
-    onResponseContentSizeChange,
-    scheduleVisualCorrectionDebt,
-    updateVisibleRange,
-    updateResponseEndNavigationLayout,
-    correctionDebtVisualRef,
-    correctionDebtVisualTargetRef,
-    initialPositionTransitionsReadyRef,
-  ]);
+    },
+    [
+      getLogicalContentHeight,
+      getRefreshViewportOffset,
+      getVisibleReadBoundary,
+      invalidateAnchorSettlement,
+      invalidateResponseEndGeometry,
+      isContentEndNavigationActive,
+      onContentSizeChange,
+      onResponseContentSizeChange,
+      scheduleVisualCorrectionDebt,
+      updateVisibleRange,
+      updateResponseEndNavigationLayout,
+      correctionDebtVisualRef,
+      correctionDebtVisualTargetRef,
+      initialPositionTransitionsReadyRef,
+    ],
+  );
 
   scheduleMeasuredLayoutCommitRef.current = scheduleMeasuredLayoutCommit;
 
@@ -1742,7 +1816,7 @@ const ThreadVirtualizedListInner = <T,>(
         // 操作中もmodel.updateと同じReactバッチで確定する。RAF待ちでは別stateの再描画に未補正のtopが出る。
         scheduleVisualCorrectionDebt(nextDebt, true);
       }
-      scheduleMeasuredLayoutCommit();
+      scheduleMeasuredLayoutCommit(correction === 0 ? currentIndex : 0);
     },
     [
       contentReadyCacheKeysRef,
@@ -2052,17 +2126,19 @@ const ThreadVirtualizedListInner = <T,>(
     !anchorRequest &&
     !endpointJumpRender &&
     !isModelTransition;
+  // 自走はつまみのジャンプと違い、次に入る行を通常スクロールと同じ予算で先に配置する。
+  const autoScrolling = continuousProgrammaticScrollRef.current === "autoScroll";
   const canPrepareForBodyScroll =
     Platform.OS === "android" &&
     loadedRef.current &&
-    !continuousProgrammaticScrollRef.current &&
+    (!continuousProgrammaticScrollRef.current || autoScrolling) &&
     !prioritizeJumpMount &&
     !anchorRequest &&
     !endpointJumpRender &&
     !searchStartPending &&
     requestedContentEndOffset === null &&
     !isModelTransition;
-  const normalScrollPreparation = canPrepareForBodyScroll && scrollActiveRef.current;
+  const normalScrollPreparation = canPrepareForBodyScroll && (scrollActiveRef.current || autoScrolling);
   const bodyVelocity = normalScrollPreparation ? scrollMotionRef.current.velocity : 0;
   const isFastBodyScroll = Math.abs(bodyVelocity) >= FAST_BODY_PREPARATION_VELOCITY;
   const fastReverse = isFastBodyScroll && bodyVelocity < 0;
@@ -2095,7 +2171,7 @@ const ThreadVirtualizedListInner = <T,>(
     nativeCorrection.sequence,
     Platform.OS === "android" &&
       supportsNativeScrollCorrection &&
-      continuousProgrammaticScrollRef.current &&
+      continuousProgrammaticScrollRef.current === "navigation" &&
       nativeCorrection.rebase &&
       !anchorRequest &&
       !endpointJumpRender &&
@@ -2449,6 +2525,9 @@ const ThreadVirtualizedListInner = <T,>(
   const renderedMeasurementRevision = measuredLayoutRevisionRef.current;
   useLayoutEffect(() => {
     committedMeasurementRef.current = { model, revision: renderedMeasurementRevision };
+    if (layoutCommitFrameRef.current === null && renderedMeasurementRevision === measuredLayoutRevisionRef.current) {
+      pendingLayoutStartRef.current = Infinity;
+    }
     itemPositionTransitionSuppressionRef.current = false;
   });
   const webUserScrollProps =

@@ -5,7 +5,7 @@ import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppT
 import { filterArrayPreservingIdentity } from "@/functions/common/filterArrayPreservingIdentity";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import { yieldDatNativeControl } from "@/functions/dat/yieldDatNativeControl";
-import { extractMediaLinks, MEDIA_LAYOUT_NONE, type MediaLink } from "@/functions/media/mediaUrl";
+import { extractMediaLinks, type MediaLink } from "@/functions/media/mediaUrl";
 import { compileNgRules, createNgMatchesByIndex, filterNgResponses } from "@/functions/ng/ngRuleApplication";
 import {
   getScrollbarResponseHighlightLevels,
@@ -19,13 +19,9 @@ import {
 } from "@/functions/thread/displayedResponseCache";
 import { formatResponseBodyForDisplay } from "@/functions/thread/formatResponseBodyForDisplay";
 import { getCollapsedResponseBody } from "@/functions/thread/longResponseCollapse";
-import { estimateResponseMountCost } from "@/functions/thread/prioritizedMountRange";
 import { getResponseAliasName } from "@/functions/thread/responseAliasStorage";
 import { findResponseIndexesReferringToTargets } from "@/functions/thread/responseAnchor";
-import {
-  maySplitResponseBodyIntoRenderChunks,
-  splitResponseBodyIntoRenderChunks,
-} from "@/functions/thread/responseBodyRenderChunks";
+import { splitResponseBodyIntoRenderChunks } from "@/functions/thread/responseBodyRenderChunks";
 import { getInitialResponseBodyRenderCount } from "@/functions/thread/responseBodyRenderProgress";
 import { tokenizeResponseBody } from "@/functions/thread/responseBodyTokens";
 import { estimateResponseBodyHeight } from "@/functions/thread/responseHeightEstimate";
@@ -46,12 +42,13 @@ import {
 import { getOrCreateThreadPresentationContentModels } from "@/functions/thread/threadPresentationContentModels";
 import { supportsNativeResponseSurfaceOcclusion } from "./NativeThreadScrollPlaceholder";
 import { ReadBoundaryMarker } from "./ReadBoundaryMarker";
-import { ResponseItem } from "./ResponseItem";
+import { ResponseItem, type ResponseItemProps } from "./ResponseItem";
 import { getResponseContentWidth, getResponseTreeIndent, READ_MARKER_ESTIMATED_HEIGHT } from "./responseCellLayout";
 import type { ResponseDisplay } from "./responseContentTypes";
 import { createResponseRenderTheme, type ResponseRenderTheme } from "./responseRenderTheme";
 import type { ThreadReferenceMarker } from "./ThreadActivityGraph";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
+import { applyRepostLayout, TreeRepost } from "./TreeRepost";
 import {
   getThreadPresentationLazyCache,
   hasSameKnownStrings,
@@ -65,21 +62,15 @@ import type {
 import { useResponseSearchTexts } from "./useResponseSearchTexts";
 import { useThreadResponseLayout } from "./useThreadResponseLayout";
 import { useThreadSearchRestore } from "./useThreadSearchRestore";
+import { useThreadTreeUpdates } from "./useThreadTreeUpdates";
 import type { ReadBoundaryAnchor } from "./visibleReadBoundary";
+
+/** 引用の準備完了で新着セルを表示済みにしない。 */
+const ignoreRepostReady = () => {};
 
 /** URLを持たないレスや折りたたみ中のレスで共有する空のメディア一覧。 */
 const EMPTY_MEDIA_LINKS: readonly MediaLink[] = [];
 const EMPTY_EXPANDED_LONG_RESPONSES: ReadonlySet<string> = new Set();
-
-/** DATの行数が確定しているレスを、本文の整形や解析を行わずに判定する。 */
-export function mayRenderResponseBodyInChunks(item: typeParseDat): boolean {
-  return Platform.OS === "android" && maySplitResponseBodyIntoRenderChunks(item.body.length, item.bodyLayoutHint);
-}
-
-/** URLなしと解析済みの場合だけメディアの先読み通知を省く。 */
-export function mayRenderResponseMedia(item: typeParseDat): boolean {
-  return item.bodyHasUrlScheme !== false;
-}
 
 /**
  * NG・検索・ツリーを反映したレス表示モデルとセル描画を構成する。
@@ -481,16 +472,6 @@ export function useThreadPresentation(
     [ngFilteredDat, ownPostIndexes],
   );
   const popupSearchHighlightColor = responseRenderTheme.searchHighlightColor;
-  /** DAT解析済みのヒントだけで先読み負荷を見積もり、本文の再解析を避ける。 */
-  const getItemMountCost = useCallback(
-    (item: TreeResponse) =>
-      estimateResponseMountCost(
-        item.body.length,
-        typeof item.bodyLayoutHint === "object" ? item.bodyLayoutHint.length : 1,
-        item.mediaLayoutHint !== undefined && item.mediaLayoutHint !== MEDIA_LAYOUT_NONE,
-      ),
-    [],
-  );
   /** タップ解除型のNGレスを、現在のスレッドを閉じるまで表示する。 */
   const handleRevealNg = useCallback(
     (responseNumber: number) => {
@@ -606,7 +587,7 @@ export function useThreadPresentation(
     });
   }, [ngFilteredDat, searchMatcher, searchTerms.length, searchableTextByHash]);
 
-  const displayedDat = useMemo(() => {
+  const orderedDat = useMemo(() => {
     if (!treeMode) {
       displayedResponseCacheRef.current.clear();
       if (filteredDat === ngFilteredDat) {
@@ -640,6 +621,7 @@ export function useThreadPresentation(
     displayedResponseCacheRef.current,
     normalDisplayedDatCacheRef,
   ]);
+  const { displayedDat, applyTreeUpdate } = useThreadTreeUpdates(runtime, orderedDat, ngContentDat);
   displayedDatRef.current = displayedDat;
   const readMarkerAfterResponseNumber = showReadMarkerAtEnd ? (displayedDat.at(-1)?.index ?? null) : null;
 
@@ -664,82 +646,93 @@ export function useThreadPresentation(
       deferStartingMediaPreviews?: boolean;
       prioritizeMediaPreviews?: boolean;
     }) => {
-      const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
-      const treeIndent = getResponseTreeIndent(item);
-      const responseBodyWidth = getResponseContentWidth(
-        viewportWidth,
-        treeIndent,
-        interactionSettings.responseHorizontalPadding,
-      );
-      const { asciiArtEnabled, bodyTokenChunks, displayBody, estimatedBodyHeight, mediaLinks, longResponseCollapsed } =
-        getResponseRenderModel(item, responseBodyWidth);
-      const responseAnchorTargets = responseAnchorTargetIndexes.get(item.index);
-      // 本文1ブロック・メディア無しのレスは範囲境界を跨いでも表示制御のpropを変えない。
-      const bodyRenderActive = bodyTokenChunks.length === 1 || contentActive;
-      const mediaRenderActive = mediaLinks.length === 0 || mediaActive;
-      const tapTargets = responseAnchorTargets ?? (referenceCount > 0 ? item.index : null);
-      const responseItem = (
-        <ResponseItem
-          item={item}
-          renderTheme={responseRenderTheme}
-          inheritListBackground={
-            supportsNativeResponseSurfaceOcclusion &&
-            !responseRenderTheme.isDark &&
-            responseRenderTheme.responseSurfaceStyle === undefined
-          }
-          onPress={handlePress}
-          mediaSettings={mediaSettings}
-          deferMediaPreviews={deferMediaPreviews}
-          suspendMediaPreviews={!mediaRenderActive}
-          releaseMediaPreviews={!mediaRenderActive}
-          deferStartingMediaPreviews={mediaLinks.length > 0 && deferStartingMediaPreviews}
-          prioritizeMediaPreviews={mediaLinks.length > 0 && prioritizeMediaPreviews}
-          displayBody={displayBody}
-          longResponseCollapsed={longResponseCollapsed}
-          onExpandLongResponse={longResponseCollapsed ? () => expandLongResponse(item.hash) : undefined}
-          responseBodyWidth={responseBodyWidth}
-          bodyTokenChunks={bodyTokenChunks}
-          bodyRenderActive={bodyRenderActive}
-          bodyRenderKey={bodyRenderKey}
-          estimatedBodyHeight={estimatedBodyHeight}
-          initialBodyRenderCount={getInitialResponseBodyRenderCount(
-            bodyTokenChunks.length,
-            estimatedBodyHeight,
-            initialBodyRenderHeight,
-          )}
-          mediaLinks={mediaLinks}
-          warningCount={negativeWarningCounts.get(item.index) ?? 0}
-          revealedWarningMediaUrls={revealedWarningMediaUrls}
-          referenceCount={referenceCount}
-          tapTargets={tapTargets}
-          nameOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "name", item.index)}
-          displayAlias={getResponseAlias(item)}
-          displayName={getResponseDisplayName(item)}
-          idOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index)}
-          secondaryIdOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index)}
-          wacchoiOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index)}
-          interactionSettings={interactionSettings}
-          isOwnPost={ownPostHashes.has(item.hash)}
-          isReplyToOwnPost={replyToOwnPostIndexes.has(item.index)}
-          onIdentityPress={handleIdentityPress}
-          onUrlPress={handleUrlPress}
-          onUrlLongPress={handleUrlLongPress}
-          onRevealWarningMedia={handleRevealWarningMedia}
-          mediaGestureTouchHandlers={mediaGestureTouchHandlers}
-          onLongPress={handleResponseLongPress}
-          onLongPressMove={handleResponseLongPressMove}
-          onLongPressEnd={handleResponseLongPressEnd}
-          onLongPressCancel={handleResponseLongPressCancel}
-          searchQuery={activeSearchHighlightQuery}
-          searchOrMode={searchOrMode}
-          searchRegexMode={activeSearchRegexMode}
-          asciiArtEnabled={asciiArtEnabled}
-          ngMatch={revealedNgIndexes.has(item.index) ? undefined : ngMatchesByIndex.get(item.index)}
-          onRevealNg={handleRevealNg}
-          onContentReady={onContentReady}
-          onBodyLayout={handleResponseBodyLayout}
-        />
-      );
+      /** 引用元も通常レスと同じ本文・ヘッダー・メディア・操作を使う。 */
+      function renderResponse(item: TreeResponse, onBodyLayout: ResponseItemProps["onBodyLayout"], quoted = false) {
+        const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
+        const treeIndent = getResponseTreeIndent(item);
+        const responseBodyWidth = getResponseContentWidth(
+          viewportWidth,
+          treeIndent,
+          interactionSettings.responseHorizontalPadding,
+        );
+        const {
+          asciiArtEnabled,
+          bodyTokenChunks,
+          displayBody,
+          estimatedBodyHeight,
+          mediaLinks,
+          longResponseCollapsed,
+        } = getResponseRenderModel(item, responseBodyWidth);
+        const responseAnchorTargets = responseAnchorTargetIndexes.get(item.index);
+        // 本文1ブロック・メディア無しのレスは範囲境界を跨いでも表示制御のpropを変えない。
+        const bodyRenderActive = bodyTokenChunks.length === 1 || contentActive;
+        const mediaRenderActive = mediaLinks.length === 0 || mediaActive;
+        const tapTargets = responseAnchorTargets ?? (referenceCount > 0 ? item.index : null);
+        return (
+          <ResponseItem
+            quoted={quoted}
+            item={item}
+            renderTheme={responseRenderTheme}
+            inheritListBackground={
+              supportsNativeResponseSurfaceOcclusion &&
+              !responseRenderTheme.isDark &&
+              responseRenderTheme.responseSurfaceStyle === undefined
+            }
+            onPress={handlePress}
+            mediaSettings={mediaSettings}
+            deferMediaPreviews={deferMediaPreviews}
+            suspendMediaPreviews={!mediaRenderActive}
+            releaseMediaPreviews={!mediaRenderActive}
+            deferStartingMediaPreviews={mediaLinks.length > 0 && deferStartingMediaPreviews}
+            prioritizeMediaPreviews={mediaLinks.length > 0 && prioritizeMediaPreviews}
+            displayBody={displayBody}
+            longResponseCollapsed={longResponseCollapsed}
+            onExpandLongResponse={longResponseCollapsed ? () => expandLongResponse(item.hash) : undefined}
+            responseBodyWidth={responseBodyWidth}
+            bodyTokenChunks={bodyTokenChunks}
+            bodyRenderActive={bodyRenderActive}
+            bodyRenderKey={bodyRenderKey}
+            estimatedBodyHeight={estimatedBodyHeight}
+            initialBodyRenderCount={getInitialResponseBodyRenderCount(
+              bodyTokenChunks.length,
+              estimatedBodyHeight,
+              initialBodyRenderHeight,
+            )}
+            mediaLinks={mediaLinks}
+            warningCount={negativeWarningCounts.get(item.index) ?? 0}
+            revealedWarningMediaUrls={revealedWarningMediaUrls}
+            referenceCount={referenceCount}
+            tapTargets={tapTargets}
+            nameOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "name", item.index)}
+            displayAlias={getResponseAlias(item)}
+            displayName={getResponseDisplayName(item)}
+            idOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index)}
+            secondaryIdOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index)}
+            wacchoiOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index)}
+            interactionSettings={interactionSettings}
+            isOwnPost={ownPostHashes.has(item.hash)}
+            isReplyToOwnPost={replyToOwnPostIndexes.has(item.index)}
+            onIdentityPress={handleIdentityPress}
+            onUrlPress={handleUrlPress}
+            onUrlLongPress={handleUrlLongPress}
+            onRevealWarningMedia={handleRevealWarningMedia}
+            mediaGestureTouchHandlers={mediaGestureTouchHandlers}
+            onLongPress={handleResponseLongPress}
+            onLongPressMove={handleResponseLongPressMove}
+            onLongPressEnd={handleResponseLongPressEnd}
+            onLongPressCancel={handleResponseLongPressCancel}
+            searchQuery={activeSearchHighlightQuery}
+            searchOrMode={searchOrMode}
+            searchRegexMode={activeSearchRegexMode}
+            asciiArtEnabled={asciiArtEnabled}
+            ngMatch={revealedNgIndexes.has(item.index) ? undefined : ngMatchesByIndex.get(item.index)}
+            onRevealNg={handleRevealNg}
+            onContentReady={quoted ? ignoreRepostReady : onContentReady}
+            onBodyLayout={onBodyLayout}
+          />
+        );
+      }
+      const repost = item.treeRepost;
       const showReadMarkerBefore = item.index === readMarkerResponseNumber;
       const showReadMarkerAfter = item.index === readMarkerAfterResponseNumber;
       // 既読境界の移動でルート要素を切り替えるとResponseItemが再マウントされ、本文と画像の準備が再開してしまう。
@@ -752,7 +745,13 @@ export function useThreadPresentation(
               onPress={handleOpenOwnPosts}
             />
           ) : null}
-          {responseItem}
+          {repost ? (
+            <TreeRepost quote={renderResponse(repost, applyRepostLayout, true)} onBodyLayout={handleResponseBodyLayout}>
+              {(handleLayout) => renderResponse(item, handleLayout)}
+            </TreeRepost>
+          ) : (
+            renderResponse(item, handleResponseBodyLayout)
+          )}
           {showReadMarkerAfter ? (
             <ReadBoundaryMarker
               ownPostCount={visibleOwnPostTargets.length}
@@ -955,12 +954,14 @@ export function useThreadPresentation(
     getResponseAlias,
     getResponseDisplayName,
     getBodyTokens,
+    getMediaLinks,
     ownPostIndexes,
     visibleOwnPostTargets,
     replyToOwnPostIndexes,
     popupSearchHighlightColor,
     handleRevealWarningMedia,
     handleOpenOwnPosts,
+    applyTreeUpdate,
     displayedDat,
     renderItem,
     searchListAnchorRequest,
@@ -968,7 +969,6 @@ export function useThreadPresentation(
     handleSearchAnchorSettled,
     handleSearchAnchorInterrupted,
     ...responseLayout,
-    getItemMountCost,
     activityBins,
     scrollbarLinkMarkers,
     scrollbarReferenceMarkers,

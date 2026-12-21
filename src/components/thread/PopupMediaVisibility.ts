@@ -173,18 +173,8 @@ export class PopupMediaVisibilityController {
 }
 
 /** 行ごとに取得許可だけを購読し、範囲外レスの再描画を避ける。 */
-export function usePopupMediaActive(
-  controller: PopupMediaVisibilityController | undefined,
-  index: number,
-  enabled = true,
-) {
-  const subscribe = useCallback(
-    (listener: () => void) => (controller && enabled ? controller.subscribe(index, listener) : () => undefined),
-    [controller, enabled, index],
-  );
-  const getSnapshot = useCallback(
-    () => !enabled || (controller?.isActive(index) ?? true),
-    [controller, enabled, index],
-  );
+export function usePopupMediaActive(controller: PopupMediaVisibilityController, index: number) {
+  const subscribe = useCallback((listener: () => void) => controller.subscribe(index, listener), [controller, index]);
+  const getSnapshot = useCallback(() => controller.isActive(index), [controller, index]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

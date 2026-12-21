@@ -1,19 +1,24 @@
 import { Host, Slider } from "@expo/ui";
+import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
-import { MAX_AUTO_SCROLL_SPEED, MIN_AUTO_SCROLL_SPEED } from "./useThreadAutoScroll";
+import {
+  AUTO_SCROLL_SPEED_STEP,
+  MAX_AUTO_SCROLL_SPEED,
+  MIN_AUTO_SCROLL_SPEED,
+} from "@/functions/settings/interactionSettings";
 
 type Props = {
   speed: number;
-  onChange: (speed: number) => void;
-  onClose: () => void;
+  onClose: (speed: number) => void;
 };
 
 /** 自動スクロールの速度をスライダーで調整する。 */
-export function ThreadAutoScrollSpeedModal({ speed, onChange, onClose }: Props) {
+export function ThreadAutoScrollSpeedModal({ speed: initialSpeed, onClose }: Props) {
+  const [speed, setSpeed] = useState(initialSpeed);
   const { isDark, palette } = useAppTheme();
   return (
-    <Modal transparent animationType="fade" onRequestClose={onClose}>
+    <Modal transparent animationType="fade" onRequestClose={() => onClose(speed)}>
       <View style={styles.backdrop}>
         <View accessibilityViewIsModal style={[styles.panel, { backgroundColor: palette.surface }]}>
           <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>
@@ -24,9 +29,9 @@ export function ThreadAutoScrollSpeedModal({ speed, onChange, onClose }: Props) 
             <Slider
               min={MIN_AUTO_SCROLL_SPEED}
               max={MAX_AUTO_SCROLL_SPEED}
-              step={10}
+              step={AUTO_SCROLL_SPEED_STEP}
               value={speed}
-              onValueChange={onChange}
+              onValueChange={setSpeed}
               testID="thread-auto-scroll-speed"
             />
           </Host>
@@ -34,7 +39,7 @@ export function ThreadAutoScrollSpeedModal({ speed, onChange, onClose }: Props) 
             <Text style={{ color: palette.secondaryText }}>遅い</Text>
             <Text style={{ color: palette.secondaryText }}>速い</Text>
           </View>
-          <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}>
+          <Pressable accessibilityRole="button" onPress={() => onClose(speed)} style={styles.close}>
             <Text style={[styles.title, { color: palette.link }]}>完了</Text>
           </Pressable>
         </View>
