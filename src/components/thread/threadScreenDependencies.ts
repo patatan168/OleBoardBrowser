@@ -42,7 +42,6 @@ export type ThreadCoreRuntimeDependencies = Pick<
   | "setLinkActionTarget"
   | "setRevealedNgIndexes"
   | "setRefreshing"
-  | "setTreeMode"
   | "viewportHeight"
   | "setStoredReadPosition"
   | "storedReadPositionRef"
@@ -122,7 +121,6 @@ export type ThreadCoreRuntimeDependencies = Pick<
   | "pendingLatestJumpRef"
   | "pendingFirstJumpRef"
   | "pendingResponseJumpRef"
-  | "viewModeRef"
   | "scrollMotionRef"
   | "mediaGesturePressSuppressedUntilRef"
   | "edgeNavigationJumpRef"
@@ -335,7 +333,7 @@ export type ThreadNavigationRuntimeDependencies = Pick<
   | "searchVisible"
   | "refreshing"
   | "setRefreshing"
-  | "setTreeMode"
+  | "onToggleTreeMode"
   | "storedReadPosition"
   | "setRefreshedReadBoundaryResponseNumber"
   | "initialListPosition"
@@ -375,7 +373,6 @@ export type ThreadNavigationRuntimeDependencies = Pick<
   | "pendingLatestJumpRef"
   | "pendingLatestJumpOwnerRef"
   | "pendingFirstJumpRef"
-  | "viewModeRef"
   | "onResponseCountChange"
 >;
 

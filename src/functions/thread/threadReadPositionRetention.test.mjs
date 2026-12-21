@@ -13,7 +13,6 @@ const position = {
   readBoundaryViewportOffset: null,
   scrollOffset: null,
   viewportWidth: null,
-  viewMode: "normal",
   atEnd: false,
   responseCount: 10,
 };

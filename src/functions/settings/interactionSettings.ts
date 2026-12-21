@@ -218,6 +218,8 @@ export type InteractionSettings = {
   edgeNavigationGestureDistance: number;
   historySwipeMapping: HistorySwipeMapping;
   historySwipeDistance: number;
+  /** 全スレッドで最後に選んだ表示順を共有する。 */
+  threadTreeMode: boolean;
   autoScrollSpeed: number;
   threadActionLongPressDelay: number;
   responseActionFlickMapping: ResponseActionFlickMapping;
@@ -270,6 +272,7 @@ export const DEFAULT_INTERACTION_SETTINGS: InteractionSettings = {
   edgeNavigationGestureDistance: 32,
   historySwipeMapping: DEFAULT_HISTORY_SWIPE_MAPPING,
   historySwipeDistance: DEFAULT_HISTORY_SWIPE_DISTANCE,
+  threadTreeMode: false,
   autoScrollSpeed: 120,
   threadActionLongPressDelay: DEFAULT_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   responseActionFlickMapping: DEFAULT_RESPONSE_ACTION_FLICK_MAPPING,
@@ -626,6 +629,7 @@ export function normalizeInteractionSettings(value: unknown): InteractionSetting
       MAX_HISTORY_SWIPE_DISTANCE,
       HISTORY_SWIPE_DISTANCE_STEP,
     ),
+    threadTreeMode: settings.threadTreeMode === true,
     autoScrollSpeed: normalizeSteppedNumber(
       settings.autoScrollSpeed,
       DEFAULT_INTERACTION_SETTINGS.autoScrollSpeed,

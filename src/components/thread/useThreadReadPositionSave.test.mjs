@@ -68,7 +68,6 @@ function fixture(ephemeral = false) {
     listContentHeightRef: 1000,
     listViewportHeightRef: 250,
     viewportWidthRef: 360,
-    viewModeRef: "normal",
     restoreCompletedRef: true,
     listScrollActiveRef: true,
     postedResponseEndSessionRef: { locked: false },
@@ -199,6 +198,7 @@ test("慣性中に戻ると、ref切断前の最新位置と既読境界を保�
   assert.equal(f.saved[0].position.firstVisibleResponseNumber, 4);
   assert.equal(f.saved[0].position.offsetWithinResponse, 50);
   assert.equal(f.saved[0].position.scrollOffset, 350);
+  assert.equal("viewMode" in f.saved[0].position, false);
   assert.equal(f.timers.size, 0);
 });
 

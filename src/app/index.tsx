@@ -644,6 +644,10 @@ export default function HomeScreen() {
     </>
   );
 
+  // 連続操作では描画を待たず最新の設定を使い、検証スレッドの変更は端末へ書き込まない。
+  const getThreadSettings = () => thread?.layoutTest?.displaySettings ?? interactionSettingsQueue.getCurrent();
+  const saveThreadSettings = thread?.layoutTest ? updateLayoutTestDisplaySettings : updateInteractionSettings;
+
   const threadOverlay = thread ? (
     <View
       key={thread.navigationKey ?? thread.url}
@@ -686,10 +690,14 @@ export default function HomeScreen() {
             initialHighlightRegexMode={thread.initialHighlightRegexMode}
             mediaSettings={mediaSettings}
             interactionSettings={thread.layoutTest?.displaySettings ?? interactionSettings}
+            onToggleTreeMode={() => {
+              const settings = getThreadSettings();
+              void saveThreadSettings({ ...settings, threadTreeMode: !settings.threadTreeMode }).catch(() =>
+                reportError("レスの表示モードを保存できませんでした", "もう一度切り替えてください。"),
+              );
+            }}
             onSaveAutoScrollSpeed={(autoScrollSpeed) => {
-              const settings = thread.layoutTest?.displaySettings ?? interactionSettingsQueue.getCurrent();
-              const save = thread.layoutTest ? updateLayoutTestDisplaySettings : updateInteractionSettings;
-              void save({ ...settings, autoScrollSpeed }).catch(() =>
+              void saveThreadSettings({ ...getThreadSettings(), autoScrollSpeed }).catch(() =>
                 reportError("自動スクロールの速度を保存できませんでした", "速度を選び直してください。"),
               );
             }}
@@ -951,7 +959,7 @@ export default function HomeScreen() {
         onDeleteFavoriteBoard={deleteBoardFavorite}
         onSaveFavoriteBoardsAsTop={updateFavoriteBoardsAsTop}
         onSaveMediaSettings={updateMediaSettings}
-        onSaveInteractionSettings={thread?.layoutTest ? updateLayoutTestDisplaySettings : updateInteractionSettings}
+        onSaveInteractionSettings={saveThreadSettings}
         onSaveUploadSettings={updateUploadSettings}
         onImportSettingsBackup={importSettingsBackup}
         onBackgroundDatSettingsChange={applyBackgroundDatSettings}

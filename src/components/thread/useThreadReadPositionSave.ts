@@ -39,7 +39,6 @@ type ReadPositionSaveDependencies = Pick<
   | "searchRestorePendingRef"
   | "searchReturnPositionRef"
   | "urlRef"
-  | "viewModeRef"
   | "viewportWidthRef"
 >;
 
@@ -69,7 +68,6 @@ export function useThreadReadPositionSave({
   searchRestorePendingRef,
   searchReturnPositionRef,
   urlRef,
-  viewModeRef,
   viewportWidthRef,
 }: ReadPositionSaveDependencies) {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -233,7 +231,6 @@ export function useThreadReadPositionSave({
           readBoundaryViewportOffset: anchor && nextBoundaryLayout ? nextBoundaryLayout.y - anchor.offset : null,
           scrollOffset,
           viewportWidth: viewportWidthRef.current || null,
-          viewMode: viewModeRef.current,
           atEnd: listContentHeightRef.current > 0 && scrollOffset >= maximumOffset - READ_POSITION_END_TOLERANCE,
           responseCount: parsedDatRef.current.length,
         },
@@ -277,7 +274,6 @@ export function useThreadReadPositionSave({
       searchReturnPositionRef,
       urlRef,
       viewportWidthRef,
-      viewModeRef,
     ],
   );
 

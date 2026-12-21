@@ -82,7 +82,7 @@ export function useThreadNavigation(
     searchVisible,
     refreshing,
     setRefreshing,
-    setTreeMode,
+    onToggleTreeMode,
     storedReadPosition,
     setRefreshedReadBoundaryResponseNumber,
     initialListPosition,
@@ -122,7 +122,6 @@ export function useThreadNavigation(
     pendingLatestJumpRef,
     pendingLatestJumpOwnerRef,
     pendingFirstJumpRef,
-    viewModeRef,
     onResponseCountChange,
   } = runtime;
   const pendingRefreshRef = useRef<PendingRefresh | null>(null);
@@ -157,17 +156,12 @@ export function useThreadNavigation(
     interruptInitialEndRestoreAtCurrentPosition();
     listRef.current?.interruptContentEndRequest("navigation");
     flushReadPosition();
-    setTreeMode((current) => {
-      const next = !current;
-      viewModeRef.current = next ? "tree" : "normal";
-      return next;
-    });
+    onToggleTreeMode?.();
   }, [
     cancelPostedResponseEndIntent,
     flushReadPosition,
     interruptInitialEndRestoreAtCurrentPosition,
-    viewModeRef,
-    setTreeMode,
+    onToggleTreeMode,
     pendingLatestJumpRef,
     listRef.current?.interruptContentEndRequest,
   ]);

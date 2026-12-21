@@ -8,7 +8,6 @@ import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCl
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
 import { createResponseAliasMap } from "@/functions/thread/responseAliasStorage";
-import type { ThreadViewMode } from "@/functions/thread/threadReadPosition";
 import type { AsciiArtDetectionCache, BodyTokenCache, MediaLinkCache, SearchTextCache } from "./responseContentTypes";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
 import {
@@ -55,7 +54,6 @@ export function useThreadContentState(
   const [revealedNgIndexes, setRevealedNgIndexes] = useState<Set<number>>(() => new Set());
   const [revealedWarningMediaUrls, setRevealedWarningMediaUrls] = useState<Set<string>>(() => new Set());
   const [ownPostHashes, setOwnPostHashes] = useState<Set<string>>(() => new Set());
-  const [treeMode, setTreeMode] = useState(false);
   const parsedDatRef = useRef(parsedDat);
   const displayedResponseCacheRef = useRef(new Map<string, TreeResponse>());
   const normalDisplayedDatCacheRef = useRef<{
@@ -90,7 +88,6 @@ export function useThreadContentState(
   const titleRef = useRef(title);
   const urlRef = useRef(url);
   const ownPostMutationTokensRef = useRef(new Map<string, object>());
-  const viewModeRef = useRef<ThreadViewMode>(treeMode ? "tree" : "normal");
   boardUrlRef.current = boardUrl;
   titleRef.current = resolvedTitle;
   urlRef.current = url;
@@ -113,8 +110,6 @@ export function useThreadContentState(
     setRevealedWarningMediaUrls,
     ownPostHashes,
     setOwnPostHashes,
-    treeMode,
-    setTreeMode,
     parsedDatRef,
     displayedResponseCacheRef,
     normalDisplayedDatCacheRef,
@@ -127,6 +122,5 @@ export function useThreadContentState(
     titleRef,
     urlRef,
     ownPostMutationTokensRef,
-    viewModeRef,
   };
 }

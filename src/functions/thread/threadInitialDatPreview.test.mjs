@@ -18,7 +18,6 @@ test("初期表示位置の少し先までを先行解析する", () => {
       readBoundaryViewportOffset: null,
       scrollOffset: 0,
       viewportWidth: 360,
-      viewMode: "normal",
       atEnd: false,
       responseCount: 300,
     }),

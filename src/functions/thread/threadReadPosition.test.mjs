@@ -21,7 +21,6 @@ const position = {
   readBoundaryViewportOffset: 600,
   scrollOffset: 5_000,
   viewportWidth: 360,
-  viewMode: "normal",
   atEnd: false,
   responseCount: 100,
 };
@@ -79,6 +78,9 @@ test("閲覧位置は履歴削除と同じ個別・全件単位で消え、進�
 
 test("現行形式の閲覧位置だけを読み込む", () => {
   assert.deepEqual(parseStoredThreadReadPosition(JSON.stringify(position)), position);
+  for (const viewMode of ["tree", "normal"]) {
+    assert.deepEqual(parseStoredThreadReadPosition(JSON.stringify({ ...position, viewMode })), position);
+  }
 });
 
 test("書き込み・削除の失敗後は端末値を読み直し、古い失敗で後続の保存位置を失わない", async (t) => {

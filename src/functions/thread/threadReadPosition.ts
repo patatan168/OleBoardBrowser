@@ -12,9 +12,6 @@ const readPositionMemoryCache = new Map<string, CachedReadPosition>();
 const readPositionLoadRequests = new Map<string, Promise<ThreadReadPosition | null>>();
 const enqueueReadPositionMutation = createSerialTaskQueue();
 
-/** スレッドのレスを並べる表示方式。 */
-export type ThreadViewMode = "normal" | "tree";
-
 /** スレッドごとに永続化する最終閲覧位置。 */
 export type ThreadReadPosition = {
   responseNumber: number;
@@ -24,7 +21,6 @@ export type ThreadReadPosition = {
   readBoundaryViewportOffset: number | null;
   scrollOffset: number | null;
   viewportWidth: number | null;
-  viewMode: ThreadViewMode;
   atEnd: boolean;
   responseCount: number;
 };
@@ -246,7 +242,6 @@ export function parseStoredThreadReadPosition(storedValue: string): ThreadReadPo
       readBoundaryViewportOffset,
       scrollOffset,
       viewportWidth,
-      viewMode,
       atEnd,
       responseCount,
     } = parsed;
@@ -258,7 +253,6 @@ export function parseStoredThreadReadPosition(storedValue: string): ThreadReadPo
       !isNullableFiniteNumber(readBoundaryViewportOffset) ||
       !isNullableFiniteNumber(scrollOffset, 0) ||
       !isNullableFiniteNumber(viewportWidth, Number.MIN_VALUE) ||
-      (viewMode !== "normal" && viewMode !== "tree") ||
       typeof atEnd !== "boolean" ||
       !isValidResponseNumber(responseCount)
     ) {
@@ -272,7 +266,6 @@ export function parseStoredThreadReadPosition(storedValue: string): ThreadReadPo
       readBoundaryViewportOffset,
       scrollOffset,
       viewportWidth,
-      viewMode,
       atEnd,
       responseCount,
     };

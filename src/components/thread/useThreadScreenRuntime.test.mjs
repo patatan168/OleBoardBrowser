@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import test from "node:test";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as search from "../../functions/common/searchQuery.ts";
 import * as posted from "../../functions/thread/postedResponseEndSession.ts";
@@ -205,5 +206,31 @@ test("開いたままの画面が保持する本文キャッシュを警告の�
     for (const map of maps) map.set("hash", {});
     f.release();
     for (const map of maps) assert.equal(map.size, 0);
+  }
+});
+
+test("ツリーと通常の選択を別スレッドと再起動後の画面でも共有する", async () => {
+  let saved = JSON.stringify({ autoScrollSpeed: 370 });
+  const { loadInteractionSettings, saveInteractionSettings, normalizeInteractionSettings } = loadProjectModule(
+    new URL("../../functions/settings/interactionSettings.ts", import.meta.url),
+    {
+      "@react-native-async-storage/async-storage": {
+        getItem: async () => saved,
+        setItem: async (_, value) => {
+          saved = value;
+        },
+      },
+    },
+  );
+  const screen = fixture();
+  let settings = await loadInteractionSettings();
+  assert.equal(screen.render({ interactionSettings: settings }).treeMode, false);
+  assert.equal(normalizeInteractionSettings({ threadTreeMode: "false" }).threadTreeMode, false);
+  for (const threadTreeMode of [true, false]) {
+    await saveInteractionSettings({ ...settings, threadTreeMode });
+    settings = await loadInteractionSettings();
+    assert.equal(settings.autoScrollSpeed, 370);
+    assert.equal(screen.render({ url: "thread-b", interactionSettings: settings }).treeMode, threadTreeMode);
+    assert.equal(fixture({ url: "thread-a", interactionSettings: settings }).render().treeMode, threadTreeMode);
   }
 });

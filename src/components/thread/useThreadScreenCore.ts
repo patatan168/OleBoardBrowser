@@ -67,7 +67,6 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     setLinkActionTarget,
     setRevealedNgIndexes,
     setRefreshing,
-    setTreeMode,
     viewportHeight,
     setStoredReadPosition,
     storedReadPositionRef,
@@ -134,7 +133,6 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     pendingLatestJumpRef,
     pendingFirstJumpRef,
     pendingResponseJumpRef,
-    viewModeRef,
   } = runtime;
   const {
     getLastBodyVisibleResponseNumber,
@@ -852,9 +850,6 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     (ephemeral ? Promise.resolve(null) : loadThreadReadPosition(scopeUrl))
       .then((position) => {
         if (!cancelled) {
-          const restoredTreeMode = position?.viewMode === "tree";
-          viewModeRef.current = restoredTreeMode ? "tree" : "normal";
-          setTreeMode(restoredTreeMode);
           const storedPosition = { url: scopeUrl, position };
           storedReadPositionRef.current = storedPosition;
           setStoredReadPosition(storedPosition);
