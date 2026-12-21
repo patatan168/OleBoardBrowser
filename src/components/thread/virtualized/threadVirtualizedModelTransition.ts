@@ -22,6 +22,7 @@ type ModelInputs<T> = Pick<
     previousModel: HeightIndex<T> | null;
     logicalOffset: number;
     preserveMeasuredAnchor: boolean;
+    switchingMode: boolean;
     previousReadBoundaryAnchor?: ReadBoundaryAnchor;
     readBoundaryAnchor?: ReadBoundaryAnchor;
     refreshViewportAnchor: RefreshViewportAnchor | null;
@@ -43,6 +44,7 @@ export function createThreadVirtualizedModelTransition<T>({
   keyExtractor,
   logicalOffset,
   preserveMeasuredAnchor,
+  switchingMode,
   previousModel,
   previousReadBoundaryAnchor,
   readBoundaryAnchor,
@@ -81,6 +83,11 @@ export function createThreadVirtualizedModelTransition<T>({
       );
       anchorOffset = model.offsetForIndex(nextAnchorIndex) + offsetWithinAnchor;
     }
+  }
+  if (switchingMode && viewportHeight > 0) {
+    // 表示順や折り返しが変わっても、引っ張り更新の余白を閲覧位置に含めない。
+    const responseEnd = Math.max(0, model.totalHeight - viewportHeight);
+    anchorOffset = Math.min(anchorOffset ?? logicalOffset, responseEnd);
   }
   const refreshOffset = resolveRefreshViewportOffset(model, readBoundaryAnchor, refreshViewportAnchor, viewportHeight);
   const readBoundaryOffset =

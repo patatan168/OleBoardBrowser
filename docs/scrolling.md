@@ -8,7 +8,9 @@
 
 ### Androidでの自動スクロール
 
-対応するAPKでは、Androidの画面更新に合わせて[自走処理](../modules/android-scroll-placeholder/android/src/main/java/expo/modules/androidscrollplaceholder/NativeAutoScroll.kt)が本文を動かします。描画時刻から物理ピクセル単位の位置を計算し、端数は残して表示位置だけを丸めます。JavaScriptの処理が一時的に遅れたときに、移動指示がまとめて届いて文字が跳ねるのを抑えます。長い停止の後は1回に反映する経過時間を32ミリ秒までに制限します。
+対応するAPKでは、Androidの画面更新に合わせて[自走処理](../modules/android-scroll-placeholder/android/src/main/java/expo/modules/androidscrollplaceholder/NativeAutoScroll.kt)が本文を動かします。描画時刻から物理ピクセル単位の位置を計算し、端数は残して表示位置だけを丸めます。JavaScriptの処理が一時的に遅れたときに、移動指示がまとめて届いて文字が跳ねるのを抑えます。
+
+[フレーム間隔の補正](../modules/android-scroll-placeholder/android/src/main/java/expo/modules/androidscrollplaceholder/AutoScrollFrameClock.kt)では、直近3回の最短の間隔を基準にします。2回連続で描画が遅れても、1回に進む時間は基準の1.125倍か32ミリ秒の小さい方までです。残りは最大2周期分、上限32ミリ秒まで持ち越します。たとえば60Hzで1回描画が抜けた場合は、約2倍の距離を一度に進めず、約8フレームに分けて追いつきます。停止時や速度変更時に持ち越しを破棄します。
 
 [移動範囲の管理](../src/components/thread/nativeAutoScroll.ts)では、現在の速度で120ミリ秒先までの配置を確認し、その半分を進むと範囲を更新します。確認済みの上限を越えて進むことはありません。指でのスクロール、画面の離脱や別の位置への移動で自走を止めます。末尾付近や配置が間に合わない場合は従来の処理に切り替えます。位置通知が250ミリ秒以上進まない場合はその回の自走中は従来の処理を使います。
 

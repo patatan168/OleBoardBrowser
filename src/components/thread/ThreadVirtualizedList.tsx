@@ -316,6 +316,7 @@ const ThreadVirtualizedListInner = <T,>(
   const [retainedItemKeys, setRetainedItemKeys] = useState<readonly string[]>([]);
   const committedRetainedItemsResetKeyRef = useRef(retainedItemsResetKey);
   const retainedItemsResetPendingRef = useRef(false);
+  const modeSwitchPendingRef = useRef(false);
   const clearRetainedItemsForEndpointJump = useCallback(() => setRetainedItemKeys([]), []);
   const {
     begin: beginEndpointJumpRender,
@@ -329,6 +330,7 @@ const ThreadVirtualizedListInner = <T,>(
   const committedScrollToStartKeyRef = useRef(scrollToStartKey);
   const searchStartPending = scrollToStartKey != null && committedScrollToStartKeyRef.current !== scrollToStartKey;
   const modelTransition = useMemo(() => {
+    const switchingMode = committedRetainedItemsResetKeyRef.current !== retainedItemsResetKey;
     return createThreadVirtualizedModelTransition({
       data,
       estimatedItemHeight,
@@ -338,10 +340,11 @@ const ThreadVirtualizedListInner = <T,>(
       itemLayoutCacheKeys,
       keyExtractor,
       logicalOffset: physicalOffsetRef.current + correctionDebtRef.current,
-      preserveMeasuredAnchor: initialLoadNotifiedRef.current,
-      refreshViewportAnchor: searchStartPending ? null : refreshViewportAnchorRef.current,
+      preserveMeasuredAnchor: initialLoadNotifiedRef.current && !switchingMode,
+      switchingMode,
+      refreshViewportAnchor: searchStartPending || switchingMode ? null : refreshViewportAnchorRef.current,
       previousReadBoundaryAnchor:
-        !searchStartPending && !scrollActiveRef.current && !continuousProgrammaticScrollRef.current
+        !searchStartPending && !switchingMode && !scrollActiveRef.current && !continuousProgrammaticScrollRef.current
           ? readBoundaryAnchorRef.current
           : undefined,
       readBoundaryAnchor: resolveReadBoundaryMeasurement(readBoundaryAnchor, measuredReadBoundaryRef.current),
@@ -358,6 +361,7 @@ const ThreadVirtualizedListInner = <T,>(
     itemLayoutCacheKeys,
     keyExtractor,
     readBoundaryAnchor,
+    retainedItemsResetKey,
     searchStartPending,
   ]);
   const model = modelTransition.model;
@@ -789,6 +793,7 @@ const ThreadVirtualizedListInner = <T,>(
     ) => {
       nativeAutoScroll.stop();
       if (source !== "layout") {
+        modeSwitchPendingRef.current = false;
         // 明示移動を優先し、旧表示位置を基準にした補正は持ち越さない。
         for (const layout of pendingBoundaryLayoutsRef.current.values()) layout.applyLayout();
         pendingBoundaryLayoutsRef.current.clear();
@@ -1046,6 +1051,7 @@ const ThreadVirtualizedListInner = <T,>(
   /** 全platformの利用者スクロール開始時に、自動移動の所有権を同じ順序で停止する。 */
   const beginUserScroll = useCallback(() => {
     nativeAutoScroll.finish();
+    modeSwitchPendingRef.current = false;
     prioritizeJumpMountRef.current = false;
     continuousProgrammaticScrollRef.current = false;
     scrollMotionRef.current = { offset: physicalOffsetRef.current, time: 0, velocity: 0 };
@@ -2031,8 +2037,18 @@ const ThreadVirtualizedListInner = <T,>(
         Math.abs(getLogicalOffset() - anchorOffset) >= 0.5
       ) {
         const layoutCorrection = refreshOffset !== null || readBoundaryOffset !== null;
-        scrollToLogicalOffset(anchorOffset, false, true, layoutCorrection, layoutCorrection ? "layout" : "navigation");
+        scrollToLogicalOffset(
+          anchorOffset,
+          false,
+          true,
+          retainedItemsReset || layoutCorrection,
+          layoutCorrection ? "layout" : "navigation",
+        );
       }
+    }
+    if (modelChanged) {
+      modeSwitchPendingRef.current =
+        retainedItemsReset && !initialPositionPending && !anchorRequest && !searchStartPending;
     }
     committedModelRef.current = model;
     committedRetainedItemsResetKeyRef.current = retainedItemsResetKey;
@@ -2524,6 +2540,18 @@ const ThreadVirtualizedListInner = <T,>(
   });
   const renderedMeasurementRevision = measuredLayoutRevisionRef.current;
   useLayoutEffect(() => {
+    // 初めての表示順では実測後に折り返しが減ることがある。指操作や別の移動が始まれば補正しない。
+    if (modeSwitchPendingRef.current && committedMeasurementRef.current?.revision !== renderedMeasurementRevision) {
+      const end = getResponseEndOffset();
+      if (
+        !anchorRequest &&
+        !scrollActiveRef.current &&
+        !isContentEndNavigationActive() &&
+        getLogicalOffset() - end >= 0.5
+      ) {
+        scrollToLogicalOffset(end, false, true, true, "layout");
+      }
+    }
     committedMeasurementRef.current = { model, revision: renderedMeasurementRevision };
     if (layoutCommitFrameRef.current === null && renderedMeasurementRevision === measuredLayoutRevisionRef.current) {
       pendingLayoutStartRef.current = Infinity;

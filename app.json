@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ole Board Browser",
     "slug": "ore-borad-browser",
-    "version": "2.14.0",
+    "version": "2.14.1",
     "updates": {
       "enabled": false
     },
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.patatan168.oreboardbrowser",
-      "versionCode": 46,
+      "versionCode": 47,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",

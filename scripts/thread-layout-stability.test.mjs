@@ -1312,6 +1312,7 @@ test("つまみジャンプ後に本文フリックを開始したら初回2レ�
       useCallback: (fn) => fn,
       prioritizeJumpMountRef: priority,
       nativeAutoScroll: { finish() {} },
+      modeSwitchPendingRef: { current: false },
       scrollActiveRef: active,
       scrollMotionRef: { current: { offset: 0, time: 0, velocity: 0 } },
       continuousProgrammaticScrollRef: { current: false },

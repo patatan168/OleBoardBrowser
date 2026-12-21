@@ -209,6 +209,7 @@ function createScrollCommand({ platform = "android", supported = true, continuou
   );
   const scroll = vm.runInNewContext(callback, {
     nativeAutoScroll: { stop() {} },
+    modeSwitchPendingRef: { current: false },
     Platform: { OS: platform },
     supportsNativeScrollCorrection: supported,
     continuousProgrammaticScrollRef: { current: continuous },
@@ -381,6 +382,7 @@ test("モデルの描画準備後に利用者が操作した場合、古い下�
   const commit = vm.runInNewContext(apply, {
     committedModelRef,
     committedRetainedItemsResetKeyRef: { current: "normal" },
+    modeSwitchPendingRef: { current: false },
     retainedItemsResetKey: "normal",
     model,
     modelRef: { current: {} },
