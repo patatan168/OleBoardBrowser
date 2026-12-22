@@ -4,7 +4,7 @@ import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mj
 
 const { createNativeAutoScroll } = loadProjectModule(new URL("./nativeAutoScroll.ts", import.meta.url));
 
-test("配置済みの120ms分に制限し、半分進むまで命令を送り直さない", () => {
+test("長い区間が未配置なら120ms分に制限し、60ms分進むまで命令を送り直さない", () => {
   const commands = [];
   const driver = createNativeAutoScroll(
     (...args) => commands.push(args),
@@ -19,7 +19,7 @@ test("配置済みの120ms分に制限し、半分進むまで命令を送り直
   assert.equal(advance(64, 550), false);
   assert.deepEqual(commands.slice(1), [
     [9, 600, 508],
-    [9, 120, 454.4],
+    [9, 120, 468.8],
     [9, 0, 0],
   ]);
   driver.finish();
@@ -40,9 +40,9 @@ test("位置通知が止まればJSへ譲り、自走を終了するまで再開
   assert.equal(advance(310, 60), true);
   assert.equal(advance(350, 930), false);
   assert.deepEqual(commands, [
-    [7, 600, 72],
+    [7, 600, 144],
     [7, 0, 0],
-    [7, 600, 132],
+    [7, 600, 204],
     [7, 0, 0],
   ]);
 });
@@ -55,4 +55,28 @@ test("旧APKや未接続の一覧ではネイティブ移動を始めない", ()
       false,
     );
   }
+});
+
+test("配置済みならJSの150msの遅れを吸収し、配置が変われば更新周期を待たずに縮める", () => {
+  const commands = [];
+  const driver = createNativeAutoScroll(
+    (...args) => commands.push(args),
+    () => 8,
+  );
+  let placed = 1000;
+  const advance = (time, offset) => driver.advance(600, time, offset, 2000, 100, (end) => end <= placed);
+  assert.equal(advance(0, 500), true);
+  assert.equal(advance(50, 530), true);
+  assert.deepEqual(commands, [[8, 600, 544]]);
+  assert.ok(commands[0][2] > 400 + 600 * 0.2);
+  assert.equal(advance(200, 620), true);
+  placed = 710;
+  assert.equal(advance(216, 630), true);
+  assert.deepEqual(commands.slice(1), [
+    [8, 600, 664],
+    [8, 600, 602],
+  ]);
+  placed = 695;
+  assert.equal(advance(232, 640), false);
+  assert.deepEqual(commands.at(-1), [8, 0, 0]);
 });

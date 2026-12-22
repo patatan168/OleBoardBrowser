@@ -129,7 +129,6 @@ export type ResponseItemProps = {
   initialBodyRenderCount?: number;
   /** 高速通過中の未開始プレビューを待たせ、表示済みのものは保持する。 */
   deferStartingMediaPreviews?: boolean;
-  prioritizeMediaPreviews?: boolean;
   estimatedBodyHeight: number;
   mediaLinks: readonly MediaLink[];
   warningCount: number;
@@ -194,7 +193,6 @@ export const ResponseItem = memo(function ResponseItem({
   bodyRenderKey,
   initialBodyRenderCount,
   deferStartingMediaPreviews,
-  prioritizeMediaPreviews,
   estimatedBodyHeight,
   mediaLinks,
   warningCount,
@@ -755,7 +753,6 @@ export const ResponseItem = memo(function ResponseItem({
               suspendPreviews={suspendMediaPreviews}
               releasePreviews={releaseMediaPreviews}
               deferStartingPreviews={deferStartingMediaPreviews}
-              prioritizePreviews={prioritizeMediaPreviews}
             />
           ) : null
         }

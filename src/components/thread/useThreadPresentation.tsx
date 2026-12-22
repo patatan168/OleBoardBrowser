@@ -634,7 +634,6 @@ export function useThreadPresentation(
       onContentReady,
       initialBodyRenderHeight = 0,
       deferStartingMediaPreviews = false,
-      prioritizeMediaPreviews = false,
     }: {
       item: TreeResponse;
       index: number;
@@ -644,7 +643,6 @@ export function useThreadPresentation(
       onContentReady: () => void;
       initialBodyRenderHeight?: number;
       deferStartingMediaPreviews?: boolean;
-      prioritizeMediaPreviews?: boolean;
     }) => {
       /** 引用元も通常レスと同じ本文・ヘッダー・メディア・操作を使う。 */
       function renderResponse(item: TreeResponse, onBodyLayout: ResponseItemProps["onBodyLayout"], quoted = false) {
@@ -684,7 +682,6 @@ export function useThreadPresentation(
             suspendMediaPreviews={!mediaRenderActive}
             releaseMediaPreviews={!mediaRenderActive}
             deferStartingMediaPreviews={mediaLinks.length > 0 && deferStartingMediaPreviews}
-            prioritizeMediaPreviews={mediaLinks.length > 0 && prioritizeMediaPreviews}
             displayBody={displayBody}
             longResponseCollapsed={longResponseCollapsed}
             onExpandLongResponse={longResponseCollapsed ? () => expandLongResponse(item.hash) : undefined}

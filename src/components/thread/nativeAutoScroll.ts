@@ -1,5 +1,7 @@
 type Drive = (tag: number, speed: number, end: number) => void;
-const LOOKAHEAD_SECONDS = 0.12;
+const LOOKAHEAD_SECONDS = 0.24;
+const MIN_LOOKAHEAD_SECONDS = 0.12;
+const RENEW_SECONDS = 0.06;
 const STALL_MS = 250;
 
 /** Androidに許可する区間を更新し、通知が止まった場合は従来の自走へ戻す。 */
@@ -9,6 +11,7 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
   let lastProgress = 0;
   let lastSpeed = 0;
   let limit = 0;
+  let renewAt = 0;
   let stalled = false;
 
   /** 既に送った移動許可も取り消す。 */
@@ -23,7 +26,7 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
       stop();
       stalled = false;
     },
-    /** 実測と配置を確認できる範囲に限り、半分進むごとに上限を更新する。 */
+    /** 画像や長文の準備でJSが遅れても、実測・配置済みの区間内で移動を続ける。 */
     advance(
       speed: number,
       time: number,
@@ -33,12 +36,15 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
       canAdvance: (offset: number) => boolean,
     ) {
       if (!drive || stalled) return false;
-      const distance = speed * LOOKAHEAD_SECONDS;
-      const ahead = offset + distance;
       const physical = offset - debt;
-      if (ahead >= endOffset || !canAdvance(ahead)) {
-        stop();
-        return false;
+      let distance = speed * LOOKAHEAD_SECONDS;
+      if (offset + distance >= endOffset || !canAdvance(offset + distance)) {
+        // 未配置のレスや末尾が近いときは従来の短い区間まで縮める。
+        distance = speed * MIN_LOOKAHEAD_SECONDS;
+        if (offset + distance >= endOffset || !canAdvance(offset + distance)) {
+          stop();
+          return false;
+        }
       }
       if (tag === null || physical !== lastOffset) {
         lastOffset = physical;
@@ -48,10 +54,11 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
         stalled = true;
         return false;
       }
-      if (tag === null || speed !== lastSpeed || limit - physical <= distance / 2) {
+      if (tag === null || speed !== lastSpeed || physical >= renewAt || limit > physical + distance) {
         tag ??= getTag();
         if (tag === null) return false;
         limit = physical + distance;
+        renewAt = physical + speed * RENEW_SECONDS;
         lastSpeed = speed;
         drive(tag, speed, limit);
       }

@@ -1,5 +1,9 @@
 /** 範囲・配置通知だけの更新では、保持済みセルの本文準備と位置workletを作り直さない。 */
 import { type ComponentProps, memo, useCallback, useMemo } from "react";
+import {
+  type MediaPreviewPriorities,
+  MediaPreviewPriorityContext,
+} from "@/components/media/MediaPreviewPriorityContext";
 import { type ItemLayoutMeasurement, StabilizedItemContainer } from "./StabilizedItemContainer";
 import type { ThreadVirtualizedListProps } from "./ThreadVirtualizedList.types";
 
@@ -11,7 +15,7 @@ type Props<T> = Omit<ComponentProps<typeof StabilizedItemContainer>, "children" 
   mediaActive: boolean;
   initialBodyRenderHeight?: number;
   deferStartingMediaPreviews?: boolean;
-  prioritizeMediaPreviews?: boolean;
+  mediaPriorities?: MediaPreviewPriorities;
   renderItem: ThreadVirtualizedListProps<T>["renderItem"];
   onItemLayout: (itemKey: string, layoutCacheKey: string, event: ItemLayoutMeasurement) => void;
   onItemLaidOut: (index: number) => void;
@@ -26,7 +30,7 @@ function ThreadVirtualizedCellImpl<T>({
   mediaActive,
   initialBodyRenderHeight = 0,
   deferStartingMediaPreviews = false,
-  prioritizeMediaPreviews = false,
+  mediaPriorities,
   renderItem,
   onItemLayout,
   onItemLaidOut,
@@ -35,6 +39,10 @@ function ThreadVirtualizedCellImpl<T>({
   layoutCacheKey,
   ...containerProps
 }: Props<T>) {
+  const priority = useMemo(
+    () => (mediaPriorities ? { priorities: mediaPriorities, index } : null),
+    [mediaPriorities, index],
+  );
   const onContentReady = useCallback(() => {
     onItemContentReady(itemKey, layoutCacheKey);
   }, [itemKey, layoutCacheKey, onItemContentReady]);
@@ -49,7 +57,6 @@ function ThreadVirtualizedCellImpl<T>({
         bodyRenderKey: itemKey,
         initialBodyRenderHeight,
         deferStartingMediaPreviews,
-        prioritizeMediaPreviews,
       }),
     [
       renderItem,
@@ -61,7 +68,6 @@ function ThreadVirtualizedCellImpl<T>({
       itemKey,
       initialBodyRenderHeight,
       deferStartingMediaPreviews,
-      prioritizeMediaPreviews,
     ],
   );
   const onLayout = useCallback(
@@ -79,7 +85,7 @@ function ThreadVirtualizedCellImpl<T>({
       onLayout={onLayout}
       onPlacementLayout={onPlacementLayout}
     >
-      {content}
+      {priority ? <MediaPreviewPriorityContext value={priority}>{content}</MediaPreviewPriorityContext> : content}
     </StabilizedItemContainer>
   );
 }

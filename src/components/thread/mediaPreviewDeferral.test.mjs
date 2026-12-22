@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { MediaPreviewLoadQueue } from "../../functions/media/mediaPreviewLoadQueue.ts";
+import { MediaPreviewPriorities } from "../media/MediaPreviewPriorityContext.ts";
 
 /** 実際のプレビュー部品を実行し、Native画像・動画の入口を識別可能な要素へ置き換える。 */
 function createRenderer(component = "MediaPreview", overrides = {}) {
@@ -63,7 +65,7 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
   return (props, commit = true) => {
     cursor = 0;
     effects = [];
-    const tree = render({ width: 120, height: 80, refreshVersion: 0, ...props });
+    const tree = render(typeof props === "string" ? props : { width: 120, height: 80, refreshVersion: 0, ...props });
     if (commit) for (const effect of effects) effect();
     return tree;
   };
@@ -114,25 +116,39 @@ test("未commitのプレビューは開始済みとして扱わず、次の高�
   assert.equal(containsPreview(render({ media, deferStartingPreview: true })), false);
 });
 
-test("可視レスの優先度を通常画像とアルバムへ届ける", () => {
-  for (const asset of [
-    { type: "ImagePreview", resolver: undefined },
-    { type: "AlbumPreview", resolver: "imgurAlbum" },
-  ]) {
-    const render = createRenderer();
-    const media = {
-      type: "image",
-      previewType: "image",
-      url: "image",
-      previewUrl: "image",
-      previewResolver: asset.resolver,
-    };
-    for (const prioritizePreview of [false, true, false]) {
-      const tree = render({ media, prioritizePreview });
-      const preview = tree.type === asset.type ? tree : tree.props.children.find((node) => node?.type === asset.type);
-      assert.equal(preview.props.prioritizePreview, prioritizePreview);
-    }
-  }
+test("キャッシュ確認中と取得待ちの可視変更を再描画なしで反映し、購読解除後は通知しない", async () => {
+  const priorities = new MediaPreviewPriorities();
+  const queue = new MediaPreviewLoadQueue(1);
+  const active = queue.request(() => {});
+  const started = [];
+  const notifications = [];
+  const unsubscribe = priorities.subscribe(3, (visible) => notifications.push(visible));
+  const cleanups = [];
+  const mount = (index) => {
+    const render = createRenderer("useMediaPreviewLoadPermit", {
+      MediaPreviewPriorityContext: {},
+      useContext: () => ({ priorities, index }),
+      useLayoutEffect: (effect) => cleanups.push(effect()),
+      useEffect: (effect) => cleanups.push(effect()),
+      hasMediaPreviewCache: () => false,
+      checkMediaPreviewCache: async () => false,
+      mediaPreviewLoadQueue: queue,
+      useState: () => [null, (url) => started.push(url)],
+    });
+    render(String(index));
+  };
+  mount(1);
+  mount(3);
+  mount(5);
+  priorities.update({ start: 3, end: 4 });
+  await Promise.resolve();
+  priorities.update({ start: 2, end: 4 });
+  unsubscribe();
+  priorities.update({ start: 5, end: 6 });
+  active.finish();
+  assert.deepEqual(started, ["5"]);
+  assert.deepEqual(notifications, [false, true]);
+  for (const cleanup of cleanups) cleanup();
 });
 
 test("再表示する静止画は成功を一度だけ通知し、失敗時は通常の取得処理へ戻す", () => {

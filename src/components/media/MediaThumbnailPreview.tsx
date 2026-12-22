@@ -1,6 +1,6 @@
 /** 画像・動画のサムネイル表示と、取得枠および画像寸法の再利用を扱う。 */
 import { Image, type ImageLoadEventData } from "expo-image";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
@@ -29,6 +29,7 @@ import {
 } from "@/functions/media/thumbnailFit";
 import { CachedMediaImage } from "./CachedMediaImage";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
+import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
 import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
 
 type PreviewFrame = {
@@ -40,7 +41,6 @@ type PreviewFrame = {
 type AlbumPreviewProps = PreviewFrame & {
   media: MediaLink;
   blurred: boolean;
-  prioritizePreview?: boolean;
   onReady?: () => void;
   imageSizePolicy: MediaImageSizePolicy;
 };
@@ -50,22 +50,28 @@ type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
   fullScale?: boolean;
   onReady?: () => void;
   transition?: number;
-  prioritizePreview?: boolean;
   url: string;
   imageSizePolicy: MediaImageSizePolicy;
 };
 
 /** キャッシュ済み画像を優先し、未キャッシュ画像だけ共有キューから読み込み枠を取得する。 */
-function useMediaPreviewLoadPermit(url: string, prioritizePreview: boolean) {
+function useMediaPreviewLoadPermit(url: string) {
+  const priority = useContext(MediaPreviewPriorityContext);
   const [permittedUrl, setPermittedUrl] = useState<string | null>(() =>
     hasMediaPreviewCache(url) || hasMediaPreviewFailure(url) ? url : null,
   );
   const ticketRef = useRef<MediaPreviewLoadTicket | null>(null);
-  const priorityRef = useRef(prioritizePreview);
+  const priorityRef = useRef(true);
+  const permitted = permittedUrl === url;
   useLayoutEffect(() => {
-    priorityRef.current = prioritizePreview;
-    ticketRef.current?.setPriority(prioritizePreview);
-  }, [prioritizePreview]);
+    if (permitted) return;
+    const update = (visible: boolean) => {
+      priorityRef.current = visible;
+      ticketRef.current?.setPriority(visible);
+    };
+    if (priority) return priority.priorities.subscribe(priority.index, update);
+    update(true);
+  }, [permitted, priority]);
 
   useEffect(() => {
     let active = true;
@@ -97,7 +103,7 @@ function useMediaPreviewLoadPermit(url: string, prioritizePreview: boolean) {
     ticketRef.current?.finish();
     ticketRef.current = null;
   }, []);
-  return { permitted: permittedUrl === url, settle };
+  return { permitted, settle };
 }
 
 type LoadedImageDimensions = {
@@ -191,7 +197,6 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
 function LoadingMediaThumbnail({
   blurred,
   dark,
-  prioritizePreview = true,
   fullScale: explicitFullScale,
   height,
   imageSizePolicy,
@@ -212,7 +217,7 @@ function LoadingMediaThumbnail({
       ? getAdaptiveThumbnailZoom(currentDimensions.width, currentDimensions.height, width, height)
       : 1;
   const cachedPreview = hasMediaPreviewCache(url);
-  const { permitted, settle } = useMediaPreviewLoadPermit(url, prioritizePreview);
+  const { permitted, settle } = useMediaPreviewLoadPermit(url);
   const contentFit = fullScale ? "cover" : (nativeAdaptiveThumbnailFit ?? "contain");
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {
@@ -275,16 +280,7 @@ function getRefreshedVideoUrl(url: string, refreshVersion: number) {
 }
 
 /** Imgurアルバムの先頭画像を遅延解決して表示する。 */
-function ImgurAlbumPreview({
-  media,
-  width,
-  height,
-  blurred,
-  onReady,
-  dark,
-  imageSizePolicy,
-  prioritizePreview,
-}: AlbumPreviewProps) {
+function ImgurAlbumPreview({ media, width, height, blurred, onReady, dark, imageSizePolicy }: AlbumPreviewProps) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null | undefined>(() =>
     hasMediaPreviewFailure(media.url) ? null : undefined,
   );
@@ -320,7 +316,6 @@ function ImgurAlbumPreview({
         dark={dark}
         imageSizePolicy={imageSizePolicy}
         onReady={onReady}
-        prioritizePreview={prioritizePreview}
       />
     );
   }
@@ -387,7 +382,6 @@ export const MediaPreview = memo(function MediaPreview({
   refreshVersion,
   loadPreview = true,
   deferStartingPreview = false,
-  prioritizePreview,
   onReady: onMediaReady,
   dark,
   imageSizePolicy,
@@ -417,7 +411,6 @@ export const MediaPreview = memo(function MediaPreview({
         dark={dark}
         imageSizePolicy={imageSizePolicy}
         onReady={onReady}
-        prioritizePreview={prioritizePreview}
       />
     );
   }
@@ -442,7 +435,6 @@ export const MediaPreview = memo(function MediaPreview({
       dark={dark}
       imageSizePolicy={imageSizePolicy}
       onReady={onReady}
-      prioritizePreview={prioritizePreview}
       fullScale={isYouTubeThumbnailUrl(media.url)}
       transition={Platform.OS === "android" ? 0 : 120}
     />

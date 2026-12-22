@@ -38,6 +38,7 @@ function loadCell() {
     require: (name) => {
       if (name === "react") return react;
       if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }) };
+      if (name === "@/components/media/MediaPreviewPriorityContext") return { MediaPreviewPriorityContext: "priority" };
       return { StabilizedItemContainer: "container" };
     },
   };
@@ -104,4 +105,28 @@ test("他セルの配置通知と座標補正では本文を再生成せず、�
   assert.deepEqual(ready, [6]);
   props = { ...props, renderItem: () => "new settings" };
   assert.equal(Cell(props).props.children, "new settings");
+});
+
+test("セルの位置を補正しても画像の購読先と長文を維持し、並べ替えたら新しい行を渡す", () => {
+  const Cell = loadCell();
+  const mediaPriorities = {};
+  let renders = 0;
+  const props = {
+    item: { body: "長文".repeat(2000) },
+    index: 3,
+    mediaPriorities,
+    mediaActive: true,
+    contentActive: true,
+    renderItem: ({ item }) => {
+      renders++;
+      return item.body;
+    },
+  };
+  const first = Cell(props).props.children;
+  assert.equal(first.type, "priority");
+  assert.equal(first.props.value.priorities, mediaPriorities);
+  assert.equal(first.props.value.index, 3);
+  assert.equal(Cell({ ...props, top: 100 }).props.children.props.value, first.props.value);
+  assert.equal(renders, 1);
+  assert.equal(Cell({ ...props, index: 5 }).props.children.props.value.index, 5);
 });

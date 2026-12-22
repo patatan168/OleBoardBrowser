@@ -99,8 +99,10 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
     areRangesEqual,
     setVisibleRange: noop,
     setMediaActiveRange: noop,
-    setMediaPriorityRange: (update) => {
-      mediaPriorityRange = update(mediaPriorityRange);
+    mediaPriorities: {
+      update: (range) => {
+        mediaPriorityRange = range;
+      },
     },
     setRetainedItemKeys: noop,
     setPreparationRevision: (update) => {

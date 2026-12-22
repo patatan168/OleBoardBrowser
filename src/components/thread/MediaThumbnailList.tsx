@@ -67,8 +67,6 @@ type Props = {
   releasePreviews?: boolean;
   /** 高速通過中の新規デコード・取得だけを待たせる。 */
   deferStartingPreviews?: boolean;
-  /** 可視範囲に入ったレスの画像読み込みを先読みより優先する。 */
-  prioritizePreviews?: boolean;
 };
 
 export type MediaThumbnailGestureTouchHandlers = {
@@ -181,7 +179,6 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   suspendPreviews = false,
   releasePreviews = false,
   deferStartingPreviews = false,
-  prioritizePreviews = true,
 }: Props) {
   const { isDark } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
@@ -492,7 +489,6 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     dark={isDark}
                     imageSizePolicy={imageSizePolicy}
                     deferStartingPreview={deferStartingPreviews}
-                    prioritizePreview={prioritizePreviews}
                     onReady={markPreviewReady}
                     loadPreview={
                       !releasePreviews &&

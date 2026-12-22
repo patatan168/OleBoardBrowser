@@ -148,7 +148,7 @@ test("レス一覧は自走中も配置不足を補い、つまみ操作とモ�
     setPreparationRevision: () => revisions++,
     setVisibleRange: (fn) => fn(currentRange),
     setMediaActiveRange: (fn) => fn(ranges.EMPTY_VIRTUALIZED_RENDER_RANGE),
-    setMediaPriorityRange: (fn) => fn(ranges.EMPTY_VIRTUALIZED_RENDER_RANGE),
+    mediaPriorities: { update: () => {} },
     setRetainedItemKeys: () => {},
     emitViewableItems: (range) => (emittedRange = range),
   };

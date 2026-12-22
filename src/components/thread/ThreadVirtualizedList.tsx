@@ -25,6 +25,7 @@ import {
 } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
+import { MediaPreviewPriorities } from "@/components/media/MediaPreviewPriorityContext";
 import { IgnoreHistorySwipeContext, WEB_HISTORY_SWIPE_SCROLL_STYLE } from "@/components/navigation/useHistorySwipe";
 import {
   getResponseScrollMountRange,
@@ -312,7 +313,7 @@ const ThreadVirtualizedListInner = <T,>(
     visibleRangeRef.current = visibleRange;
   }, [visibleRange]);
   const [mediaActiveRange, setMediaActiveRange] = useState<VisibleRange>(EMPTY_RANGE);
-  const [mediaPriorityRange, setMediaPriorityRange] = useState<VisibleRange>(EMPTY_RANGE);
+  const [mediaPriorities] = useState(() => new MediaPreviewPriorities());
   const [retainedItemKeys, setRetainedItemKeys] = useState<readonly string[]>([]);
   const committedRetainedItemsResetKeyRef = useRef(retainedItemsResetKey);
   const retainedItemsResetPendingRef = useRef(false);
@@ -435,7 +436,7 @@ const ThreadVirtualizedListInner = <T,>(
     if (currentModel.length === 0 || viewportHeight <= 0) {
       setVisibleRange((current) => (areRangesEqual(current, EMPTY_RANGE) ? current : EMPTY_RANGE));
       setMediaActiveRange((current) => (areRangesEqual(current, EMPTY_RANGE) ? current : EMPTY_RANGE));
-      setMediaPriorityRange((current) => (areRangesEqual(current, EMPTY_RANGE) ? current : EMPTY_RANGE));
+      mediaPriorities.update(EMPTY_RANGE);
       setRetainedItemKeys([]);
       emitViewableItems(EMPTY_RANGE);
       return;
@@ -585,9 +586,7 @@ const ThreadVirtualizedListInner = <T,>(
     }
     setVisibleRange((current) => (areRangesEqual(current, nextRange) ? current : nextRange));
     setMediaActiveRange((current) => (areRangesEqual(current, nextMediaActiveRange) ? current : nextMediaActiveRange));
-    setMediaPriorityRange((current) =>
-      areRangesEqual(current, nextMediaPriorityRange) ? current : nextMediaPriorityRange,
-    );
+    mediaPriorities.update(nextMediaPriorityRange);
     emitViewableItems(ranges.visible);
   }, [
     data,
@@ -597,6 +596,7 @@ const ThreadVirtualizedListInner = <T,>(
     getItemMountCost,
     getLogicalOffset,
     getMediaRange,
+    mediaPriorities,
     mayRenderItemBodyInChunks,
     mayRenderItemMedia,
   ]);
@@ -2288,17 +2288,17 @@ const ThreadVirtualizedListInner = <T,>(
     start: model.indexAtOffset(Math.max(0, transitionOffset)),
     end: model.indexAtOffset(Math.max(0, transitionOffset) + viewportHeightRef.current),
   };
-  const prioritizedMediaRange =
+  const prioritizeTargetMedia =
     pendingInitialOffset !== null ||
     isModelTransition ||
     transitionOffset !== currentOffset ||
-    (continuousProgrammaticScrollRef.current && nativeCorrection.rebase)
-      ? requiredRenderRange
-      : mediaPriorityRange;
+    Boolean(continuousProgrammaticScrollRef.current && nativeCorrection.rebase);
   const { start: requiredStart, end: requiredEnd } = requiredRenderRange;
   useLayoutEffect(() => {
-    setInitialRequiredRange({ start: requiredStart, end: requiredEnd }, (index) => model.getCacheKey(index));
-  }, [model, requiredEnd, requiredStart, setInitialRequiredRange]);
+    const required = { start: requiredStart, end: requiredEnd };
+    if (prioritizeTargetMedia) mediaPriorities.update(required);
+    setInitialRequiredRange(required, (index) => model.getCacheKey(index));
+  }, [mediaPriorities, model, prioritizeTargetMedia, requiredEnd, requiredStart, setInitialRequiredRange]);
   // 初回はモデル生成と同じcommitから可視セルを優先し、先読みの実測で安定待ちを延長しない。
   const deferInitialOffscreenMount = !initialPositionTransitionsReady;
   const prioritizeResponseMount = deferInitialOffscreenMount || (Platform.OS === "android" && !isModelTransition);
@@ -2490,12 +2490,7 @@ const ThreadVirtualizedListInner = <T,>(
           mediaActive={
             !hasMedia || isReservedTallNeighbor || (index >= mediaActiveRange.start && index <= mediaActiveRange.end)
           }
-          prioritizeMediaPreviews={
-            mayRenderItemMedia !== undefined &&
-            hasMedia &&
-            index >= prioritizedMediaRange.start &&
-            index <= prioritizedMediaRange.end
-          }
+          mediaPriorities={hasMedia && mayRenderItemMedia ? mediaPriorities : undefined}
           deferStartingMediaPreviews={hasMedia && Platform.OS === "android" && fastMediaDeferred}
           initialBodyRenderHeight={initialBodyRenderHeight}
           renderItem={renderItem}

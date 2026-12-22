@@ -133,8 +133,6 @@ export type ThreadVirtualizedRenderItemInfo<T> = {
   initialBodyRenderHeight?: number;
   /** 高速通過中は未開始のプレビューだけを待たせる。 */
   deferStartingMediaPreviews?: boolean;
-  /** 表示対象範囲に接するレスの画像取得を優先する。 */
-  prioritizeMediaPreviews?: boolean;
   mediaActive: boolean;
   /** 初回viewport内の本文と遅延要素が表示可能になったことを一覧へ通知する。 */
   onContentReady: () => void;
