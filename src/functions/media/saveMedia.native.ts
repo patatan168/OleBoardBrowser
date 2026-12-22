@@ -61,6 +61,7 @@ async function downloadAndSaveMedia(media: MediaLink, saveDirectory: Directory |
       getMediaRequestUrl(media.previewUrl),
       destination,
       getMediaRequestHeaders(media.previewUrl),
+      media.type,
     );
     if (saveDirectory) {
       await writeToOutputDirectory(saveDirectory, (names) => {

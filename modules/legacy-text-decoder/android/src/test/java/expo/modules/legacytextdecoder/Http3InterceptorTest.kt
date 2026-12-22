@@ -37,8 +37,15 @@ class Http3InterceptorTest {
     val normal = Http3Transport.createMediaClient()
     assertEquals(listOf(Protocol.HTTP_1_1), compatible.protocols)
     assertEquals(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1), normal.protocols)
-    assertEquals(10_000, compatible.readTimeoutMillis)
-    assertEquals(10_000, normal.readTimeoutMillis)
+    for (client in listOf(compatible, normal)) {
+      assertEquals(5_000, client.connectTimeoutMillis)
+      assertEquals(5_000, client.readTimeoutMillis)
+      assertEquals(0, client.callTimeoutMillis)
+    }
+    val video = Http3Transport.createMediaClient(image = false)
+    assertEquals(10_000, video.connectTimeoutMillis)
+    assertEquals(10_000, video.readTimeoutMillis)
+    assertEquals(0, video.callTimeoutMillis)
   }
 
   @Test fun lateCompletionDoesNotRemoveTheNextRequestCancellation() {

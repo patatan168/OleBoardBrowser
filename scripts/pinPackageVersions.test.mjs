@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
-import { pinPackageVersions } from "./pinPackageVersions.mjs";
+import { pinPackageFiles, pinPackageVersions } from "./pinPackageVersions.mjs";
 
 const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -52,4 +54,18 @@ test("実インストール版を特定できない依存は固定しない", ()
   };
 
   assert.throws(() => pinPackageVersions(packageJson, packageLock), /exampleの実インストール版を特定できません/);
+});
+
+test("Biomeの固定時にlockfileの版で$schemaだけを更新する", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "biome-sync-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manifest = { devDependencies: { "@biomejs/biome": "^2.6.11" } };
+  const packages = { "": manifest, "node_modules/@biomejs/biome": { version: "2.6.12" } };
+  await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+  await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages }));
+  const path = join(root, "biome.json");
+  const source = '{"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json", "formatter": { "enabled": true }}';
+  await writeFile(path, source);
+  await pinPackageFiles(root);
+  assert.equal(await readFile(path, "utf8"), source.replace("2.6.11", "2.6.12"));
 });

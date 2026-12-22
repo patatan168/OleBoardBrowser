@@ -7,15 +7,18 @@ import { settingsPanelStyles } from "@/components/settings/settingsPanelStyles";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import {
+  AUTO_SCROLL_SPEED_STEP,
   getResponseHighlightPalette,
   getSearchHighlightPalette,
   type InteractionSettings,
+  MAX_AUTO_SCROLL_SPEED,
   MAX_PULL_UP_REFRESH_DISTANCE,
   MAX_RESPONSE_HIGHLIGHT_LEVELS,
   MAX_RESPONSE_REFERENCE_THRESHOLD,
   MAX_THREAD_SCROLL_STOP_STRENGTH,
   MAX_THREAD_SCROLLBAR_STATIONARY_TOUCH_SLOP,
   MAX_THREAD_SCROLLBAR_WIDTH,
+  MIN_AUTO_SCROLL_SPEED,
   MIN_PULL_UP_REFRESH_DISTANCE,
   MIN_RESPONSE_REFERENCE_THRESHOLD,
   MIN_THREAD_SCROLL_STOP_STRENGTH,
@@ -245,6 +248,23 @@ export function InteractionSettingsPanel({ settings, onSave }: Props) {
     <ScrollView contentContainerStyle={settingsPanelStyles.container}>
       <BoardUpdateSoundSettingsPanel />
       <ScrollbarSettingsControls settings={displaySettings} onChange={updateSetting} />
+      <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
+        <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>自動スクロールの速度</Text>
+        <NumericStepper
+          value={displaySettings.autoScrollSpeed}
+          minimum={MIN_AUTO_SCROLL_SPEED}
+          maximum={MAX_AUTO_SCROLL_SPEED}
+          step={AUTO_SCROLL_SPEED_STEP}
+          suffix="dp/秒"
+          decreaseLabel="自動スクロールを遅くする"
+          increaseLabel="自動スクロールを速くする"
+          inputLabel="自動スクロールの速度を入力"
+          onCommit={(autoScrollSpeed) => updateSetting({ autoScrollSpeed })}
+        />
+        <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+          フッターの「自動スクロール」を長押しすると、スレッドを開いたまま速度を変更できます。
+        </Text>
+      </View>
       <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
         <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>
           スクロールの止まりやすさ

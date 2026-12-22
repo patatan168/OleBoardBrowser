@@ -56,3 +56,16 @@ for (const platform of ["android", "ios"]) {
     assert.equal(module.calls[0][2].idempotent, true);
   });
 }
+
+test("Androidの再取得にも画像用の通信を使い、動画保存は従来の通信を使う", async () => {
+  const calls = [];
+  const module = load("android", {
+    downloadImageFileAsync: async () => calls.push("image"),
+    downloadFileAsync: async () => calls.push("video"),
+  });
+  const url = "https://example.test/media";
+  await module.downloadMediaFile(url, module.destination);
+  await module.downloadMediaFile(url, module.destination, {}, "image");
+  await module.downloadMediaFile(url, module.destination, {}, "video");
+  assert.deepEqual(calls, ["image", "image", "video"]);
+});

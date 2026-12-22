@@ -237,6 +237,7 @@ const styles = StyleSheet.create({
   textDark: { color: "#f1f5f9" },
   secondaryTextDark: { color: "#a8b3c4" },
   inputGroup: {
+    flexShrink: 1,
     minWidth: 78,
     height: 40,
     flexDirection: "row",
@@ -249,6 +250,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   inputGroupDark: { borderColor: "#475569", backgroundColor: "#202631" },
-  input: { minWidth: 36, paddingVertical: 0, color: "#0f172a", fontSize: 17, fontWeight: "700", textAlign: "right" },
-  suffix: { color: "#475569", fontSize: 13, fontWeight: "600" },
+  input: {
+    flexShrink: 1,
+    minWidth: 36,
+    paddingVertical: 0,
+    color: "#0f172a",
+    fontSize: 17,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  suffix: { flexShrink: 0, color: "#475569", fontSize: 13, fontWeight: "600" },
 });

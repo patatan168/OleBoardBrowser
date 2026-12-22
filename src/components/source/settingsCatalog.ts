@@ -184,6 +184,12 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     section: "interaction",
+    title: "自動スクロールの速度",
+    description: "レスを自動で読む速さを調整。フッターの「自動スクロール」長押しでも変更できます。",
+    keywords: "オートスクロール スピード ショートカット スライダー",
+  },
+  {
+    section: "interaction",
     title: "リンクの位置を表示",
     description: "レスのスクロールバーにリンクの丸印を表示",
     keywords: "マッピング X YouTube 画像 URL カスタムスクロールバー",

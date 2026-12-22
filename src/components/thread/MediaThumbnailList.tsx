@@ -432,7 +432,12 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                         if (shouldSuppressGesturePress?.()) return;
                         void refreshThumbnail(media, () => {
                           lastLongPressRef.current = { url: media.url, at: Date.now() };
-                          if (deferPreviews) setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                          // Wi-Fiで始めた手動再取得も、アプリ復帰時の回線再確認で保留へ戻さない。
+                          if (media.previewType === "image" || deferPreviews) {
+                            setRequestedPreviewUrls((current) =>
+                              current.has(media.url) ? current : new Set(current).add(media.url),
+                            );
+                          }
                         });
                       }
                 }

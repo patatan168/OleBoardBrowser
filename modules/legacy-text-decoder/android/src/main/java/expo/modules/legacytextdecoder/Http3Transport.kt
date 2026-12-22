@@ -43,7 +43,14 @@ object Http3Transport {
 
   /** 画像保存にも共通のHTTP/3を使い、必要な配信元ではHTTP/2を避けてHTTP/1.1へ戻す。 */
   @JvmStatic
-  fun createMediaClient(http1Fallback: Boolean = false): OkHttpClient = OkHttpClient.Builder()
+  fun createMediaClient(http1Fallback: Boolean = false, image: Boolean = true): OkHttpClient = OkHttpClient.Builder()
+    .apply {
+      // 動画保存と転送全体の期限を維持し、画像だけ接続・受信停止を早く検出する。
+      if (image) {
+        connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    }
     .eventListener(cancellationListener)
     .apply {
       if (http1Fallback) protocols(listOf(okhttp3.Protocol.HTTP_1_1))

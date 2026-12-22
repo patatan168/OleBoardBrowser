@@ -80,3 +80,20 @@ test("AndroidのサムネイルはSDKの原本を保ち、デコードと描画�
     await rm(target, { recursive: true, force: true });
   }
 });
+
+test("Glideの通常取得と進捗付き取得で接続と読み取りだけを5秒に制限する", async () => {
+  const target = await mkdtemp(join(tmpdir(), "ole-image-timeout-"));
+  try {
+    const sdk = new URL("../node_modules/expo-image/android/src/main/java/expo/modules/image/", import.meta.url);
+    await prepareAndroidImageRenderingSources(decodeURIComponent(sdk.pathname), target);
+    const loader = await readFile(join(target, "okhttp/ExpoImageOkHttpClientGlideModule.kt"), "utf8");
+    assert.match(loader, /OkHttpClientProvider\.createClient\(\)\.newBuilder\(\)/);
+    assert.match(loader, /\.connectTimeout\(5, java.util.concurrent.TimeUnit.SECONDS\)/);
+    assert.match(loader, /\.readTimeout\(5, java.util.concurrent.TimeUnit.SECONDS\)/);
+    assert.doesNotMatch(loader, /callTimeout/);
+    assert.match(loader, /OkHttpUrlLoader.Factory\(client\)/);
+    assert.match(loader, /GlideUrlWrapperLoader.Factory\(client\)/);
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});

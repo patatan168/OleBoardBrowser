@@ -1,3 +1,4 @@
+import { waitForResponse } from "@/functions/common/waitForResponse";
 import {
   evaluateMediaImageSize,
   type MediaImageSizeDecision,
@@ -6,6 +7,8 @@ import {
 } from "@/functions/media/mediaImageSizePolicy";
 import { getMediaRequestHeaders, getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import { getResponseLayoutTestMedia } from "@/functions/thread/responseLayoutTestMediaRegistry";
+
+const IMAGE_SIZE_PROBE_TIMEOUT_MS = 5_000;
 
 /** HEAD応答から画像サイズを確認し、設定に基づく取得可否を返す。 */
 export async function probeMediaImageSize(
@@ -17,12 +20,17 @@ export async function probeMediaImageSize(
   if (testMedia) return evaluateMediaImageSize(testMedia.byteLength, policy);
   if (policy.maximumBytes === null) return evaluateMediaImageSize(null, policy);
   try {
-    const response = await fetch(getMediaRequestUrl(url), {
-      method: "HEAD",
-      cache: "no-store",
-      headers: getMediaRequestHeaders(url),
+    const response = await waitForResponse(
+      (requestSignal) =>
+        fetch(getMediaRequestUrl(url), {
+          method: "HEAD",
+          cache: "no-store",
+          headers: getMediaRequestHeaders(url),
+          signal: requestSignal,
+        }),
       signal,
-    });
+      IMAGE_SIZE_PROBE_TIMEOUT_MS,
+    );
     if (!response.ok) return evaluateMediaImageSize(null, policy);
     return evaluateMediaImageSize(parseMediaContentLength(response.headers.get("content-length")), policy);
   } catch (reason) {

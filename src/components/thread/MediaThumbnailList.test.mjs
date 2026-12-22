@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as contrastColors from "../../constants/contrastColors.ts";
 import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
@@ -15,7 +16,7 @@ const album = { ...image("album"), openInApp: false, previewResolver: "imgurAlbu
 function MediaPreview() {}
 
 /** 外部Hook・端末Viewだけを置換し、サムネイルのイベント処理をそのまま実行する。 */
-function fixture(props) {
+function fixture(props, refreshHook) {
   const url = new URL("./MediaThumbnailList.tsx", import.meta.url);
   const source = ts.createSourceFile(
     url.pathname,
@@ -107,7 +108,9 @@ function fixture(props) {
     "@/components/media/MediaPreviewPressable": { MediaPreviewPressable: "Pressable" },
     "@/components/media/MediaThumbnailPreview": { MediaPreview },
     "@/components/media/useMediaBatchDownload": { useMediaBatchDownload: () => ({}) },
-    "@/components/media/useMediaThumbnailRefresh": { useMediaThumbnailRefresh: () => ({ refreshByUrl: new Map() }) },
+    "@/components/media/useMediaThumbnailRefresh": {
+      useMediaThumbnailRefresh: refreshHook ?? (() => ({ refreshByUrl: new Map() })),
+    },
     "@/components/media/useMediaViewerSelection": {
       useMediaViewerSelection: () => ({
         selection: null,
@@ -143,13 +146,14 @@ function fixture(props) {
     walk(node.props.children);
   };
   /** 同じレスのHookを保持したまま、横移動後のカードを読み直す。 */
-  const render = () => {
+  const render = (changes = {}) => {
     hookIndex = 0;
     nodes.length = 0;
-    walk(element.type(element.props));
+    walk(element.type({ ...element.props, ...changes }));
   };
   render();
   return {
+    render,
     videoCacheChecks,
     blankTargets() {
       return nodes.filter((node) => node.type === ResponseLongPressSurface).map((node) => node.type(node.props).props);
@@ -329,4 +333,41 @@ test("Androidの画像右側と保存欄の余白は長押し開始をレス行�
   suppressed = true;
   targets[0].onLongPress(event);
   assert.equal(calls.length, 4);
+});
+
+test("失敗画像の長押し再取得中に回線が未確定になっても、対象画像だけは携帯回線保留へ戻さない", async () => {
+  const ui = componentFixture();
+  const repair = Promise.withResolvers();
+  const { useMediaThumbnailRefresh } = loadTypeScriptModule(
+    new URL("../media/useMediaThumbnailRefresh.ts", import.meta.url),
+    {
+      react: { ...ui.react, useLayoutEffect: ui.react.useEffect },
+      "@/functions/media/imgurAlbum": {},
+      "@/functions/media/mediaImageSizeProbe": { assertMediaImageSizeAllowed: async () => {} },
+      "@/functions/media/mediaPreviewCache": { repairMediaPreviewCache: () => repair.promise },
+      "@/functions/media/mediaPreviewFailureMemory": { forgetMediaPreviewFailure: () => {} },
+      "@/functions/media/videoThumbnailMemory": {},
+    },
+  );
+  const renderRefresh = (args) => useMediaThumbnailRefresh(...args);
+  const failed = image("failed");
+  const f = fixture({ mediaLinks: [failed, image("other")] }, (...args) => ui.render(renderRefresh, args));
+  f.card(0).onLongPress({ stopPropagation() {} });
+  await new Promise(setImmediate);
+  f.render({ deferPreviews: true });
+  assert.equal(f.card(0).accessibilityState.busy, true);
+  assert.deepEqual(
+    f.activePreviews().map((node) => node.props.media.url),
+    ["failed"],
+  );
+  assert.equal(f.card(1).accessibilityLabel, "imageのサムネイルを取得");
+
+  // 修復失敗後に通常読み込みへ切り替わっても、表示完了前に保留へ戻さない。
+  repair.reject(new Error("offline"));
+  await new Promise(setImmediate);
+  f.render({ deferPreviews: true });
+  assert.equal(f.card(0).accessibilityState.busy, false);
+  assert.equal(f.activePreviews()[0].props.refreshVersion, 1);
+  f.render({ deferPreviews: false });
+  assert.equal(f.activePreviews().length, 2);
 });

@@ -9,6 +9,16 @@ function replaceSdkSource(source, before, after) {
 }
 
 const replacements = {
+  // 画像専用の派生クライアントで接続と各読み取りだけを制限し、転送全体の期限は継承する。
+  "okhttp/ExpoImageOkHttpClientGlideModule.kt": [
+    [
+      "    val client = OkHttpClientProvider.createClient()",
+      `    val client = OkHttpClientProvider.createClient().newBuilder()
+      .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+      .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+      .build()`,
+    ],
+  ],
   "ExpoImageModule.kt": [
     ['    Name("ExpoImage")', '    Name("ExpoImage")\n    Constant("supportsAdaptiveThumbnailFit") { true }'],
   ],

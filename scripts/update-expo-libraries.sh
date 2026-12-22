@@ -29,10 +29,10 @@ fi
 cd "${project_directory}"
 
 if [[ "${allow_dirty}" != "--allow-dirty" ]] && command -v git >/dev/null 2>&1; then
-  readonly inputs=(package.json package-lock.json plugins/androidLibraries.json 'assets/licenses/cronet-bundled-*.txt')
+  readonly inputs=(package.json package-lock.json biome.json plugins/androidLibraries.json 'assets/licenses/cronet-bundled-*.txt')
   if ! git diff --quiet -- "${inputs[@]}" ||
     ! git diff --cached --quiet -- "${inputs[@]}"; then
-    echo "エラー: npm・Androidの依存定義またはCronetライセンスに未コミットの変更があります。" >&2
+    echo "エラー: npm・Androidの依存定義、Biome設定またはCronetライセンスに未コミットの変更があります。" >&2
     echo "変更を確認・保存してから再実行するか、意図的に重ねる場合は --allow-dirty を指定してください。" >&2
     exit 1
   fi

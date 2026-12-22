@@ -59,6 +59,18 @@ export async function pinPackageFiles(projectDirectory) {
   const packageLock = JSON.parse(await readFile(packageLockPath, "utf8"));
   const changedPackages = pinPackageVersions(packageJson, packageLock);
 
+  const biomeVersion = packageJson.devDependencies?.["@biomejs/biome"];
+  if (biomeVersion) {
+    const path = `${projectDirectory}/biome.json`;
+    const source = await readFile(path, "utf8");
+    const schema = `https://biomejs.dev/schemas/${biomeVersion}/schema.json`;
+    const updated = source.replace(/("\$schema"\s*:\s*)"[^"]*"/u, `$1"${schema}"`);
+    if (JSON.parse(updated).$schema !== schema) {
+      throw new Error("biome.jsonの$schemaを更新できません。");
+    }
+    if (updated !== source) await writeFile(path, updated);
+  }
+
   await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
   await writeFile(packageLockPath, `${JSON.stringify(packageLock, null, 2)}\n`);
   return changedPackages;

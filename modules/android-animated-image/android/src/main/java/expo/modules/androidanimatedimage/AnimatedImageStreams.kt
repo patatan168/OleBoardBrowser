@@ -29,6 +29,7 @@ internal suspend fun downloadFileHttp1(
   destinationUri: String,
   headers: Map<String, String>,
   http1Fallback: Boolean = true,
+  image: Boolean = true,
 ): String =
   withContext(Dispatchers.IO) {
     val destination = Uri.parse(destinationUri)
@@ -44,7 +45,11 @@ internal suspend fun downloadFileHttp1(
       headers.forEach { (name, value) -> addHeader(name, value) }
     }.build()
     val startedAt = System.nanoTime()
-    val client = if (http1Fallback) http1Client else mediaClient
+    val client = when {
+      http1Fallback -> http1Client
+      image -> imageClient
+      else -> mediaClient
+    }
     client.newCall(request).execute().use { response ->
       if (!response.isSuccessful) throw IllegalStateException("画像取得に失敗しました: HTTP ${response.code}")
       val body = response.body ?: throw IllegalStateException("画像応答が空です")
@@ -59,7 +64,8 @@ internal suspend fun downloadFileHttp1(
 
 // 両クライアントとも配信元が通知したHTTP/3を利用する。フォールバック先は配信元のHTTP/2対応に合わせる。
 private val http1Client = Http3Transport.createMediaClient(http1Fallback = true)
-private val mediaClient = Http3Transport.createMediaClient()
+private val imageClient = Http3Transport.createMediaClient()
+private val mediaClient by lazy { Http3Transport.createMediaClient(image = false) }
 
 private val gifThumbnailRangeSizes = intArrayOf(256 * 1024, 512 * 1024, 1024 * 1024, 2 * 1024 * 1024)
 private const val GIF_STREAM_BUFFER_TARGET_MS = 1500

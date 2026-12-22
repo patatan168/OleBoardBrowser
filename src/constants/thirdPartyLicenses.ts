@@ -585,7 +585,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/cli",
-    version: "58.1.26",
+    version: "58.1.27",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -599,7 +599,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/config-plugins",
-    version: "58.0.14",
+    version: "58.0.15",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -613,7 +613,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/config",
-    version: "58.0.13",
+    version: "58.0.14",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -662,7 +662,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/inline-modules",
-    version: "0.2.11",
+    version: "0.2.12",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -676,7 +676,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/local-build-cache-provider",
-    version: "58.0.13",
+    version: "58.0.14",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -697,7 +697,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/metro-config",
-    version: "58.0.28",
+    version: "58.0.29",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -768,14 +768,14 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "@expo/plist",
-    version: "0.10.2",
+    version: "0.10.3",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
   },
   {
     name: "@expo/prebuild-config",
-    version: "58.0.21",
+    version: "58.0.22",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -784,7 +784,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "@expo/require-utils",
     version: "58.0.6",
     license: "MIT",
-    licenseTextKey: "license-15",
+    licenseTextKey: "license-14",
     repositoryUrl: "https://github.com/expo/expo",
   },
   {
@@ -798,32 +798,32 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "@expo/schema-utils",
     version: "58.0.3",
     license: "MIT",
-    licenseTextKey: "license-15",
+    licenseTextKey: "license-14",
     repositoryUrl: "https://github.com/expo/expo",
   },
   {
     name: "@expo/sdk-runtime-versions",
     version: "1.0.1",
     license: "MIT",
-    licenseTextKey: "license-15",
+    licenseTextKey: "license-14",
   },
   {
     name: "@expo/spawn-async",
     version: "1.8.0",
     license: "MIT",
-    licenseTextKey: "license-16",
+    licenseTextKey: "license-15",
     repositoryUrl: "https://github.com/expo/spawn-async",
   },
   {
     name: "@expo/sudo-prompt",
     version: "9.3.2",
     license: "MIT",
-    licenseTextKey: "license-17",
+    licenseTextKey: "license-16",
     repositoryUrl: "https://github.com/expo/sudo-prompt",
   },
   {
     name: "@expo/ui",
-    version: "58.2.0",
+    version: "58.2.1",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -832,41 +832,41 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "@expo/ws-tunnel",
     version: "2.1.2",
     license: "MIT",
-    licenseTextKey: "license-15",
+    licenseTextKey: "license-14",
   },
   {
     name: "@expo/xcpretty",
     version: "4.4.7",
     license: "MIT",
-    licenseTextKey: "license-18",
+    licenseTextKey: "license-17",
     repositoryUrl: "https://github.com/expo/expo",
   },
   {
     name: "@isaacs/nonrecursive-glob-match",
     version: "1.1.9",
     license: "BlueOak-1.0.0",
-    licenseTextKey: "license-19",
+    licenseTextKey: "license-18",
     repositoryUrl: "https://github.com/isaacs/nonrecursive-glob-match",
   },
   {
     name: "@isaacs/ttlcache",
     version: "1.4.1",
     license: "ISC",
-    licenseTextKey: "license-20",
+    licenseTextKey: "license-19",
     repositoryUrl: "https://github.com/isaacs/ttlcache",
   },
   {
     name: "@jest/schemas",
     version: "29.6.3",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
     name: "@jest/types",
     version: "29.6.3",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
@@ -1083,84 +1083,84 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "@react-native/asset-utils",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/babel-plugin-codegen",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/babel-preset",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/codegen",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/community-cli-plugin",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/debugger-frontend",
     version: "0.88.2",
     license: "BSD-3-Clause",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/debugger-shell",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/dev-middleware",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/gradle-plugin",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/js-polyfills",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/metro-babel-transformer",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/metro-config",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
@@ -1173,21 +1173,21 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "@react-native/normalize-colors",
     version: "0.88.1",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/normalize-colors",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
     name: "@react-native/virtualized-lists",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
@@ -1493,7 +1493,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "babel-preset-expo",
-    version: "58.0.31",
+    version: "58.0.32",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2011,7 +2011,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-background-task",
-    version: "58.0.15",
+    version: "58.0.16",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2116,7 +2116,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-linking",
-    version: "58.0.17",
+    version: "58.0.18",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2130,7 +2130,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-modules-autolinking",
-    version: "58.1.0",
+    version: "58.1.1",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2144,7 +2144,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-modules-core",
-    version: "58.2.3",
+    version: "58.2.4",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2186,7 +2186,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-router",
-    version: "58.1.1",
+    version: "58.1.2",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2214,14 +2214,14 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-sharing",
-    version: "58.0.24",
+    version: "58.0.25",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
   },
   {
     name: "expo-splash-screen",
-    version: "58.0.15",
+    version: "58.0.16",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2249,7 +2249,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo-task-manager",
-    version: "58.0.16",
+    version: "58.0.17",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2270,7 +2270,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
   },
   {
     name: "expo",
-    version: "58.1.4",
+    version: "58.1.5",
     license: "MIT",
     licenseTextKey: "license-9",
     repositoryUrl: "https://github.com/expo/expo",
@@ -2553,28 +2553,28 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "jest-get-type",
     version: "29.6.3",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
     name: "jest-util",
     version: "29.7.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
     name: "jest-validate",
     version: "29.7.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
     name: "jest-worker",
     version: "29.7.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
@@ -3236,7 +3236,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "pretty-format",
     version: "29.7.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/jestjs/jest",
   },
   {
@@ -3292,7 +3292,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "react-dom",
     version: "19.3.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react",
   },
   {
@@ -3320,7 +3320,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "react-is",
     version: "19.3.1",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react",
   },
   {
@@ -3397,7 +3397,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "react-native",
     version: "0.88.2",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react-native",
   },
   {
@@ -3411,7 +3411,7 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "react",
     version: "19.3.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react",
   },
   {
@@ -3512,14 +3512,14 @@ export const THIRD_PARTY_LICENSES: readonly ThirdPartyLicenseEntry[] = [
     name: "sax",
     version: "2.0.0",
     license: "BlueOak-1.0.0",
-    licenseTextKey: "license-19",
+    licenseTextKey: "license-18",
     repositoryUrl: "https://github.com/isaacs/sax-js",
   },
   {
     name: "scheduler",
     version: "0.28.0",
     license: "MIT",
-    licenseTextKey: "license-14",
+    licenseTextKey: "license-20",
     repositoryUrl: "https://github.com/react/react",
   },
   {
@@ -4117,19 +4117,19 @@ export const THIRD_PARTY_LICENSE_TEXTS: Readonly<Record<string, string>> = {
   "license-13":
     'MIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates.\nCopyright (c) 2015-present 650 Industries, Inc. (aka Expo)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   "license-14":
-    'MIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
-  "license-15":
     'The MIT License (MIT)\n\nCopyright (c) 2025-present 650 Industries, Inc. (aka Expo)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
-  "license-16":
+  "license-15":
     'The MIT License (MIT)\n\nCopyright (c) 2015 650 Industries\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
-  "license-17":
+  "license-16":
     'The MIT License (MIT)\n\nCopyright (c) 2015 Joran Dirk Greef\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
-  "license-18":
+  "license-17":
     'The MIT License (MIT)\n\nCopyright (c) 2013-2016 Marin Usalj\nCopyright (c) 2021-present 650 Industries, Inc. (aka Expo)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
-  "license-19":
+  "license-18":
     "# Blue Oak Model License\n\nVersion 1.0.0\n\n## Purpose\n\nThis license gives everyone as much permission to work with\nthis software as possible, while protecting contributors\nfrom liability.\n\n## Acceptance\n\nIn order to receive this license, you must agree to its\nrules.  The rules of this license are both obligations\nunder that agreement and conditions to your license.\nYou must not do anything with this software that triggers\na rule that you cannot or will not follow.\n\n## Copyright\n\nEach contributor licenses you to do everything with this\nsoftware that would otherwise infringe that contributor's\ncopyright in it.\n\n## Notices\n\nYou must ensure that everyone who gets a copy of\nany part of this software from you, with or without\nchanges, also gets the text of this license or a link to\n<https://blueoakcouncil.org/license/1.0.0>.\n\n## Excuse\n\nIf anyone notifies you in writing that you have not\ncomplied with [Notices](#notices), you can keep your\nlicense by taking all practical steps to comply within 30\ndays after the notice.  If you do not do so, your license\nends immediately.\n\n## Patent\n\nEach contributor licenses you to do everything with this\nsoftware that would otherwise infringe any patent claims\nthey can license or become able to license.\n\n## Reliability\n\nNo contributor can revoke this license.\n\n## No Liability\n\n***As far as the law allows, this software comes as is,\nwithout any warranty or condition, and no contributor\nwill be liable to anyone for any damages related to this\nsoftware or this license, under any kind of legal claim.***",
-  "license-20":
+  "license-19":
     'The ISC License\n\nCopyright (c) 2022-2023 - Isaac Z. Schlueter and Contributors\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR\nIN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.',
+  "license-20":
+    'MIT License\n\nCopyright (c) Meta Platforms, Inc. and affiliates.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   "license-21":
     'Copyright 2024 Justin Ridgewell <justin@ridgewell.name>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   "license-22":

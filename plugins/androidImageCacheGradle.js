@@ -20,7 +20,7 @@ function configureAndroidImageCacheGradle(source) {
       from(imageProject.file("src/main/java")) {
         exclude("**/ExpoImageAppGlideModule.kt")
         exclude("**/ExpoImageModule.kt", "**/CustomDownsampleStrategy.kt", "**/enums/ContentFit.kt", "**/ExpoImageViewWrapper.kt")
-        exclude("**/events/OkHttpProgressListener.kt")
+        exclude("**/events/OkHttpProgressListener.kt", "**/okhttp/ExpoImageOkHttpClientGlideModule.kt")
       }
       from(rootProject.file("ole-image-cache")) {
         into("expo/modules/image")
