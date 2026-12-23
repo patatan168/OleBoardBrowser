@@ -4,6 +4,10 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { createAsciiArtLayoutCache } from "../../functions/thread/asciiArtLayoutCore.ts";
+import {
+  pruneDisplayedResponseCache,
+  reuseAndPruneDisplayedResponses,
+} from "../../functions/thread/displayedResponseCache.ts";
 import { getCollapsedResponseBody } from "../../functions/thread/longResponseCollapse.ts";
 import {
   estimateInitialResponseBodyHeight,
@@ -68,6 +72,7 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
       responseBodyTopMargin: 4,
       responseHorizontalPadding: 12,
     },
+    targetLimit: 10,
     responseRenderModels: new Map(),
     knownBoardUrlSet: new Set(),
     knownBodyWacchois: new Set(),
@@ -118,4 +123,43 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
   assert.equal(getPrepared(item), largerHeight, "展開するとAA用の高さを使う");
   assert.equal(preparations, 1);
   assert.equal(mediaExtractions, 1, "メディアの抽出も描画モデルを作る時だけ行う");
+});
+
+test("通常表示へ戻っても同じツリーを再利用し、検索の解除や元データ変更を区別する", () => {
+  const rows = [
+    { index: 1, hash: "a" },
+    { index: 2, hash: "b" },
+  ];
+  let builds = 0;
+  const context = vm.createContext({
+    useMemo: (fn) => fn(),
+    createResponseTree: (items) => {
+      builds++;
+      return items.map((item, i) => ({ ...item, treeParent: i ? 1 : null }));
+    },
+    displayedResponseCacheRef: { current: new Map() },
+    normalDisplayedDatCacheRef: { current: null },
+    ngFilteredDat: rows,
+    ngContentDat: rows,
+    responseAnchorTargetIndexes: new Map(),
+    pruneDisplayedResponseCache,
+    reuseAndPruneDisplayedResponses,
+  });
+  const display = (treeMode, filteredDat = rows) => {
+    Object.assign(context, { treeMode, filteredDat });
+    return loadCallback("./useThreadPresentation.tsx", "orderedDat", context);
+  };
+  const tree = display(true);
+  assert.equal(display(false), rows);
+  assert.equal(display(true), tree);
+  assert.equal(builds, 1);
+  assert.equal(display(true, [rows[1]])[0].treeParent, null);
+  assert.equal(display(true), tree);
+  assert.equal(context.displayedResponseCacheRef.current.size, 2);
+  const updated = [...rows, { index: 3, hash: "c" }];
+  context.ngFilteredDat = updated;
+  assert.equal(display(false, updated), updated);
+  assert.equal(context.displayedResponseCacheRef.current.size, 0);
+  assert.equal(display(true, updated).length, 3);
+  assert.equal(builds, 3);
 });

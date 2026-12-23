@@ -1,7 +1,9 @@
 import { requireNativeModule } from "expo-modules-core";
 import type { AnimatedImageFormat } from "@/functions/media/animatedImageFormat";
 import { getCachedAnimatedImageOriginalFileUri } from "@/functions/media/animatedImageOriginalDiskCache";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { getMediaPreviewCacheFileUri } from "@/functions/media/mediaPreviewCache";
+import { rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
 import { isAnimatedImageCandidateUrl } from "@/functions/media/mediaUrl";
 
@@ -35,7 +37,10 @@ export function detectAnimatedImageFormat(url: string): Promise<AnimatedImageFor
     detectedFormats.set(url, format);
     return format;
   })()
-    .catch(() => null)
+    .catch((reason) => {
+      if (shouldStopMediaAutoRetry(reason)) rememberMediaPreviewFailure(url, true);
+      return null;
+    })
     .finally(() => pendingDetections.delete(url));
   pendingDetections.set(url, detection);
   return detection;

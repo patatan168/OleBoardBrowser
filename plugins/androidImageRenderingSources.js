@@ -13,10 +13,7 @@ const replacements = {
   "okhttp/ExpoImageOkHttpClientGlideModule.kt": [
     [
       "    val client = OkHttpClientProvider.createClient()",
-      `    val client = OkHttpClientProvider.createClient().newBuilder()
-      .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-      .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-      .build()`,
+      "    val client = expo.modules.legacytextdecoder.MediaResponseGuard.configure(OkHttpClientProvider.createClient().newBuilder()).build()",
     ],
   ],
   "ExpoImageModule.kt": [

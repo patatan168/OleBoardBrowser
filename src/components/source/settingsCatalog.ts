@@ -184,6 +184,12 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     section: "interaction",
+    title: "返信先が多いレスの安価を無視",
+    description: "返信数やツリー、ポップアップに反映する1レスあたりの返信先の上限を変更",
+    keywords: "アンカー 範囲指定 大量 連続 複数 しきい値 閾値 制限 解除",
+  },
+  {
+    section: "interaction",
     title: "自動スクロールの速度",
     description: "レスを自動で読む速さを調整。フッターの「自動スクロール」長押しでも変更できます。",
     keywords: "オートスクロール スピード ショートカット スライダー",

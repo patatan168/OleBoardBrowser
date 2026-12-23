@@ -9,8 +9,10 @@ import {
   createPostedResponseEndSessionState,
   reducePostedResponseEndSession,
 } from "../../functions/thread/postedResponseEndSession.ts";
+import { createThreadDatPreviewQueue } from "../../functions/thread/threadDatPreviewQueue.ts";
 import { runThreadDatUpdateExclusive } from "../../functions/thread/threadDatUpdateCoordinator.ts";
 import {
+  createCompleteDatPreview,
   createInitialDatPreview,
   createInlineInitialDatPreview,
   resolveInitialDatPreviewResponseCount,
@@ -111,6 +113,7 @@ function fixture(
       },
       "@/functions/dat/parseDat": { parseDat: (...args) => state.parseDat(...args) },
       "@/functions/dat/parseDatNative": { parseDatNative: parse },
+      "@/functions/dat/yieldDatNativeControl": { yieldDatNativeControl: async () => {} },
       "@/functions/post/ownPostStorage": {
         resolveOwnPostHashes: async () => {
           state.ownPostStorageCalls++;
@@ -140,13 +143,16 @@ function fixture(
       },
       "@/functions/thread/threadDatMemoryCache": {
         getParsedThreadDatMemory: () => null,
+        getParsedThreadDatPrefix: () => state.memoryPrefix ?? null,
         reuseParsedThreadDatForUnchangedText: () => null,
         rememberParsedThreadDatMemory: (_url, datText, posts) => {
           state.parsedMemoryWrites.push({ datText, posts });
         },
       },
+      "@/functions/thread/threadDatPreviewQueue": { createThreadDatPreviewQueue },
       "@/functions/thread/threadDatUpdateCoordinator": { runThreadDatUpdateExclusive },
       "@/functions/thread/threadInitialDatPreview": {
+        createCompleteDatPreview,
         createInitialDatPreview,
         createInlineInitialDatPreview,
         resolveInitialDatPreviewResponseCount,
@@ -568,7 +574,10 @@ test("Androidの先行解析は最初の表示後に待機中の区間をまと�
   let sendPreview;
   f.state.respond = (onPreview) => {
     sendPreview = onPreview;
-    sendPreview("one\n");
+    const resume = sendPreview("one\n");
+    assert.equal(resume(), false);
+    f.runtime.initialContentVisibleUrlRef.current = f.runtime.url;
+    assert.equal(resume(), true);
     return download.promise;
   };
   const loading = f.loadThread();
@@ -656,7 +665,7 @@ test("Androidの最初の通知が大きくても、先頭64レスを先に表�
     assert.equal(text, lines.slice(0, 64).join(""));
     assert.equal(start, 0);
     assert.equal(options.includeInitialLayoutHints, true);
-    assert.equal(options.includeExpensiveMetadata, false);
+    assert.equal(options.includeExpensiveMetadata, true);
     return allPosts.slice(0, 64);
   };
   f.state.respond = (onPreview) => {
@@ -984,3 +993,121 @@ for (const cached of [false, true]) {
     if (cached) assert.equal(f.state.posts, posts);
   });
 }
+
+test("全文に短い追記がある場合はメモリと保存DATのどちらでも追記だけを補完済みで表示する", async () => {
+  for (const memory of [true, false]) {
+    const f = fixture(async () => assert.fail("先頭を再解析しない"), true, undefined, undefined, {
+      platform: "android",
+    });
+    const prefix = { datText: "old\n", byteLength: 4, posts };
+    if (memory) f.state.memoryPrefix = prefix;
+    else f.state.cache = prefix;
+    f.state.update = { mode: "full", datText: "old\nnew\n", byteLength: 8 };
+    const appended = { index: 2, hash: "new", anchorTargets: [1], negativeWarningTargets: null };
+    f.state.parseDat = async (text, start, options) => {
+      assert.equal(text, "new\n");
+      assert.equal(start, 1);
+      assert.equal(options.includeExpensiveMetadata, true);
+      return [appended];
+    };
+    assert.equal(await f.loadThread({ preserveVisiblePosts: true }), 2);
+    assert.equal(f.state.posts[0], posts[0]);
+    assert.equal(f.state.posts[1], appended);
+  }
+});
+
+test("Androidの一括DATは先頭64件を先に表示し、残りだけを返信情報付きで復元する", async () => {
+  const line = `${"本文".repeat(100)}\n`;
+  const rows = Array.from({ length: 400 }, (_, i) => ({ ...posts[0], index: i + 1, hash: String(i) }));
+  const url = "complete-dat";
+  for (const skip of [
+    {},
+    { initialResponseNumber: 100 },
+    { initialHighlightQuery: "検索" },
+    { initialReadBoundaryResponseNumber: 7 },
+    { storedReadPositionRef: { current: { url, position: { responseNumber: 200 } } } },
+  ]) {
+    const preview = !Object.keys(skip).length;
+    const f = fixture(
+      async (text, start, _signal, metadata) => {
+        assert.equal(start, preview ? 64 : 0);
+        assert.equal(text, line.repeat(rows.length - start));
+        assert.equal(metadata, preview);
+        assert.equal(f.state.posts.length, start);
+        return { posts: rows.slice(start) };
+      },
+      false,
+      undefined,
+      undefined,
+      {
+        platform: "android",
+        url,
+        offlineDatText: line.repeat(rows.length),
+        storedReadPositionRef: { current: { url, position: null } },
+        ...skip,
+      },
+    );
+    f.state.parseDat = async (text, start, options) => {
+      assert.equal(start, 0);
+      assert.equal(text, line.repeat(64));
+      assert.equal(options.includeExpensiveMetadata, true);
+      return rows.slice(0, 64);
+    };
+    assert.equal(await f.loadThread(), rows.length);
+    assert.deepEqual(Array.from(f.state.posts), rows);
+  }
+});
+
+test("通信失敗の後で途中解析が完了してもレスを公開しない", async () => {
+  const started = deferred();
+  const finish = deferred();
+  const url = "lost-connection";
+  const f = fixture(undefined, true, undefined, undefined, {
+    url,
+    platform: "android",
+    initialCacheAbsent: true,
+    storedReadPositionRef: { current: { url, position: null } },
+  });
+  f.state.parseDat = async () => {
+    started.resolve();
+    await finish.promise;
+    return posts;
+  };
+  f.state.respond = async (onPreview) => {
+    onPreview("one\n");
+    await started.promise;
+    throw new Error("通信断");
+  };
+  assert.equal(await f.loadThread(), 0);
+  finish.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state.errors.length, 1);
+  assert.equal(f.state.posts.length, 0);
+});
+
+test("途中通知のないAndroidのHTTP全文でも受信後に先頭64件を再利用する", async () => {
+  const url = "single-chunk";
+  const line = `${"本文".repeat(100)}\n`;
+  const rows = Array.from({ length: 400 }, (_, i) => ({ ...posts[0], index: i + 1, hash: String(i) }));
+  const f = fixture(
+    async (text, start) => {
+      assert.equal(start, 64);
+      assert.equal(f.state.posts.length, 64);
+      assert.equal(text, line.repeat(336));
+      return { posts: rows.slice(start) };
+    },
+    true,
+    undefined,
+    undefined,
+    {
+      url,
+      platform: "android",
+      initialCacheAbsent: true,
+      storedReadPositionRef: { current: { url, position: null } },
+    },
+  );
+  f.state.parseDat = async () => rows.slice(0, 64);
+  f.state.respond = async () => ({ mode: "full", datText: line.repeat(400), byteLength: 240400 });
+  assert.equal(await f.loadThread(), 400);
+  assert.deepEqual(Array.from(f.state.posts), rows);
+});

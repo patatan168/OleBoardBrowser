@@ -32,7 +32,7 @@ class Http3InterceptorTest {
       .header("Accept-Encoding", "zstd, br, gzip").post("body".toRequestBody()).build()))
   }
 
-  @Test fun keepsTheImageCompatibilityFallbackOnHttp1() {
+  @Test fun mediaClientsShareStallTimeoutAndKeepHttp1Compatibility() {
     val compatible = Http3Transport.createMediaClient(http1Fallback = true)
     val normal = Http3Transport.createMediaClient()
     assertEquals(listOf(Protocol.HTTP_1_1), compatible.protocols)
@@ -42,10 +42,31 @@ class Http3InterceptorTest {
       assertEquals(5_000, client.readTimeoutMillis)
       assertEquals(0, client.callTimeoutMillis)
     }
-    val video = Http3Transport.createMediaClient(image = false)
-    assertEquals(10_000, video.connectTimeoutMillis)
-    assertEquals(10_000, video.readTimeoutMillis)
-    assertEquals(0, video.callTimeoutMillis)
+  }
+
+  @Test fun sharedClientConfigurationPreservesOverallTimeoutAndAvoidsDuplicateInterceptors() {
+    val builder = OkHttpClient.Builder().callTimeout(27, java.util.concurrent.TimeUnit.SECONDS)
+    val client = MediaResponseGuard.configure(MediaResponseGuard.configure(builder)).build()
+    assertEquals(27_000, client.callTimeoutMillis)
+    assertEquals(5_000, client.connectTimeoutMillis)
+    assertEquals(5_000, client.readTimeoutMillis)
+    assertEquals(1, client.networkInterceptors.count { it === MediaResponseGuard })
+  }
+
+  @Test fun mediaDoesNotResendServiceUnavailableEvenWithZeroRetryAfter() {
+    for (delay in listOf("0", "00", "10")) {
+      var requests = 0
+      val router = Http3Interceptor(Interceptor { chain ->
+        requests++
+        response(chain.request(), 503).newBuilder().header("Retry-After", delay).build()
+      })
+      val client = OkHttpClient.Builder().addInterceptor(router).addNetworkInterceptor(MediaResponseGuard).build()
+      client.newCall(Request.Builder().url("https://example.test/a.mp4").build()).execute().use {
+        assertEquals(503, it.code)
+        assertEquals(1, requests)
+        if (delay == "10") assertEquals(delay, it.header("Retry-After"))
+      }
+    }
   }
 
   @Test fun lateCompletionDoesNotRemoveTheNextRequestCancellation() {

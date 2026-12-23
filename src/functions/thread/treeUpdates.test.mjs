@@ -140,3 +140,19 @@ test("欠番やNGで位置がずれても引用元と新着はレス番号で照
   assert.equal(result.items[3].treeRepost.body, "親");
   assert.equal(result.items[4].treeParent, 7);
 });
+
+test("未来の親が同じ更新または次の更新で届いたら一つの枝にまとめる", () => {
+  const rows = [[], [3], [1]].map((anchorTargets, i) => ({ index: i + 1, anchorTargets }));
+  const previous = rows.slice(0, 2);
+  const shown = arrangeTreeUpdates(createResponseTree(previous), previous, nextTreeUpdate([], 0, 0, 1, 2), previous);
+  for (const next of [nextTreeUpdate([], 0, 0, 1, 3), nextTreeUpdate(shown.branches, 1, 1, 2, 3)]) {
+    const result = arrangeTreeUpdates(createResponseTree(rows), rows, next, rows);
+    assert.deepEqual(order(result.items), [1, 3, 2]);
+    assert.deepEqual(quotes(result.items), [1]);
+    assert.deepEqual(
+      Array.from(result.items, (row) => row.treeDepth),
+      [0, 1, 2],
+    );
+    assert.equal(result.branches.length, 1);
+  }
+});

@@ -88,8 +88,7 @@ test("Glideの通常取得と進捗付き取得で接続と読み取りだけを
     await prepareAndroidImageRenderingSources(decodeURIComponent(sdk.pathname), target);
     const loader = await readFile(join(target, "okhttp/ExpoImageOkHttpClientGlideModule.kt"), "utf8");
     assert.match(loader, /OkHttpClientProvider\.createClient\(\)\.newBuilder\(\)/);
-    assert.match(loader, /\.connectTimeout\(5, java.util.concurrent.TimeUnit.SECONDS\)/);
-    assert.match(loader, /\.readTimeout\(5, java.util.concurrent.TimeUnit.SECONDS\)/);
+    assert.match(loader, /MediaResponseGuard\.configure\(OkHttpClientProvider\.createClient\(\)\.newBuilder\(\)\)/);
     assert.doesNotMatch(loader, /callTimeout/);
     assert.match(loader, /OkHttpUrlLoader.Factory\(client\)/);
     assert.match(loader, /GlideUrlWrapperLoader.Factory\(client\)/);

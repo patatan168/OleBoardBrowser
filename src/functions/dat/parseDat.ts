@@ -21,7 +21,7 @@ import {
   type MediaLayoutHint,
   summarizeMediaLinks,
 } from "@/functions/media/mediaUrl";
-import { extractResponseAnchorTargets } from "@/functions/thread/responseAnchor";
+import { extractResponseAnchorTargets, mayHaveMultipleAnchorTargets } from "@/functions/thread/responseAnchor";
 import { containsSchemeLessHttpUrl } from "@/functions/url/httpUrl";
 import { removeDateMilliseconds } from "../common/removeDateMilliseconds";
 
@@ -87,22 +87,43 @@ type DatSearchOptions = DatParseControl & {
 };
 
 const METADATA_ENRICHMENT_BATCH_SIZE = 64;
+// 旧キャッシュの配列と区別する。現在の解析で得た非空の配列は途中で打ち切られていない。
+const completeAnchorTargets = new WeakSet<readonly number[]>();
 const DEFAULT_PARSE_YIELD_RESPONSE_COUNT = 128;
 
 /** 1レス分のアンカーと注意画像情報を本文から補完する。 */
 function enrichPostMetadata(post: typeParseDat): typeParseDat {
   if (post.anchorTargets !== undefined && post.negativeWarningTargets !== undefined) return post;
 
-  const anchorTargets = extractResponseAnchorTargets(post.body);
+  return initializeDatPostMetadata({ ...post });
+}
+
+/** 未公開の新規レスに安価と注意画像の対象を設定する。共有済みのレスは複製して渡す。 */
+export function initializeDatPostMetadata(post: typeParseDat, targetLimit?: number): typeParseDat {
+  const anchorTargets = extractResponseAnchorTargets(post.body, targetLimit);
+  if (anchorTargets.length && targetLimit === undefined) completeAnchorTargets.add(anchorTargets);
   const negativeWarningTargets = hasNegativeMediaWarning(post.body)
     ? [...new Set([...anchorTargets, ...(extractMediaLinks(post.body).length > 0 ? [post.index] : [])])]
     : null;
 
-  return {
-    ...post,
-    anchorTargets: anchorTargets.length > 0 ? anchorTargets : null,
-    negativeWarningTargets,
-  };
+  post.anchorTargets = anchorTargets.length > 0 ? anchorTargets : null;
+  post.negativeWarningTargets = negativeWarningTargets;
+  return post;
+}
+
+/** 保存済みDATを変更せず、複数の返信先を持ち得るレスだけを現在の上限で読み直す。 */
+export function applyAnchorTargetLimit(posts: typeParseDat[], targetLimit: number): typeParseDat[] {
+  let result: typeParseDat[] | undefined;
+  for (let i = 0; i < posts.length; i++) {
+    const post = posts[i];
+    const targets = post.anchorTargets;
+    if (targets === undefined) continue;
+    if (targets && (targetLimit === 0 || targets.length <= targetLimit) && completeAnchorTargets.has(targets)) continue;
+    if (!mayHaveMultipleAnchorTargets(post.body)) continue;
+    result ??= posts.slice();
+    result[i] = initializeDatPostMetadata({ ...post }, targetLimit);
+  }
+  return result ?? posts;
 }
 
 /**
@@ -121,11 +142,15 @@ export function enrichParsedDatMetadata(posts: typeParseDat[]): typeParseDat[] {
  * 軽量DAT解析で省略したメタデータを小分けに補完し、長時間のJSスレッド占有を避ける。
  * @param posts 解析済みのレス一覧。
  * @param shouldContinue 画面遷移や再取得後も処理を続けてよいか判定する処理。
+ * @param yieldControl バッチ間で描画や中断処理に制御を返す関数。
+ * @param previousPosts 更新前の表示列。本文と番号が同じ場合だけ安価と注意対象を再利用する。
  * @returns 補完済み配列。途中で中止した場合はnull。
  */
 export async function enrichParsedDatMetadataInBatches(
   posts: typeParseDat[],
   shouldContinue: () => boolean,
+  yieldControl?: () => Promise<void>,
+  previousPosts?: readonly typeParseDat[],
 ): Promise<typeParseDat[] | null> {
   if (posts.every((post) => post.anchorTargets !== undefined && post.negativeWarningTargets !== undefined)) {
     return shouldContinue() ? posts : null;
@@ -133,9 +158,27 @@ export async function enrichParsedDatMetadataInBatches(
   return mapSelectedArrayItemsInBatches(
     posts,
     (post) => post.anchorTargets === undefined || post.negativeWarningTargets === undefined,
-    enrichPostMetadata,
+    (post, index) => {
+      const previous = previousPosts?.[index];
+      if (
+        previous?.anchorTargets &&
+        previous.negativeWarningTargets !== undefined &&
+        previous.index === post.index &&
+        previous.body === post.body &&
+        completeAnchorTargets.has(previous.anchorTargets)
+      ) {
+        // 名前・日時・レイアウト情報など、本文だけでは決まらない欄は新しいDATを使う。
+        return {
+          ...post,
+          anchorTargets: previous.anchorTargets,
+          negativeWarningTargets: previous.negativeWarningTargets,
+        };
+      }
+      return enrichPostMetadata(post);
+    },
     {
       batchSize: METADATA_ENRICHMENT_BATCH_SIZE,
+      yieldControl,
       shouldContinue,
     },
   );
@@ -341,7 +384,7 @@ async function collectDatResponses(
             ? createMediaLayoutHint(summarizeMediaLinks(body))
             : MEDIA_LAYOUT_NONE;
         }
-        posts.push(includeExpensiveMetadata ? enrichPostMetadata(post) : post);
+        posts.push(includeExpensiveMetadata ? initializeDatPostMetadata(post) : post);
       }
     }
     if (signal && processedResponses % yieldEveryResponses === 0 && lineStart < datText.length) {

@@ -7,6 +7,7 @@ import { loadNotificationSettings } from "@/functions/notification/notificationS
 import { findNewOwnReplies } from "@/functions/notification/ownReplyDetection";
 import { presentOwnReplyNotification } from "@/functions/notification/ownReplyNotification";
 import { resolveOwnPostHashes } from "@/functions/post/ownPostStorage";
+import { loadInteractionSettings } from "@/functions/settings/interactionSettings";
 import { fetchThreadCatalog, type Thread } from "@/functions/thread/fetchThreads";
 import {
   loadThreadCache,
@@ -44,6 +45,7 @@ async function syncMatchedThread(
   boardUrl: string,
   thread: { url: string; title: string; responseCount: number },
   notifyOwnReplies: boolean,
+  targetLimit: number | undefined,
   signal?: AbortSignal,
 ) {
   return runThreadDatUpdateExclusive(thread.url, "background", async (preemptionSignal) => {
@@ -123,7 +125,7 @@ async function syncMatchedThread(
       );
       if (notifyOwnReplies) {
         await resolveOwnPostHashes(thread.url, posts)
-          .then((ownPostHashes) => findNewOwnReplies(previousPosts, posts, ownPostHashes))
+          .then((ownPostHashes) => findNewOwnReplies(previousPosts, posts, ownPostHashes, targetLimit))
           .then((replies) => presentOwnReplyNotification({ threadUrl: thread.url, threadTitle: thread.title, replies }))
           .catch(() => undefined);
       }
@@ -147,6 +149,11 @@ export async function runBackgroundDatSync(
   const result: BackgroundDatSyncResult = { matchedThreads: 0, savedThreads: 0, failedBoards: 0, failedThreads: 0 };
   if (!resolvedSettings.enabled) return result;
   const { notifyOwnReplies } = await loadNotificationSettings();
+  const targetLimit = notifyOwnReplies
+    ? await loadInteractionSettings()
+        .then((s) => (s.anchorTargetLimitEnabled ? s.anchorTargetLimit : 0))
+        .catch(() => undefined)
+    : undefined;
   const history = await loadThreadHistory();
   let savedResponseCounts: Map<string, number> | undefined;
 
@@ -186,7 +193,7 @@ export async function runBackgroundDatSync(
     for (const thread of matchedThreads) {
       if (signal?.aborted) break;
       try {
-        const saved = await syncMatchedThread(board.boardUrl, thread, notifyOwnReplies, signal);
+        const saved = await syncMatchedThread(board.boardUrl, thread, notifyOwnReplies, targetLimit, signal);
         if (saved) result.savedThreads += 1;
       } catch {
         result.failedThreads += 1;

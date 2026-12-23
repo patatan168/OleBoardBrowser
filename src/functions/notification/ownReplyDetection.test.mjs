@@ -47,3 +47,11 @@ test("自分自身へのアンカーだけの新着レスは返信として扱�
   const ownPost = createPost(2, ">>2 自己参照", [2]);
   assert.deepEqual(findNewOwnReplies(previous, [...previous, ownPost], new Set([ownPost.hash])), []);
 });
+
+test("大量安価に単独指定が混ざっていても返信通知を出さず、解除時は有効にする", () => {
+  const own = createPost(5, "自分のレス");
+  const reply = createPost(6, ">>1-4000 >>5", [5]);
+  const hashes = new Set([own.hash]);
+  assert.deepEqual(findNewOwnReplies([own], [own, reply], hashes, 10), []);
+  assert.equal(findNewOwnReplies([own], [own, reply], hashes, 0).length, 1);
+});

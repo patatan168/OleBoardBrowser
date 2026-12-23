@@ -22,6 +22,7 @@ import {
   getOrCreateResponseLayoutKeySequence,
   getResponseLayoutMarker,
   type ResponseLayoutKeySequence,
+  withResponseTreeLayout,
 } from "@/functions/thread/responseLayoutCacheKey";
 import {
   createThreadLayoutEstimateSnapshotIdentity,
@@ -384,7 +385,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       const wacchoiOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index);
       const asciiArtOverride = asciiArtOverrides.get(item.hash);
       const marker = getResponseLayoutMarker(item.index, readMarkerResponseNumber, readMarkerAfterResponseNumber);
-      const key = getOrCreateResponseLayoutCacheKey({
+      return getOrCreateResponseLayoutCacheKey({
         asciiArtOverride,
         contextKey: responseLayoutContextKey,
         idOccurrence,
@@ -397,7 +398,6 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
         secondaryIdOccurrence,
         wacchoiOccurrence,
       });
-      return item.treeRepost ? `${key}:repost:${item.treeRepost.hash}` : key;
     },
     [
       asciiArtOverrides,
@@ -414,16 +414,25 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
   );
   const layoutEstimateSnapshotEligible = !ephemeral && !treeMode && !rawSearchActive && searchTerms.length === 0;
   const normalLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
+  const treeLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
+  const normalKeyBuilderRef = useRef<typeof getResponseLayoutCacheKey | null>(null);
   // 検索中も更新後の通常一覧から照合キーを準備し、検索解除に全件計算を集中させない。
-  const normalLayoutDat = treeMode ? null : ngFilteredDat;
-  const normalItemLayoutCacheKeys = useMemo(() => {
-    if (!normalLayoutDat || normalLayoutDat.length === 0) return undefined;
+  const layoutDat = treeMode ? (searchTerms.length ? null : displayedDat) : ngFilteredDat;
+  const sequenceRef = treeMode ? treeLayoutKeySequenceRef : normalLayoutKeySequenceRef;
+  const layoutKeys = useMemo(() => {
+    if (!layoutDat || layoutDat.length === 0) return undefined;
     const startedAt = performance.now();
-    const previous = normalLayoutKeySequenceRef.current;
+    const previous = sequenceRef.current;
+    // 文字サイズ・NG・既読線などが変わるとキー生成関数も変わる。連番でない位置は通常の算出へ戻す。
+    const normal = normalLayoutKeySequenceRef.current;
+    const baseKeys =
+      treeMode && normalKeyBuilderRef.current === getResponseLayoutCacheKey && normal?.input.items === ngFilteredDat
+        ? normal.keys
+        : undefined;
     const sequence = getOrCreateResponseLayoutKeySequence(
       previous,
       {
-        items: normalLayoutDat,
+        items: layoutDat,
         expandedLongResponses,
         asciiArtOverrides,
         ngMatchesByIndex,
@@ -434,9 +443,18 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
         responseReferenceCounts,
         revealedNgIndexes,
       },
-      getResponseLayoutCacheKey,
+      baseKeys
+        ? (item) => {
+            const position = item.index - 1;
+            const source = ngFilteredDat[position];
+            return source?.index === item.index && source.hash === item.hash
+              ? withResponseTreeLayout(baseKeys[position], item)
+              : getResponseLayoutCacheKey(item);
+          }
+        : getResponseLayoutCacheKey,
     );
-    normalLayoutKeySequenceRef.current = sequence;
+    if (!treeMode) normalKeyBuilderRef.current = getResponseLayoutCacheKey;
+    sequenceRef.current = sequence;
     traceThreadLayout("layout-cache-key-build", {
       durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
       itemCount: sequence.keys.length,
@@ -446,7 +464,10 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
   }, [
     asciiArtOverrides,
     expandedLongResponses,
-    normalLayoutDat,
+    layoutDat,
+    ngFilteredDat,
+    treeMode,
+    sequenceRef,
     getResponseLayoutCacheKey,
     ngMatchesByIndex,
     readMarkerAfterResponseNumber,
@@ -456,7 +477,9 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     responseReferenceCounts,
     revealedNgIndexes,
   ]);
-  const itemLayoutCacheKeys = layoutEstimateSnapshotEligible ? normalItemLayoutCacheKeys : undefined;
+  // 両モードで直近のキー列を再利用する。永続化する初期高は従来どおり通常表示だけ。
+  const itemLayoutCacheKeys = layoutDat === displayedDat ? layoutKeys : undefined;
+  const snapshotKeys = layoutEstimateSnapshotEligible ? itemLayoutCacheKeys : undefined;
   /** 照合または保存時に、既読線を正規化した高さの識別子を求める。 */
   const buildLayoutEstimateSnapshotIdentity = useCallback(
     (cacheKeys: readonly string[]) => {
@@ -472,14 +495,14 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
   );
   const storedLayoutEstimateSnapshot = useMemo(
     () =>
-      itemLayoutCacheKeys
+      snapshotKeys
         ? getThreadLayoutEstimateSnapshot(
             url,
-            () => buildLayoutEstimateSnapshotIdentity(itemLayoutCacheKeys),
+            () => buildLayoutEstimateSnapshotIdentity(snapshotKeys),
             displayedDat.length,
           )
         : null,
-    [buildLayoutEstimateSnapshotIdentity, displayedDat.length, itemLayoutCacheKeys, url],
+    [buildLayoutEstimateSnapshotIdentity, displayedDat.length, snapshotKeys, url],
   );
   const initialEstimatedItemHeights = useMemo(() => {
     if (!storedLayoutEstimateSnapshot) return undefined;
@@ -498,7 +521,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
    */
   const handleInitialEstimatedItemHeightsReady = useCallback(
     (heights: readonly number[]) => {
-      if (!itemLayoutCacheKeys || storedLayoutEstimateSnapshot || heights.length !== displayedDat.length) {
+      if (!snapshotKeys || storedLayoutEstimateSnapshot || heights.length !== displayedDat.length) {
         return;
       }
       const normalizedHeights = heights.map((height, index) => {
@@ -509,13 +532,13 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       });
       void saveThreadLayoutEstimateSnapshot(url, {
         heights: normalizedHeights,
-        identity: buildLayoutEstimateSnapshotIdentity(itemLayoutCacheKeys),
+        identity: buildLayoutEstimateSnapshotIdentity(snapshotKeys),
       }).catch(() => undefined);
     },
     [
       displayedDat,
       buildLayoutEstimateSnapshotIdentity,
-      itemLayoutCacheKeys,
+      snapshotKeys,
       readMarkerAfterResponseNumber,
       readMarkerResponseNumber,
       storedLayoutEstimateSnapshot,

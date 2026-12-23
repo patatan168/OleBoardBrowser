@@ -4,6 +4,7 @@ import {
   clearThreadDatMemory,
   forgetThreadDatMemory,
   getParsedThreadDatMemory,
+  getParsedThreadDatPrefix,
   getThreadDatMemoryValue,
   rememberParsedThreadDatMemory,
   rememberThreadDatMemoryValue,
@@ -109,4 +110,20 @@ test("本文量またはレス数が上限を超えたら最終参照順に外�
   rememberParsedThreadDatMemory("large", "large", posts);
   assert.equal(getParsedThreadDatMemory("a", text), null);
   assert.equal(getParsedThreadDatMemory("large", "large"), posts);
+});
+
+test("全文再取得では改行で確定した同一スレッドの先頭だけを再利用する", () => {
+  const posts = [createPost(1)];
+  const datText = "本文1\n";
+  const next = `${datText}本文2\n`;
+  rememberParsedThreadDatMemory("a", datText, posts);
+  assert.equal(getParsedThreadDatPrefix("a", next).posts, posts);
+  assert.equal(getParsedThreadDatPrefix("a", next).datText, datText);
+  assert.equal(getParsedThreadDatPrefix("b", next), null);
+  assert.equal(getParsedThreadDatPrefix("a", datText), null);
+  assert.equal(getParsedThreadDatPrefix("a", "訂正1\n本文2\n"), null);
+  rememberParsedThreadDatMemory("a", "本文1", posts);
+  assert.equal(getParsedThreadDatPrefix("a", next), null);
+  rememberThreadDatMemoryValue("a", { datText, byteLength: 8, updatedAt: 1, posts, requiresFullRefresh: true });
+  assert.equal(getParsedThreadDatPrefix("a", next), null);
 });

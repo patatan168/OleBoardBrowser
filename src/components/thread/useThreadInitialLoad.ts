@@ -5,11 +5,15 @@ import type { VirtualizedRenderRange } from "@/functions/thread/virtualizedRende
 import { supportsNativeScrollCorrection } from "./NativeThreadScrollPlaceholder";
 import { REMOUNT_LAYOUT_STABILIZATION_MS } from "./StabilizedItemContainer";
 
-type ReadLayout = (range: VirtualizedRenderRange) => {
+type InitialLayout = {
+  atStart: boolean;
   revision: number;
   observed: boolean;
   correctionPending: boolean;
 };
+
+type ReadLayout = (range: VirtualizedRenderRange) => InitialLayout;
+const supportsCommittedStart = Platform.OS === "android" && supportsNativeScrollCorrection;
 
 /** 可視レスの準備を待って初回表示を通知し、その2フレーム後にセルの位置補間を許可する。 */
 export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => void) | undefined) {
@@ -53,6 +57,31 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     });
   }, []);
 
+  /** 実測の反映時と次フレームのどちらからでも同じ条件で本文・外寸・補正を確認する。 */
+  const isReady = useCallback((layout: InitialLayout) => {
+    if (!inputRef.current.initialDataReady || !layout.observed || layout.correctionPending) return false;
+    for (const key of requiredRef.current.keys) if (!contentReadyCacheKeysRef.current.has(key)) return false;
+    return true;
+  }, []);
+
+  /** 実測済みの配置を表示し、監視フレームとcommitからの重複通知を防ぐ。 */
+  const finish = useCallback(() => {
+    if (readyFrameRef.current !== null) cancelAnimationFrame(readyFrameRef.current);
+    readyFrameRef.current = null;
+    loadedRef.current = true;
+    scheduleTransitions();
+    inputRef.current.onLoad?.();
+  }, [scheduleTransitions]);
+
+  /** 先頭固定のAndroidでは、最新の実測配置がcommitされた時点でも準備完了を判定する。 */
+  const checkCommittedStart = useCallback(() => {
+    if (!supportsCommittedStart || loadedRef.current || !readLayoutRef.current) return;
+    const { range, keys } = requiredRef.current;
+    if (!keys.size || range.start !== 0) return;
+    const layout = readLayoutRef.current(range);
+    if (layout.atStart && isReady(layout)) finish();
+  }, [finish, isReady]);
+
   /** 可視範囲の本文・外寸と補正の状態を同じフレームで確認する。 */
   const scheduleReadiness = useCallback(() => {
     const readLayout = readLayoutRef.current;
@@ -62,33 +91,27 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     let startedAt: number | null = null;
     const check = (timestamp: number) => {
       readyFrameRef.current = null;
+      if (loadedRef.current) return;
       startedAt ??= timestamp;
-      const { range, keys } = requiredRef.current;
-      const { revision, observed, correctionPending } = readLayout(range);
-      const contentReady = [...keys].every((key) => contentReadyCacheKeysRef.current.has(key));
+      const { range } = requiredRef.current;
+      const layout = readLayout(range);
       const remountFloorMayBeActive =
         Platform.OS === "android" &&
         !supportsNativeScrollCorrection &&
         timestamp - startedAt < REMOUNT_LAYOUT_STABILIZATION_MS;
-      const stable =
-        inputRef.current.initialDataReady &&
-        contentReady &&
-        observed &&
-        !correctionPending &&
-        !remountFloorMayBeActive &&
-        revision === observedRevision;
-      observedRevision = revision;
+      const stable = !remountFloorMayBeActive && layout.revision === observedRevision && isReady(layout);
+      observedRevision = layout.revision;
       stableFrames = stable ? stableFrames + 1 : 0;
-      if (stableFrames < 2) {
+      // 先頭固定のAndroidでは、可視範囲が実測済みで前フレームから配置が変わらなければ表示できる。
+      const requiredFrames = supportsCommittedStart && layout.atStart ? 1 : 2;
+      if (stableFrames < requiredFrames) {
         readyFrameRef.current = requestAnimationFrame(check);
         return;
       }
-      loadedRef.current = true;
-      scheduleTransitions();
-      inputRef.current.onLoad?.();
+      finish();
     };
     readyFrameRef.current = requestAnimationFrame(check);
-  }, [scheduleTransitions]);
+  }, [finish, isReady]);
 
   /** 初回の位置をScrollViewへ指示した後に、表示完了の監視を開始する。 */
   const begin = useCallback(
@@ -111,5 +134,13 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     };
   }, [scheduleReadiness, scheduleTransitions]);
 
-  return { begin, contentReadyCacheKeysRef, loadedRef, setRequiredRange, transitionsReady, transitionsReadyRef };
+  return {
+    begin,
+    checkCommittedStart,
+    contentReadyCacheKeysRef,
+    loadedRef,
+    setRequiredRange,
+    transitionsReady,
+    transitionsReadyRef,
+  };
 }

@@ -33,13 +33,42 @@ export function getOrCreateThreadActivityBins(cache: ThreadActivityBinsCache, it
   return bins;
 }
 
-/** 5ch形式の日付から、ローカル時刻のミリ秒を取得する。 */
-function parseResponseTimestamp(date: string) {
+type PostingHour = { prefix: string; start: number; hour: number; uniform?: boolean };
+
+/** 同じ時間帯の2件目で初めて、夏時間などによる時刻の飛びがないことを確かめる。 */
+function isUniformPostingHour(cache: PostingHour) {
+  const first = new Date(cache.start);
+  const last = new Date(cache.start + 3_599_000);
+  return (
+    first.getHours() === cache.hour &&
+    first.getMinutes() === 0 &&
+    last.getHours() === cache.hour &&
+    last.getMinutes() === 59 &&
+    first.getTimezoneOffset() === last.getTimezoneOffset()
+  );
+}
+
+/** 時差変更のない同一時間帯では、分秒だけを読み直してローカル時刻を返す。 */
+function parseResponseTimestamp(date: string, hourCache: PostingHour) {
+  const start = hourCache.prefix.length;
+  if (start && date.startsWith(hourCache.prefix) && date[start + 2] === ":") {
+    hourCache.uniform ??= isUniformPostingHour(hourCache);
+    const m1 = date.charCodeAt(start) - 48;
+    const m2 = date.charCodeAt(start + 1) - 48;
+    const s1 = date.charCodeAt(start + 3) - 48;
+    const s2 = date.charCodeAt(start + 4) - 48;
+    if (hourCache.uniform && m1 >= 0 && m1 < 6 && m2 >= 0 && m2 < 10 && s1 >= 0 && s1 < 6 && s2 >= 0 && s2 < 10) {
+      return hourCache.start + ((m1 * 10 + m2) * 60 + s1 * 10 + s2) * 1000;
+    }
+  }
   const match = date.match(RESPONSE_DATE_PATTERN);
   if (!match) return null;
-  const [, year, month, day, hour, minute, second] = match;
-  const parts = [year, month, day, hour, minute, second].map(Number);
-  const [yearNumber, monthNumber, dayNumber, hourNumber, minuteNumber, secondNumber] = parts;
+  const yearNumber = Number(match[1]);
+  const monthNumber = Number(match[2]);
+  const dayNumber = Number(match[3]);
+  const hourNumber = Number(match[4]);
+  const minuteNumber = Number(match[5]);
+  const secondNumber = Number(match[6]);
   const dateValue = new Date(yearNumber, monthNumber - 1, dayNumber, hourNumber, minuteNumber, secondNumber);
   if (
     dateValue.getFullYear() !== yearNumber ||
@@ -51,12 +80,21 @@ function parseResponseTimestamp(date: string) {
   ) {
     return null;
   }
-  return dateValue.getTime();
+  const timestamp = dateValue.getTime();
+  const prefix = date.slice(0, (match.index ?? 0) + match[0].length - 5);
+  if (prefix !== hourCache.prefix) {
+    hourCache.prefix = prefix;
+    hourCache.start = timestamp - (minuteNumber * 60 + secondNumber) * 1000;
+    hourCache.hour = hourNumber;
+    hourCache.uniform = undefined;
+  }
+  return timestamp;
 }
 
 /** レス番号方向の各区間について、1分あたり投稿数を計算する。 */
 function calculatePostsPerMinute(items: readonly typeParseDat[], binCount: number) {
   // 同じ日時は区間をまたいでも一度だけ解析する。時刻帯の変更を持ち越さないよう集計内に限定する。
+  const hourCache: PostingHour = { prefix: "", start: 0, hour: 0 };
   const timestampByDate = new Map<string, number | null>();
   return Array.from({ length: binCount }, (_, binIndex) => {
     const startIndex = Math.floor((binIndex * items.length) / binCount);
@@ -68,7 +106,7 @@ function calculatePostsPerMinute(items: readonly typeParseDat[], binCount: numbe
       const date = items[index].date;
       let timestamp = timestampByDate.get(date);
       if (timestamp === undefined) {
-        timestamp = parseResponseTimestamp(date);
+        timestamp = parseResponseTimestamp(date, hourCache);
         timestampByDate.set(date, timestamp);
       }
       if (timestamp === null) continue;

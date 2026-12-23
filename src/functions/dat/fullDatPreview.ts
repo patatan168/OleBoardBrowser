@@ -24,6 +24,8 @@ export function createFullDatPreviewObserver(
   expectedByteLength: number | null = null,
 ): ResponseBytesChunkObserver | undefined {
   if (!onPreview) return undefined;
+  const minBytes =
+    expectedByteLength !== null && expectedByteLength >= DAT_PREVIEW_MIN_BYTE_LENGTH ? 0 : DAT_PREVIEW_MIN_BYTE_LENGTH;
   const chunks: Uint8Array[] = [];
   const targets: number[] = [...DAT_PREVIEW_TARGET_RESPONSE_COUNTS];
   const boundaries: DatPreviewBoundaries = { newlineCount: 0, endOffsets: [] };
@@ -39,7 +41,7 @@ export function createFullDatPreviewObserver(
     if (!decoder && nextTargetIndex >= DAT_PREVIEW_TARGET_RESPONSE_COUNTS.length) return;
     chunks.push(chunk);
     // 先頭レスの描画中は受信だけを続ける。全文が先に届けば、保留した区間の改行走査も不要になる。
-    if (receivedByteLength < DAT_PREVIEW_MIN_BYTE_LENGTH || (canResumePreviews && !canResumePreviews())) return;
+    if (receivedByteLength < minBytes || (canResumePreviews && !canResumePreviews())) return;
     const scanStartedAt = performance.now();
     for (; scannedChunkCount < chunks.length; scannedChunkCount += 1) {
       const pendingChunk = chunks[scannedChunkCount];
@@ -57,7 +59,8 @@ export function createFullDatPreviewObserver(
     const reachedTargetIndex = getDatPreviewTargetIndex(
       boundaries,
       nextTargetIndex,
-      DAT_PREVIEW_TARGET_RESPONSE_COUNTS.length,
+      // 差分復号では初回の大きなchunkもまず64件だけ変換し、残りを次の境界でまとめる。
+      decoder ? 1 : DAT_PREVIEW_TARGET_RESPONSE_COUNTS.length,
     );
     if (reachedTargetIndex < nextTargetIndex) return;
     const targetResponseCount = targets[reachedTargetIndex];

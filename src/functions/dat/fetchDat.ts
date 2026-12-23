@@ -34,7 +34,7 @@ const DAT_REVALIDATION_HEADERS = {
   "Accept-Encoding": "identity",
 } as const;
 
-const DAT_INCREMENTAL_DECODE_MIN_BYTE_LENGTH = 1024 * 1024;
+const DAT_INCREMENTAL_DECODE_MIN_BYTE_LENGTH = 256 * 1024;
 const DAT_COMPRESSION_PROBE_TIMEOUT_MS = 1_000;
 
 export type { FullDatPreviewHandler } from "@/functions/dat/fullDatPreview";

@@ -129,3 +129,54 @@ test("分割受信したJIS指示列とBOMで途中表示から全文変換へ�
     assert.equal(decoder.detectedEncoding, encoding);
   }
 });
+
+/** Androidの厳密なUTF-8判定と旧来文字コードへの切り替えを模擬する。 */
+function createAndroidUtf8Fixture(onDecode = () => {}) {
+  return loadProjectModule(new URL("./fetchText.ts", import.meta.url), {
+    "expo/fetch": {},
+    "expo-modules-core": {
+      requireOptionalNativeModule: () => ({
+        decodeDatChunk(bytes, encoding, forceLegacy, firstChunk) {
+          onDecode();
+          assert.equal(encoding, "Shift_JIS");
+          assert.equal(forceLegacy, false);
+          assert.equal(firstChunk, false);
+          try {
+            return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), utf8: true };
+          } catch {
+            return { text: "旧来文字コード", utf8: false };
+          }
+        },
+      }),
+    },
+    "iconv-lite": iconv,
+    "react-native": { Platform: { OS: "android" } },
+  });
+}
+
+test("Androidの長い明示UTF-8はBOMを一つだけ取り、不正列はBufferの置換規則を維持する", () => {
+  let calls = 0;
+  const android = createAndroidUtf8Fixture(() => calls++);
+  const body = "本文😀".repeat(1024);
+  const bom = Buffer.from(`\uFEFF\uFEFF${body}`);
+  assert.equal(android.decodeBoardText(bom, "auto").text, `\uFEFF${body}`);
+  const invalid = Buffer.concat([Buffer.from(body), Buffer.from([0xff, 0x80])]);
+  assert.equal(android.decodeBoardText(invalid, "UTF-8").text, invalid.toString("utf8"));
+  assert.equal(calls, 2);
+});
+
+test("AndroidのUTF-8差分変換は途中行のBOMと不正列を含めて全文変換と一致する", () => {
+  const android = createAndroidUtf8Fixture();
+  const line = Buffer.from(`\uFEFF${"😀本文".repeat(500)}\n`);
+  const invalid = Buffer.concat([line.subarray(0, -1), Buffer.from([0xfe, 0x0a])]);
+  const bytes = Buffer.concat([line, line, invalid]);
+  const decoder = android.createDatTextDecoder("UTF-8");
+  let offset = 0;
+  for (const part of [line, line, invalid]) {
+    decoder.append(part.subarray(0, 2));
+    decoder.append(part.subarray(2));
+    offset += part.length;
+    assert.equal(decoder.decodeTo(offset), android.decodeBoardText(bytes.subarray(0, offset), "UTF-8").text);
+  }
+  assert.equal(decoder.detectedEncoding, "UTF-8");
+});

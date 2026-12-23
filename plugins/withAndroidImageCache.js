@@ -9,10 +9,11 @@ const {
   verifyNativeMediaCachePolicy,
   configureAndroidImageCacheGlideModule,
 } = require("./androidImageCacheSources");
+const { prepareAndroidVideoHttpPolicy } = require("./androidVideoHttpPolicy");
 const { policy } = require("./mediaCachePolicy");
 
 /**
- * prebuild時にSDK標準モジュールを設定する。expo-imageはpackage.jsonでソースビルドを指定する。
+ * prebuild時にSDK標準モジュールを設定する。expo-imageとexpo-videoはpackage.jsonでソースビルドを指定する。
  * @param {import("@expo/config-plugins").ExpoConfig} config Expoアプリ設定。
  * @returns {import("@expo/config-plugins").ExpoConfig} Android用modを追加した設定。
  */
@@ -31,7 +32,11 @@ function withAndroidImageCache(config) {
         path.join(androidRoot, "app", "src", "main", "java", ...packageName.split("."), "OleImageCacheGlideModule.kt"),
         { force: true },
       );
-      await rm(path.join(androidRoot, "ole-image-cache"), { recursive: true, force: true });
+      await Promise.all(
+        ["ole-image-cache", "ole-video"].map((name) =>
+          rm(path.join(androidRoot, name), { recursive: true, force: true }),
+        ),
+      );
       const imagePackage = require.resolve("expo-image/package.json", { paths: [modConfig.modRequest.projectRoot] });
       const modulePath = path.join(
         path.dirname(imagePackage),
@@ -45,6 +50,7 @@ function withAndroidImageCache(config) {
       );
       const outputDirectory = path.join(androidRoot, "ole-image-cache");
       await Promise.all([
+        prepareAndroidVideoHttpPolicy(modConfig.modRequest.projectRoot, androidRoot),
         prepareAndroidImageCacheSources(modulePath, outputDirectory),
         prepareAndroidImageRenderingSources(path.dirname(modulePath), outputDirectory),
       ]);

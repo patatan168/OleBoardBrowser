@@ -1,10 +1,10 @@
 /** Webなど、アプリが画像ファイルを直接管理しない環境向けのキャッシュ操作。 */
 import { Image } from "expo-image";
+import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
-
 import { clearMediaPreviewFailures } from "@/functions/media/mediaPreviewFailureMemory";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
-
+export const checksPreviewSizeOnDownload = false;
 export type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
 
 /** 元の取得先とリクエスト設定を表示用の画像ソースとして返す。 */
@@ -42,8 +42,9 @@ export async function getMediaPreviewCacheInfo(): Promise<MediaPreviewCacheInfo>
 }
 
 /** 画像の再表示に備え、expo-imageのメモリキャッシュを解放する。 */
-export async function repairMediaPreviewCache(_url: string) {
+export async function repairMediaPreviewCache(_url: string, _policy?: MediaImageSizePolicy) {
   await Image.clearMemoryCache().catch(() => false);
+  return true;
 }
 
 /** 旧API互換で、指定画像の再取得準備を行う。 */

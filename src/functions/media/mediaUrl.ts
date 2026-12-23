@@ -23,8 +23,7 @@ const DIRECT_IMAGE_PATH_PATTERN = /^https?:\/\/([a-z0-9.-]+)(?::[0-9]+)?(\/[a-z0
 const YOUTUBE_MEDIA_HOST_PATTERN = /^(?:www\.)?(?:(?:m\.)?youtube\.com|youtu\.be)$/i;
 const IMGUR_ALBUM_PATH_PATTERN = /^\/a\/([a-z0-9]{5,20})(?:\.[a-z0-9]{3,4})?\/?$/i;
 const NEGATED_GORE_PATTERN = /グロ(?:くない|じゃない|ではない)/g;
-const NEGATIVE_MEDIA_PATTERN =
-  /グロ(?!ーバル)|死ね|閲覧注意|見るな|見ない(?:方|ほう)がいい|開くな|死体|蓮コラ|スカトロ|ブラクラ/i;
+const GORE_WARNING_PATTERN = /グロ(?!ーバル)/;
 
 export type MediaLink = {
   url: string;
@@ -395,7 +394,22 @@ export function summarizeMediaLinksFromRanges(body: string, ranges: readonly num
  * @returns グロなどの注意語を含む場合はtrue。
  */
 export function hasNegativeMediaWarning(body: string) {
-  return NEGATIVE_MEDIA_PATTERN.test(body.replace(NEGATED_GORE_PATTERN, ""));
+  // 固定語は文字列検索で判定し、否定形と「グローバル」の除外だけを正規表現に任せる。
+  const hasGoreWord = body.includes("グロ");
+  const text = hasGoreWord ? body.replace(NEGATED_GORE_PATTERN, "") : body;
+  if (hasGoreWord && GORE_WARNING_PATTERN.test(text)) return true;
+  return (
+    text.includes("死ね") ||
+    text.includes("閲覧注意") ||
+    text.includes("見るな") ||
+    text.includes("見ない方がいい") ||
+    text.includes("見ないほうがいい") ||
+    text.includes("開くな") ||
+    text.includes("死体") ||
+    text.includes("蓮コラ") ||
+    text.includes("スカトロ") ||
+    text.includes("ブラクラ")
+  );
 }
 
 /**
@@ -407,7 +421,8 @@ export function hasNegativeMediaWarning(body: string) {
 export function countNegativeMediaWarnings(items: readonly typeParseDat[]) {
   const counts = new Map<number, number>();
   for (const item of items) {
-    for (const target of item.negativeWarningTargets ?? []) {
+    if (!item.negativeWarningTargets) continue;
+    for (const target of item.negativeWarningTargets) {
       counts.set(target, (counts.get(target) ?? 0) + 1);
     }
   }

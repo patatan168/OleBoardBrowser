@@ -160,19 +160,29 @@ export function fetchStreamingResource(
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+/** BOM除去後のUTF-8を復号する。途中行の先頭にあるU+FEFFは本文として残す。 */
+function decodeUtf8Body(body: Uint8Array): string {
+  // BOMは既に1つ除去済み。不正列だけは従来のBufferの置換規則で復号する。
+  if (legacyTextDecoder?.decodeDatChunk && body.byteLength >= 4096) {
+    const decoded = legacyTextDecoder.decodeDatChunk(body, "Shift_JIS", false, false);
+    if (decoded.utf8) return decoded.text;
+  }
+  if (Platform.OS === "web") {
+    try {
+      return strictUtf8.decode(body);
+    } catch {
+      // 明示UTF-8の不正列には従来のBufferの置換規則を使う。
+    }
+  }
+  return Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString("utf8");
+}
+
 /** 本文と判定した文字コードを一緒に返し、板設定やDAT差分のための再走査を省く。 */
 export function decodeBoardText(bytes: Uint8Array, hint: EncodingHint): { text: string; encoding: BoardEncoding } {
   const hasBom = hasUtf8Bom(bytes);
   if (hasBom || hint === "UTF-8") {
     const body = hasBom ? bytes.subarray(3) : bytes;
-    if (Platform.OS === "web") {
-      try {
-        return { text: strictUtf8.decode(body), encoding: "UTF-8" };
-      } catch {
-        // 明示UTF-8の不正列には従来のBufferの置換規則を使う。
-      }
-    }
-    return { text: Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString("utf8"), encoding: "UTF-8" };
+    return { text: decodeUtf8Body(body), encoding: "UTF-8" };
   }
   if (hint === "ISO-2022-JP" || (hint === "auto" && hasJisDesignation(bytes)))
     return { text: decodeIso2022Jp(bytes), encoding: "ISO-2022-JP" };
@@ -221,8 +231,14 @@ export function decodeTextBuffer(value: ArrayBuffer | Uint8Array, hint: Encoding
   return decodeBoardText(bytes, hint).text;
 }
 
-/** 対応するAndroidモジュールがある場合だけ、Shift_JIS DAT応答の差分デコーダーを作る。 */
+/** 対応するAndroidモジュールがある場合だけ、DAT応答の差分デコーダーを作る。 */
 export function createDatTextDecoder(hint: EncodingHint): DatTextDecoder | null {
+  if (hint === "UTF-8" && legacyTextDecoder?.decodeDatChunk) {
+    return new DatTextDecoder((bytes, _forceLegacy, firstChunk) => ({
+      text: decodeUtf8Body(firstChunk && hasUtf8Bom(bytes) ? bytes.subarray(3) : bytes),
+      utf8: true,
+    }));
+  }
   // EUC-JPの不正な3バイト列はLFをまたいで置換される場合があり、全文変換を維持する。
   if (hint !== "Shift_JIS" && hint !== "auto") return null;
   const decodeChunk = legacyTextDecoder?.decodeDatChunk;
@@ -231,6 +247,7 @@ export function createDatTextDecoder(hint: EncodingHint): DatTextDecoder | null 
     (bytes, forceLegacy, firstChunk) =>
       decodeChunk(bytes, "Shift_JIS", hint === "Shift_JIS" || forceLegacy, firstChunk),
     (bytes) => decodeBoardText(bytes, hint),
+    hint === "auto",
   );
 }
 

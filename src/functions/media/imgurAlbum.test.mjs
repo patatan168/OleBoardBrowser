@@ -1,7 +1,10 @@
 /** アルバム全件の抽出と、プレビューとの取得共有を検証する。 */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import * as httpFailure from "./mediaHttpFailure.ts";
+import * as memory from "./mediaPreviewFailureMemory.ts";
 import { classifyMediaUrl } from "./mediaUrl.ts";
 
 const albumUrl = "https://imgur.com/a/abcde";
@@ -16,7 +19,11 @@ const load = (
 ) =>
   loadTypeScriptModule(
     new URL("./imgurAlbum.ts", import.meta.url),
-    { "react-native": { Platform: { OS: os } } },
+    {
+      "@/functions/media/mediaHttpFailure": httpFailure,
+      "@/functions/media/mediaPreviewFailureMemory": memory,
+      "react-native": { Platform: { OS: os } },
+    },
     { URL, fetch },
   );
 
@@ -189,4 +196,40 @@ test("本文一覧がある場合はOG動画で置き換えず、空の一覧や
   );
   assert.equal(api.extractImgurAlbumMedia(html, "other").length, 0);
   assert.equal(api.extractImgurAlbumMedia(`${htmlFor([])}${video}`, "abcde").length, 0);
+});
+
+test("アルバムの404・410・503では再送せず、一時的な失敗で記録を上書きしない", async () => {
+  for (const status of [404, 410, 503]) {
+    let calls = 0;
+    const api = load(async () => {
+      calls++;
+      return new Response(null, { status, headers: { "Retry-After": "0" } });
+    });
+    assert.equal(await api.loadImgurAlbumPreviewUrl(albumUrl), null);
+    assert.equal(calls, 1);
+    memory.rememberMediaPreviewFailure(albumUrl);
+    assert.equal(memory.isMediaAutoRetryBlocked(albumUrl), true);
+    memory.forgetMediaPreviewFailure(albumUrl);
+    assert.equal(memory.hasMediaPreviewFailure(albumUrl), false);
+  }
+});
+
+test("Imgurの429はRetry-Afterを待たずに再取得し、2回目の応答が失敗しても3回目を送らない", async () => {
+  for (const next of [200, 429, 502]) {
+    const requests = [];
+    const api = load(async (_url, options) => {
+      requests.push(options.cache);
+      if (requests.length === 1 || next === 429)
+        return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+      return new Response(htmlFor([{ url: urls[0] }]), { status: next });
+    });
+    const [preview, items] = await Promise.all([
+      api.loadImgurAlbumPreviewUrl(albumUrl),
+      api.loadImgurAlbumMedia(albumUrl),
+    ]);
+    assert.deepEqual(requests, [undefined, "reload"]);
+    assert.equal(preview, next === 200 ? urls[0] : null);
+    assert.equal(items.length, next === 200 ? 1 : 0);
+    memory.forgetMediaPreviewFailure(albumUrl);
+  }
 });

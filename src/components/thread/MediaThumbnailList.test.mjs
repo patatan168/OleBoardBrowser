@@ -6,8 +6,10 @@ import ts from "typescript";
 import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as contrastColors from "../../constants/contrastColors.ts";
+import * as mediaHttpFailure from "../../functions/media/mediaHttpFailure.ts";
 import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
 import { countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
+import { ThreadPreviewRequests } from "../media/ThreadPreviewRequests.ts";
 
 const image = (url) => ({ url, previewUrl: url, type: "image", previewType: "image", openInApp: true });
 const album = { ...image("album"), openInApp: false, previewResolver: "imgurAlbum" };
@@ -16,7 +18,7 @@ const album = { ...image("album"), openInApp: false, previewResolver: "imgurAlbu
 function MediaPreview() {}
 
 /** 外部Hook・端末Viewだけを置換し、サムネイルのイベント処理をそのまま実行する。 */
-function fixture(props, refreshHook) {
+function fixture(props, refreshHook, requests = null) {
   const url = new URL("./MediaThumbnailList.tsx", import.meta.url);
   const source = ts.createSourceFile(
     url.pathname,
@@ -63,7 +65,7 @@ function fixture(props, refreshHook) {
       memo: (component) => component,
       useMemo: (fn) => fn(),
       useCallback: (fn) => fn,
-      useContext: () => null,
+      useContext: (key) => (key === "ThreadPreviewRequestsContext" ? requests : null),
       useEffect: () => {},
       useLayoutEffect: () => {},
       useRef: (current) => (hooks[hookIndex++] ??= { current }),
@@ -95,6 +97,9 @@ function fixture(props, refreshHook) {
     },
     "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
     "@/functions/media/mediaSettings": { getThumbnailWidth: () => 120, getMediaImageSizePolicy: () => ({}) },
+    "@/functions/media/mediaPreviewFailureMemory": {
+      hasMediaPreviewFailure: (url) => props.failures?.has(url) ?? false,
+    },
     "@/functions/media/mediaRequestUrl": { getMediaRequestUrl: (url) => url },
     "@/functions/media/videoThumbnailMemory": {
       hasVideoThumbnailCache: (url) => {
@@ -106,10 +111,10 @@ function fixture(props, refreshHook) {
     "@/functions/media/mediaViewerActivity": { useMediaViewerActive: () => false },
     "@/components/media/MediaPreviewCacheProvider": { useCachedMediaPreviewUrls: () => props.cached ?? new Set() },
     "@/components/media/MediaPreviewPressable": { MediaPreviewPressable: "Pressable" },
-    "@/components/media/MediaThumbnailPreview": { MediaPreview },
+    "@/components/media/MediaThumbnailPreview": { MediaPreview, FailedMediaPreview: "FailedMediaPreview" },
     "@/components/media/useMediaBatchDownload": { useMediaBatchDownload: () => ({}) },
     "@/components/media/useMediaThumbnailRefresh": {
-      useMediaThumbnailRefresh: refreshHook ?? (() => ({ refreshByUrl: new Map() })),
+      useMediaThumbnailRefresh: refreshHook ?? (() => ({ refreshByUrl: new Map(), requestPreview() {} })),
     },
     "@/components/media/useMediaViewerSelection": {
       useMediaViewerSelection: () => ({
@@ -341,8 +346,10 @@ test("失敗画像の長押し再取得中に回線が未確定になっても�
   const { useMediaThumbnailRefresh } = loadTypeScriptModule(
     new URL("../media/useMediaThumbnailRefresh.ts", import.meta.url),
     {
-      react: { ...ui.react, useLayoutEffect: ui.react.useEffect },
+      react: { ...ui.react, useLayoutEffect: ui.react.useEffect, useSyncExternalStore: (_, read) => read() },
+      "./ThreadPreviewRequests": { ThreadPreviewRequests },
       "@/functions/media/imgurAlbum": {},
+      "@/functions/media/mediaHttpFailure": mediaHttpFailure,
       "@/functions/media/mediaImageSizeProbe": { assertMediaImageSizeAllowed: async () => {} },
       "@/functions/media/mediaPreviewCache": { repairMediaPreviewCache: () => repair.promise },
       "@/functions/media/mediaPreviewFailureMemory": { forgetMediaPreviewFailure: () => {} },
@@ -351,7 +358,8 @@ test("失敗画像の長押し再取得中に回線が未確定になっても�
   );
   const renderRefresh = (args) => useMediaThumbnailRefresh(...args);
   const failed = image("failed");
-  const f = fixture({ mediaLinks: [failed, image("other")] }, (...args) => ui.render(renderRefresh, args));
+  const requests = new ThreadPreviewRequests();
+  const f = fixture({ mediaLinks: [failed, image("other")] }, (...args) => ui.render(renderRefresh, args), requests);
   f.card(0).onLongPress({ stopPropagation() {} });
   await new Promise(setImmediate);
   f.render({ deferPreviews: true });
@@ -362,12 +370,61 @@ test("失敗画像の長押し再取得中に回線が未確定になっても�
   );
   assert.equal(f.card(1).accessibilityLabel, "imageのサムネイルを取得");
 
-  // 修復失敗後に通常読み込みへ切り替わっても、表示完了前に保留へ戻さない。
+  // 背面で本文キャッシュが解放され、復帰時にレスの配列とセルが両方作り直される。
+  const remount = (store) => {
+    const next = componentFixture();
+    return fixture(
+      { mediaLinks: [image("failed"), image("other")], deferPreviews: true },
+      (...args) => next.render(renderRefresh, args),
+      store,
+    );
+  };
+  const restored = remount(requests);
+  assert.equal(restored.card(0).accessibilityState.busy, true);
+  assert.equal(restored.card(0).accessibilityLabel, "imageを開く");
+  assert.equal(restored.card(1).accessibilityLabel, "imageのサムネイルを取得");
+  assert.equal(remount(new ThreadPreviewRequests()).activePreviews().length, 0);
+
+  // 修復失敗時は再マウントせず、携帯回線保留にも戻さない。
   repair.reject(new Error("offline"));
   await new Promise(setImmediate);
   f.render({ deferPreviews: true });
   assert.equal(f.card(0).accessibilityState.busy, false);
-  assert.equal(f.activePreviews()[0].props.refreshVersion, 1);
+  assert.equal(f.activePreviews()[0].props.refreshVersion, 0);
+  restored.render();
+  assert.equal(restored.card(0).accessibilityState.busy, false);
+  assert.equal(restored.activePreviews()[0].props.refreshVersion, 0);
+  assert.equal(remount(requests).activePreviews().length, 1);
   f.render({ deferPreviews: false });
   assert.equal(f.activePreviews().length, 2);
+});
+
+test("携帯回線に変わっても失敗済み画像は失敗表示を保ち、明示操作まで先読みしない", () => {
+  const ready = image("ready");
+  const failed = { ...image("failed"), previewUrl: "preview" };
+  const retries = [];
+  const f = fixture(
+    {
+      mediaLinks: [ready, failed, image("new"), album],
+      cached: new Set(["ready"]),
+      failures: new Set(["preview", "album"]),
+      deferPreviews: true,
+    },
+    () => ({
+      refreshByUrl: new Map(),
+      refreshThumbnail: (media) => retries.push(media.url),
+    }),
+  );
+  assert.deepEqual(Array.from(f.press(0).mediaItems), [ready]);
+  assert.deepEqual(
+    f.activePreviews().map((node) => node.props.media),
+    [ready],
+  );
+  assert.equal(f.card(1).children[0].type, "FailedMediaPreview");
+  assert.equal(f.card(3).children[0].type, "FailedMediaPreview");
+  assert.equal(f.card(2).accessibilityLabel, "imageのサムネイルを取得");
+  assert.deepEqual(retries, []);
+  f.press(1);
+  f.card(3).onLongPress({ stopPropagation() {} });
+  assert.deepEqual(retries, ["failed", "album"]);
 });

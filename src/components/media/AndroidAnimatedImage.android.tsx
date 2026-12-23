@@ -8,6 +8,8 @@ import {
   getCachedAnimatedImageOriginalFileUri,
 } from "@/functions/media/animatedImageOriginalDiskCache";
 import { getAnimatedImagePlaceholderSource } from "@/functions/media/animatedImageThumbnail";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
+import { rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
 import type { AndroidAnimatedImageProps } from "./AndroidAnimatedImage.types";
 
@@ -69,9 +71,11 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
     if (cachedSourceUri) {
       setCacheTargetState({ resolved: true, uri: null, url });
       if (format === "gif") {
-        void getAnimatedImagePlaceholderSource(url).then((source) => {
-          if (active) setPlaceholderState({ source, url });
-        });
+        void getAnimatedImagePlaceholderSource(url)
+          .catch(() => null)
+          .then((source) => {
+            if (active) setPlaceholderState({ source, url });
+          });
       }
       return () => {
         active = false;
@@ -93,11 +97,20 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
     const streamStartTimer = setTimeout(() => {
       if (active) setStreamStartedUrl(url);
     }, THUMBNAIL_HEAD_START_MS);
-    void getAnimatedImagePlaceholderSource(url).then((source) => {
-      if (!active) return;
-      setPlaceholderState({ source, url });
-      setStreamStartedUrl(url);
-    });
+    void getAnimatedImagePlaceholderSource(url)
+      .then((source) => {
+        if (!active) return;
+        setPlaceholderState({ source, url });
+        setStreamStartedUrl(url);
+      })
+      .catch((reason) => {
+        if (!active) return;
+        clearTimeout(streamStartTimer);
+        if (shouldStopMediaAutoRetry(reason)) {
+          rememberMediaPreviewFailure(url, true);
+          onErrorRef.current?.();
+        } else setStreamStartedUrl(url);
+      });
     return () => {
       active = false;
       clearTimeout(streamStartTimer);
@@ -124,7 +137,10 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
         autoplay={autoplay}
         cacheUri={cacheTarget}
         mediaType={format}
-        onError={() => onErrorRef.current?.()}
+        onError={({ nativeEvent }) => {
+          if (shouldStopMediaAutoRetry(nativeEvent)) rememberMediaPreviewFailure(url, true);
+          onErrorRef.current?.();
+        }}
         onLoad={() => setRevealedUrl(url)}
         remoteUri={cachedSourceUri || (cacheTargetResolved && streamStartedUrl === url) ? remoteUri : null}
         sourceUri={cachedSourceUri}

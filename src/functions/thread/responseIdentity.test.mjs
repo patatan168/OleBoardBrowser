@@ -207,3 +207,12 @@ test("名無しの省略は設定ONかつ板の名無し名が既知の場合だ
   );
   assert.equal(getResponseDisplayName(createResponse(4, ""), true, null), "名無しさん");
 });
+
+test("同日のIDを再利用しても日付の接頭辞が同じ別日や先頭空白を取り違えない", () => {
+  const dates = ["", " 2026/1/1 10:00", "2026/1/1 11:00", "2026/1/10 12:00", "2026/1/10\t13:00", "2026/1/1"];
+  const rows = dates.map((date, i) => ({ ...createResponse(i + 1, "名前"), date, id: "a" }));
+  const result = createResponseIdentityIndex(rows, null);
+  for (const row of rows) {
+    assert.equal(result.idOccurrences.get(row.index).key, getResponseIdKey(row.date, row.id));
+  }
+});

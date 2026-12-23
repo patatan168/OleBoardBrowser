@@ -14,6 +14,7 @@ export type ResponseDisplayCacheEntry = ResponseDisplay & {
 
 /** 再マウント時に本文派生値をまとめて再利用する、表示設定付きのレス基礎モデル。 */
 export type ResponseRenderModelCacheEntry = {
+  targetLimit: number;
   asciiArtEnabled: boolean;
   longResponseCollapsed: boolean;
   bodyFontSize: number;

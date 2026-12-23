@@ -8,11 +8,12 @@ const coldUrl = "https://example.test/cold.mp4";
 const savedUrl = "https://example.test/saved.mp4";
 
 /** OSとタイマーを置き換え、実際の表示コンポーネントと共有キャッシュを呼び出す。 */
-function createFixture(readSavedImage) {
+function createFixture(readSavedImage, nextDecode) {
   const effects = [];
   const timers = [];
   const decoderStarts = [];
   const diskReads = [];
+  const listeners = new Set();
   const decode = Promise.withResolvers();
   const jsx = (type, props) => ({ type, props });
   let currentStates;
@@ -33,8 +34,16 @@ function createFixture(readSavedImage) {
       "expo-image": { Image: "Image" },
       "expo-video": {
         createVideoPlayer(source) {
+          const result = decoderStarts.length === 0 ? decode : (nextDecode ?? decode);
           decoderStarts.push(source);
-          return { generateThumbnailsAsync: () => decode.promise, release() {} };
+          return {
+            addListener(_, handle) {
+              listeners.add(handle);
+              return { remove: () => listeners.delete(handle) };
+            },
+            generateThumbnailsAsync: () => result.promise,
+            release() {},
+          };
         },
       },
       react: {
@@ -77,7 +86,7 @@ function createFixture(readSavedImage) {
     };
   }
 
-  return { mount, timers, decoderStarts, diskReads, decode, invalidate: memory.invalidateVideoThumbnail };
+  return { listeners, mount, timers, decoderStarts, diskReads, decode, invalidate: memory.invalidateVideoThumbnail };
 }
 
 test("生成中の動画があっても保存済みJPEGを待機なしで表示へ渡し、重複する読み込みを共有する", async () => {
@@ -142,4 +151,73 @@ test("無効化後のプレビューが、まだ使用中の旧ジョブを再�
   assert.equal(releases, 1);
   old.unmount();
   next.unmount();
+});
+
+test("動画が410を返したら一覧の再表示でデコーダーを起動しない", async () => {
+  const fixture = createFixture();
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  fixture.decode.reject(new Error("Response code: 410"));
+  await setImmediate();
+  first.unmount();
+  fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift()?.run();
+  await setImmediate();
+  assert.deepEqual(fixture.decoderStarts, [coldUrl]);
+});
+
+test("動画再生側の503で生成待ちを終了し、遅れて届いた画像を解放する", async () => {
+  const fixture = createFixture();
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  assert.equal(fixture.listeners.size, 1);
+  for (const listener of fixture.listeners) listener({ error: { message: "Source error Response code: 503" } });
+  await setImmediate();
+  assert.equal(first.states.at(-1), true);
+  assert.equal(fixture.listeners.size, 0);
+  let released = 0;
+  fixture.decode.resolve([
+    {
+      release() {
+        released++;
+      },
+    },
+  ]);
+  await setImmediate();
+  assert.equal(released, 1);
+});
+
+test("再表示後に旧プレイヤーから届いた503で新しい取得を止めない", async () => {
+  const next = Promise.withResolvers();
+  const fixture = createFixture(undefined, next);
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  first.unmount();
+  const current = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  for (const listener of fixture.listeners) listener({ error: { message: "Response code: 503" } });
+  await setImmediate();
+  assert.deepEqual(fixture.decoderStarts, [coldUrl, coldUrl]);
+  const thumbnail = { release() {} };
+  next.resolve([thumbnail]);
+  let released = 0;
+  fixture.decode.resolve([
+    {
+      release() {
+        released++;
+      },
+    },
+  ]);
+  await setImmediate();
+  assert.equal(current.states.at(-1).thumbnail, thumbnail);
+  assert.equal(released, 1);
+  current.unmount();
 });

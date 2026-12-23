@@ -5,6 +5,7 @@ import {
   getOrCreateResponseLayoutCacheKey,
   getOrCreateResponseLayoutKeySequence,
   getResponseLayoutMarker,
+  withResponseTreeLayout,
 } from "./responseLayoutCacheKey.ts";
 
 function sequenceInput(items) {
@@ -171,4 +172,25 @@ test("末尾追加では返信数、同じIDの出現数、既読線が変わっ
     getOrCreateResponseLayoutKeySequence(refreshed, { ...updated }, () => "unexpected"),
     refreshed,
   );
+});
+
+test("通常一覧から導出したキーも直接算出と一致し、ツリーの親・字下げ・再掲の違いを区別する", () => {
+  const normal = getOrCreateResponseLayoutCacheKey(base);
+  const child = { ...item, treeParent: 7, treeIndentLevel: 1 };
+  const variants = [
+    item,
+    child,
+    { ...child, treeParent: 8 },
+    { ...child, treeIndentLevel: 2 },
+    { ...child, treeRepost: { hash: "quote" } },
+    { ...child, treeRepost: { hash: "other" } },
+  ];
+  const derived = variants.map((row) => withResponseTreeLayout(normal, row));
+  assert.equal(derived[0], normal);
+  assert.equal(new Set(derived).size, variants.length);
+  assert.deepEqual(
+    derived,
+    variants.map((row) => getOrCreateResponseLayoutCacheKey({ ...base, item: row })),
+  );
+  assert.equal(getOrCreateResponseLayoutCacheKey(base), normal);
 });

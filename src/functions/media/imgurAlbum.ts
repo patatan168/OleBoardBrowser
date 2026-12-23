@@ -1,5 +1,7 @@
 /** 公開アルバムの本文メディアを解決し、サムネイルとビューアーで取得結果を共有する。 */
 import { Platform } from "react-native";
+import { isManualRetryStatus } from "@/functions/media/mediaHttpFailure";
+import { rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import type { MediaLink } from "./mediaUrl";
 
 const IMGUR_IMAGE_EXTENSION_PATTERN = /\.(?:avif|gif|jpe?g|png|webp)$/i;
@@ -169,12 +171,16 @@ async function loadImgurAlbum(albumUrl: string): Promise<AlbumData> {
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(canonicalAlbumUrl)}` : canonicalAlbumUrl;
   const albumId = canonicalAlbumUrl.split("/").at(-1);
   /** 一時的な通信失敗を空の取得結果にし、再取得時はHTTPキャッシュを迂回する。 */
-  const fetchOnce = async (retry: boolean): Promise<AlbumData> => {
+  const fetchOnce = async (retry: boolean): Promise<AlbumData | null> => {
     try {
       const response = await fetch(requestUrl, {
         headers: { Accept: "text/html" },
         cache: retry ? "reload" : undefined,
       });
+      if (isManualRetryStatus(response.status)) {
+        rememberMediaPreviewFailure(albumUrl, true);
+        return null;
+      }
       if (!response.ok) return empty;
       const html = await response.text();
       const mediaItems = extractImgurAlbumMedia(html, albumId);
@@ -185,9 +191,11 @@ async function loadImgurAlbum(albumUrl: string): Promise<AlbumData> {
       return empty;
     }
   };
-  const request = fetchOnce(false).then((first) =>
-    first.previewUrl || first.mediaItems.length > 0 ? first : fetchOnce(true),
-  );
+  const request = fetchOnce(false).then(async (first) => {
+    if (!first) return empty;
+    if (first.previewUrl || first.mediaItems.length > 0) return first;
+    return (await fetchOnce(true)) ?? empty;
+  });
   rememberPreview(canonicalAlbumUrl, request);
   void request.then(({ mediaItems }) => {
     if (mediaItems.length === 0 && previewPromiseCache.get(canonicalAlbumUrl) === request) {

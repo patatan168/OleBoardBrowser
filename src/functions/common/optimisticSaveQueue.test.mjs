@@ -118,3 +118,17 @@ test("保存関数の同期例外も復元し、次の操作を妨げない", as
   await queue.waitForPending();
   assert.equal(queue.getCurrent(), "saved");
 });
+
+test("置換前に開始した保存が遅れて成功しても、次の失敗時には置換値へ戻す", async () => {
+  const { queue, writes } = setup();
+  const old = queue.update("old");
+  await Promise.resolve();
+  queue.replace("restored");
+  writes[0].resolve();
+  await old;
+  const next = assert.rejects(queue.update("next"));
+  await Promise.resolve();
+  writes[1].reject(new Error("失敗"));
+  await next;
+  assert.equal(queue.getCurrent(), "restored");
+});

@@ -54,9 +54,9 @@ buildscript { }
   assert.equal(removeLegacyGlideConfiguration(cleaned), cleaned);
 });
 
-test("SDKのビルド済みAARへ戻らないよう、画像モジュールだけをソースビルドにする", async () => {
+test("SDKのビルド済みAARへ戻らないよう、画像・動画モジュールをソースビルドにする", async () => {
   const config = JSON.parse(await readFile(new URL("../app.json", import.meta.url), "utf8"));
   const packages = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(config.expo.plugins.includes("./plugins/withAndroidImageCache"));
-  assert.deepEqual(packages.expo.autolinking.android.buildFromSource, ["expo-image"]);
+  assert.deepEqual(packages.expo.autolinking.android.buildFromSource, ["expo-image", "expo-video"]);
 });

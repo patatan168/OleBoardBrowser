@@ -261,6 +261,7 @@ const ThreadVirtualizedListInner = <T,>(
   const rangeFrameRef = useRef<number | null>(null);
   const {
     begin: beginInitialLoad,
+    checkCommittedStart,
     contentReadyCacheKeysRef,
     loadedRef: initialLoadNotifiedRef,
     setRequiredRange: setInitialRequiredRange,
@@ -1893,6 +1894,7 @@ const ThreadVirtualizedListInner = <T,>(
   /** 初回可視範囲の外寸と、スクロール補正が未反映かを返す。 */
   const readInitialLayout = useCallback(
     (range: VirtualizedRenderRange) => ({
+      atStart: range.start === 0 && getLogicalOffset() === 0,
       revision: measuredLayoutRevisionRef.current,
       observed: modelRef.current.isRangeLayoutObserved(range.start, range.end),
       correctionPending:
@@ -1900,7 +1902,7 @@ const ThreadVirtualizedListInner = <T,>(
         pendingBoundaryLayoutsRef.current.size > 0 ||
         pendingItemContentCorrectionRef.current !== null,
     }),
-    [],
+    [getLogicalOffset],
   );
 
   /** viewportと初期データが別commitで届いても、初期位置の確定を一度だけ実行する。 */
@@ -2301,7 +2303,9 @@ const ThreadVirtualizedListInner = <T,>(
   }, [mediaPriorities, model, prioritizeTargetMedia, requiredEnd, requiredStart, setInitialRequiredRange]);
   // 初回はモデル生成と同じcommitから可視セルを優先し、先読みの実測で安定待ちを延長しない。
   const deferInitialOffscreenMount = !initialPositionTransitionsReady;
-  const prioritizeResponseMount = deferInitialOffscreenMount || (Platform.OS === "android" && !isModelTransition);
+  // ツリー切り替え時も表示先の可視行を先に配置し、画面外は通常のフレーム予算で追加する。
+  const prioritizeResponseMount =
+    deferInitialOffscreenMount || (Platform.OS === "android" && (!isModelTransition || isRetainedItemsResetTransition));
   // 高速フリックでは画面を追い越される前に、近くのセルを既存の予算内で先に配置する。
   const urgentPreparation =
     normalScrollPreparation &&
@@ -2550,6 +2554,7 @@ const ThreadVirtualizedListInner = <T,>(
     committedMeasurementRef.current = { model, revision: renderedMeasurementRevision };
     if (layoutCommitFrameRef.current === null && renderedMeasurementRevision === measuredLayoutRevisionRef.current) {
       pendingLayoutStartRef.current = Infinity;
+      if (!initialLoadNotifiedRef.current && model === modelRef.current) checkCommittedStart();
     }
     itemPositionTransitionSuppressionRef.current = false;
   });

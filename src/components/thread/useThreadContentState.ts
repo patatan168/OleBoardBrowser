@@ -59,7 +59,6 @@ export function useThreadContentState(
   const normalDisplayedDatCacheRef = useRef<{
     items: readonly TreeResponse[];
     source: readonly typeParseDat[];
-    treeMode: boolean;
   } | null>(null);
   const displayedDatRef = useRef<readonly TreeResponse[]>([]);
   const lazyPresentationCache = useMemo(() => getThreadPresentationLazyCache(url), [url]);

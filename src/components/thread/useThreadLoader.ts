@@ -11,6 +11,7 @@ import { getDatTitle } from "@/functions/dat/datTitle";
 import { type DatUpdate, type FullDatPreviewHandler, fetchDatUpdate } from "@/functions/dat/fetchDat";
 import { enrichParsedDatMetadataInBatches, parseDat, type typeParseDat } from "@/functions/dat/parseDat";
 import { parseDatNative } from "@/functions/dat/parseDatNative";
+import { yieldDatNativeControl } from "@/functions/dat/yieldDatNativeControl";
 import { resolveOwnPostHashes } from "@/functions/post/ownPostStorage";
 import { shouldRevealInitialScrollbar } from "@/functions/thread/initialScrollbarVisibility";
 import {
@@ -23,11 +24,14 @@ import {
 } from "@/functions/thread/threadCache";
 import {
   getParsedThreadDatMemory,
+  getParsedThreadDatPrefix,
   rememberParsedThreadDatMemory,
   reuseParsedThreadDatForUnchangedText,
 } from "@/functions/thread/threadDatMemoryCache";
+import { createThreadDatPreviewQueue } from "@/functions/thread/threadDatPreviewQueue";
 import { runThreadDatUpdateExclusive } from "@/functions/thread/threadDatUpdateCoordinator";
 import {
+  createCompleteDatPreview,
   createInitialDatPreview,
   createInlineInitialDatPreview,
   resolveInitialDatPreviewResponseCount,
@@ -111,6 +115,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
     initialCacheAbsent,
     initialDatRequest,
     initialResponseNumber,
+    initialReadBoundaryResponseNumber,
     initialHighlightQuery,
     setparsedDat,
     setDatTitleResolution,
@@ -192,17 +197,24 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
       /** native解析とJS fallbackを同じ前面優先の排他区間で実行する。 */
       const parseDisplayDat = (datText: string, startingIndex = 0, inline?: "preview" | "append") =>
         runDatParseScheduled("foreground", controller.signal, async (parseSignal) => {
-          const nativeResult = inline ? null : await parseDatNative(datText, startingIndex, parseSignal);
+          const includeExpensiveMetadata =
+            inline !== undefined || (previewQueue.published && previewPosts[0]?.anchorTargets !== undefined);
+          const nativeResult = inline
+            ? null
+            : await parseDatNative(datText, startingIndex, parseSignal, includeExpensiveMetadata);
           const posts =
             nativeResult?.posts ??
             (await parseDat(datText, startingIndex, {
-              includeExpensiveMetadata: inline === "append",
+              includeExpensiveMetadata,
               includeInitialLayoutHints: true,
               signal: parseSignal,
               yieldEveryResponses: FOREGROUND_JS_PARSE_YIELD_RESPONSE_COUNT,
             }));
           return { nativeResult, posts };
         });
+      // 小さな追記は安価も同時に確定し、補完後の再描画を省く。全文受信と差分受信で共通。
+      const canParseInlineAppend = (text: string) =>
+        (preserveVisiblePosts || Platform.OS === "android") && text.length <= INLINE_DAT_APPEND_MAX_LENGTH;
       /** 同一DATと先行解析済みの完全な行を再利用し、未解析の末尾だけを復元する。 */
       const parseFullDat = async (datText: string, directlyReusablePosts?: typeParseDat[] | null) => {
         const remembered = directlyReusablePosts ?? getParsedThreadDatMemory(url, datText);
@@ -215,6 +227,23 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           });
           return remembered;
         }
+        // 一括受信・アーカイブでは途中通知がない。完全な先頭行だけを先行表示し、残りの解析と描画を重ねる。
+        if (
+          Platform.OS === "android" &&
+          (initialCacheAbsent || offlineDatText !== undefined) &&
+          !preserveVisiblePosts &&
+          !loadedCache &&
+          !previewQueue.started &&
+          initialResponseNumber === undefined &&
+          initialReadBoundaryResponseNumber === undefined &&
+          !initialHighlightQuery?.trim()
+        ) {
+          const first = createCompleteDatPreview(datText);
+          if (first) {
+            previewQueue.enqueue(first, "preview");
+            await previewQueue.drain();
+          }
+        }
         const startedAt = performance.now();
         const canReuseCachedPrefix =
           canAppendPartialUpdate &&
@@ -222,14 +251,21 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           cachedPosts.length > 0 &&
           cachedDatText.endsWith("\n") &&
           datText.startsWith(cachedDatText);
-        const prefixText = canReuseCachedPrefix ? cachedDatText : previewDatText;
-        const prefixPosts = canReuseCachedPrefix ? cachedPosts : previewPosts;
-        const canReusePrefix = prefixPosts.length > 0 && prefixText.endsWith("\n") && datText.startsWith(prefixText);
+        const memoryPrefix = !loadedCache && !previewPosts.length ? getParsedThreadDatPrefix(url, datText) : null;
+        const cachedPrefix = canReuseCachedPrefix ? { datText: cachedDatText, posts: cachedPosts } : memoryPrefix;
+        const prefixText = cachedPrefix?.datText ?? previewDatText;
+        const prefixPosts = cachedPrefix?.posts ?? previewPosts;
+        const canReusePrefix =
+          !!cachedPrefix || (prefixPosts.length > 0 && prefixText.endsWith("\n") && datText.startsWith(prefixText));
         const remainingText = canReusePrefix ? datText.slice(prefixText.length) : datText;
         const { nativeResult, posts: remainingPosts } =
           canReusePrefix && remainingText.length === 0
             ? { nativeResult: null, posts: [] }
-            : await parseDisplayDat(remainingText, canReusePrefix ? prefixPosts.length : 0);
+            : await parseDisplayDat(
+                remainingText,
+                canReusePrefix ? prefixPosts.length : 0,
+                cachedPrefix && canParseInlineAppend(remainingText) ? "append" : undefined,
+              );
         const posts = canReusePrefix
           ? remainingPosts.length === 0
             ? prefixPosts
@@ -243,8 +279,8 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           nativeParseDurationMs: nativeResult?.nativeParseDurationMs ?? null,
           requestId,
           responseCount: posts.length,
-          reusedPreviewResponseCount: canReusePrefix && !canReuseCachedPrefix ? prefixPosts.length : 0,
-          reusedCachedResponseCount: canReuseCachedPrefix ? prefixPosts.length : 0,
+          reusedPreviewResponseCount: canReusePrefix && !cachedPrefix ? prefixPosts.length : 0,
+          reusedCachedResponseCount: cachedPrefix?.posts.length ?? 0,
           reused: false,
         });
         return posts;
@@ -264,7 +300,12 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
               resolve(posts);
               return;
             }
-            void enrichParsedDatMetadataInBatches(posts, isCurrentRequest)
+            void enrichParsedDatMetadataInBatches(
+              posts,
+              isCurrentRequest,
+              yieldDatNativeControl,
+              preserveVisiblePosts ? parsedDatRef.current : undefined,
+            )
               .then((enrichedPosts) => {
                 if (!enrichedPosts || !isCurrentRequest()) {
                   resolve(posts);
@@ -273,6 +314,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
                 rememberParsedThreadDatMemory(url, datText, enrichedPosts);
                 setparsedDat((currentPosts) => {
                   if (!isCurrentRequest()) return currentPosts;
+                  if (currentPosts === posts) return enrichedPosts;
                   const isSameSequence =
                     currentPosts.length === posts.length &&
                     currentPosts.every(
@@ -342,25 +384,23 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
       let loadedCache: ThreadDatCache | null = null;
       let canAppendPartialUpdate = false;
       let updateRequest: ReturnType<typeof fetchDatUpdate> | null = null;
-      let previewEligibilityRequest: Promise<boolean> | null = null;
-      let previewParseQueue = Promise.resolve();
-      let latestQueuedPreviewLength = 0;
       let previewDatText = "";
       let previewPosts: typeParseDat[] = [];
       let earlyUpdateController: AbortController | null = null;
-      let fullDatPreviewEnabled = true;
-      let fullDatReceived = false;
-      let initialPreviewPublished = false;
       let yieldedForCachedRender = false;
+
+      /** キャッシュと受信中のDATで同じ閲覧位置の復元判定を使う。 */
+      const readPreviewPosition = () => {
+        const stored = storedReadPositionRef.current;
+        return stored?.url === url
+          ? stored.position
+          : waitForInitialThreadReadPosition(loadThreadReadPosition(url), isCurrentRequest);
+      };
 
       /** 保存DATの必要範囲だけを先に解析し、全文のブリッジ復元を待たず初期レスを描画する。 */
       const applyCachedDatInitialPreview = async (datText: string) => {
         if (preserveVisiblePosts || cachedPosts.length > 0 || initialHighlightQuery?.trim()) return;
-        const currentStoredPosition = storedReadPositionRef.current;
-        const storedPosition =
-          currentStoredPosition?.url === url
-            ? currentStoredPosition.position
-            : await waitForInitialThreadReadPosition(loadThreadReadPosition(url), isCurrentRequest);
+        const storedPosition = await readPreviewPosition();
         if (!isCurrentRequest() || storedPosition === THREAD_READ_POSITION_PENDING) return;
         const initialPreviewDatText = createInitialDatPreview(
           datText,
@@ -385,93 +425,66 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
         yieldedForCachedRender = true;
       };
 
-      /** 保存位置を確認し、受信済みレスの解析を受信順に予約する。 */
-      const queueFullDatPreview = (nextPreviewDatText: string, inline?: "preview") => {
-        latestQueuedPreviewLength = Math.max(latestQueuedPreviewLength, nextPreviewDatText.length);
-        previewParseQueue = previewParseQueue
-          .catch(() => undefined)
-          .then(async () => {
-            if (!fullDatPreviewEnabled || !isCurrentRequest() || cachedPosts.length > 0) return;
-            previewEligibilityRequest ??= (async () => {
-              const currentStoredPosition = storedReadPositionRef.current;
-              const storedPosition =
-                currentStoredPosition?.url === url
-                  ? currentStoredPosition.position
-                  : await waitForInitialThreadReadPosition(loadThreadReadPosition(url), isCurrentRequest);
-              return (
-                isCurrentRequest() &&
-                initialResponseNumber === undefined &&
-                !initialHighlightQuery?.trim() &&
-                storedPosition !== THREAD_READ_POSITION_PENDING &&
-                storedPosition === null
-              );
-            })();
-            if (!(await previewEligibilityRequest) || nextPreviewDatText.length <= previewDatText.length) return;
-            // 先頭を表示済みなら、待機中の区間を受信済みの最長区間か全文の解析へまとめる。
-            if (
-              Platform.OS === "android" &&
-              initialPreviewPublished &&
-              (fullDatReceived || nextPreviewDatText.length < latestQueuedPreviewLength)
-            ) {
-              return;
-            }
-
-            const startedAt = performance.now();
-            const canAppend =
-              previewPosts.length > 0 && previewDatText.length > 0 && nextPreviewDatText.startsWith(previewDatText);
-            const { nativeResult, posts: parsedPosts } = await parseDisplayDat(
-              canAppend ? nextPreviewDatText.slice(previewDatText.length) : nextPreviewDatText,
-              canAppend ? previewPosts.length : 0,
-              inline,
-            );
-            const posts = canAppend
-              ? [...previewPosts, ...parsedPosts]
-              : reuseUnchangedParsedPrefix(previewPosts, parsedPosts);
-            traceThreadLayout("dat-preview-parse-complete", {
-              durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-              native: nativeResult !== null,
-              responseCount: posts.length,
-            });
-            const currentPosts = parsedDatRef.current;
-            const currentOwnedByPreview =
-              currentPosts.length === 0 ||
-              (currentPosts.length <= previewPosts.length &&
-                currentPosts.every(
-                  (post, index) => post.index === previewPosts[index]?.index && post.hash === previewPosts[index]?.hash,
-                ));
-            if (
-              !fullDatPreviewEnabled ||
-              !isCurrentRequest() ||
-              posts.length === 0 ||
-              cachedPosts.length > 0 ||
-              !currentOwnedByPreview
-            )
-              return;
-            previewDatText = nextPreviewDatText;
-            previewPosts = posts;
-            // 初期位置の確定中に表示モデルを何度も更新せず、残りは全文反映まで解析だけ進める。
-            if (initialPreviewPublished) return;
-            initialPreviewPublished = true;
+      const canUsePreview = () => isCurrentRequest() && cachedPosts.length === 0;
+      const previewQueue = createThreadDatPreviewQueue({
+        coalesce: Platform.OS === "android",
+        isActive: canUsePreview,
+        canDisplay: async () =>
+          initialResponseNumber === undefined &&
+          !initialHighlightQuery?.trim() &&
+          (await readPreviewPosition()) === null,
+        parse: async (nextPreviewDatText, inline): Promise<boolean> => {
+          if (nextPreviewDatText.length <= previewDatText.length) return false;
+          const startedAt = performance.now();
+          const canAppend =
+            previewPosts.length > 0 && previewDatText.length > 0 && nextPreviewDatText.startsWith(previewDatText);
+          const { nativeResult, posts: parsedPosts } = await parseDisplayDat(
+            canAppend ? nextPreviewDatText.slice(previewDatText.length) : nextPreviewDatText,
+            canAppend ? previewPosts.length : 0,
+            inline,
+          );
+          const posts = canAppend
+            ? [...previewPosts, ...parsedPosts]
+            : reuseUnchangedParsedPrefix(previewPosts, parsedPosts);
+          traceThreadLayout("dat-preview-parse-complete", {
+            durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
+            native: nativeResult !== null,
+            responseCount: posts.length,
+          });
+          const currentPosts = parsedDatRef.current;
+          const currentOwnedByPreview =
+            currentPosts.length === 0 ||
+            (currentPosts.length <= previewPosts.length &&
+              currentPosts.every(
+                (post, index) => post.index === previewPosts[index]?.index && post.hash === previewPosts[index]?.hash,
+              ));
+          if (previewQueue.closed || !canUsePreview() || posts.length === 0 || !currentOwnedByPreview) return false;
+          previewDatText = nextPreviewDatText;
+          previewPosts = posts;
+          // 先頭だけを公開し、以降の解析結果は全文反映時に再利用する。
+          if (!previewQueue.published) {
             applyDatHeaderSettings(nextPreviewDatText);
             setparsedDat(posts);
             traceThreadLayout("dat-preview-posts-state-requested", { requestId, responseCount: posts.length });
-          });
-        void previewParseQueue.catch(() => undefined);
-      };
+          }
+          return true;
+        },
+      });
 
       /** 大きな先行通知が最初に届いても、Androidの初回表示には短い先頭部分から解析する。 */
       const applyFullDatPreview: FullDatPreviewHandler = (nextPreviewDatText) => {
-        if (!fullDatPreviewEnabled || preserveVisiblePosts || cachedPosts.length > 0) return;
-        if (Platform.OS === "android" && initialCacheAbsent === true && latestQueuedPreviewLength === 0) {
+        if (previewQueue.closed || preserveVisiblePosts || !canUsePreview()) return;
+        if (Platform.OS === "android" && initialCacheAbsent === true && !previewQueue.started) {
           const firstPreview = createInlineInitialDatPreview(nextPreviewDatText);
           if (firstPreview) {
-            queueFullDatPreview(firstPreview.datText, "preview");
-            // 長文の先頭本文が表示されるまで後続の途中解析を保留する。
-            if (firstPreview.shortened) return () => initialContentVisibleUrlRef.current === url;
-            if (firstPreview.datText === nextPreviewDatText) return;
+            previewQueue.enqueue(firstPreview.datText, "preview");
+            // 受信は止めず、先頭の描画後に後続の変換と解析を最新の境界へまとめる。
+            if (firstPreview.shortened || firstPreview.datText === nextPreviewDatText) {
+              return () => initialContentVisibleUrlRef.current === url;
+            }
           }
         }
-        queueFullDatPreview(nextPreviewDatText);
+        previewQueue.enqueue(nextPreviewDatText);
       };
 
       const storedPosition = storedReadPositionRef.current;
@@ -509,7 +522,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
       /** キャッシュの存在が分かったら先行取得を差分取得へ切り替える。 */
       const startUpdateFromCache = (cache: ThreadDatCache, beforeDecode?: Promise<void>) => {
         if (earlyUpdateController) {
-          fullDatPreviewEnabled = false;
+          previewQueue.close();
           earlyUpdateController.abort();
           earlyUpdateController = null;
           updateRequest = null;
@@ -694,10 +707,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           update.mode === "partial" &&
           canAppendPartialUpdate &&
           (/\n$/.test(cachedDatText) || /^\r?\n/.test(update.datText));
-        const inlineAppend =
-          appendFromCache &&
-          (preserveVisiblePosts || Platform.OS === "android") &&
-          update.datText.length <= INLINE_DAT_APPEND_MAX_LENGTH;
+        const inlineAppend = appendFromCache && canParseInlineAppend(update.datText);
         if (
           !directlyReusablePosts &&
           cachedPosts.length > 0 &&
@@ -747,13 +757,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
         if (!prepareResolvedResponses(posts.length)) return null;
         displayedDatSourceRef.current = { url, byteLength: update.byteLength };
         applyDatHeaderSettings(datText);
-        setparsedDat(
-          preserveVisiblePosts
-            ? posts.map((post, index) =>
-                parsedDatRef.current[index]?.hash === post.hash ? parsedDatRef.current[index] : post,
-              )
-            : posts,
-        );
+        setparsedDat(preserveVisiblePosts ? reuseUnchangedParsedPrefix(parsedDatRef.current, posts) : posts);
         traceThreadLayout("thread-posts-state-requested", { requestId, responseCount: posts.length });
         resolveAndApplyOwnPostHashes(posts);
         dismissError();
@@ -797,8 +801,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
               undefined,
               loadedCache?.encoding,
             ));
-          fullDatReceived = update.mode === "full";
-          await previewParseQueue.catch(() => undefined);
+          await previewQueue.drain(update.mode === "full");
           if (!isCurrentRequest()) return null;
           // 差分なしは保存DATとの比較結果。表示のほうが新しい場合は、全文で現在の件数を確かめる。
           if (update.mode === "not-modified" && loadedCache && cachedResponseCount < visibleResponseCount) {
@@ -835,6 +838,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
           }
           return isCurrentRequest() ? responseCount : null;
         } finally {
+          previewQueue.close();
           if (isCurrentRequest()) setLoading(false);
         }
       });
@@ -845,6 +849,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
       initialCacheAbsent,
       initialDatRequest,
       initialResponseNumber,
+      initialReadBoundaryResponseNumber,
       observePostedResponseCount,
       offlineDatText,
       layoutTestRefreshDat,

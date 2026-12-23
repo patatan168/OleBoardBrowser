@@ -36,6 +36,7 @@ function createViewer(detect, os = "android") {
       useAnimatedStyle: () => ({}),
       useSharedValue: (value) => ({ value }),
     },
+    "@/functions/media/mediaPreviewFailureMemory": { isMediaAutoRetryBlocked: () => false },
     "@/functions/media/animatedImageFormat": { detectAnimatedImageFormat: detect },
     "@/functions/media/mediaUrl": mediaUrl,
     "@/functions/media/mediaViewerSwipe": {},

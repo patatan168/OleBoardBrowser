@@ -15,6 +15,11 @@ import {
   type ResponseActionFlickMapping,
 } from "@/functions/thread/responseActionFlick";
 import {
+  DEFAULT_ANCHOR_TARGET_LIMIT,
+  MAX_ANCHOR_TARGETS,
+  MIN_ANCHOR_TARGET_LIMIT,
+} from "@/functions/thread/responseAnchor";
+import {
   DEFAULT_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   MAX_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   MIN_THREAD_ACTION_LONG_PRESS_DELAY_MS,
@@ -220,6 +225,8 @@ export type InteractionSettings = {
   historySwipeDistance: number;
   /** 全スレッドで最後に選んだ表示順を共有する。 */
   threadTreeMode: boolean;
+  anchorTargetLimitEnabled: boolean;
+  anchorTargetLimit: number;
   autoScrollSpeed: number;
   threadActionLongPressDelay: number;
   responseActionFlickMapping: ResponseActionFlickMapping;
@@ -273,6 +280,8 @@ export const DEFAULT_INTERACTION_SETTINGS: InteractionSettings = {
   historySwipeMapping: DEFAULT_HISTORY_SWIPE_MAPPING,
   historySwipeDistance: DEFAULT_HISTORY_SWIPE_DISTANCE,
   threadTreeMode: false,
+  anchorTargetLimitEnabled: true,
+  anchorTargetLimit: DEFAULT_ANCHOR_TARGET_LIMIT,
   autoScrollSpeed: 120,
   threadActionLongPressDelay: DEFAULT_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   responseActionFlickMapping: DEFAULT_RESPONSE_ACTION_FLICK_MAPPING,
@@ -630,6 +639,14 @@ export function normalizeInteractionSettings(value: unknown): InteractionSetting
       HISTORY_SWIPE_DISTANCE_STEP,
     ),
     threadTreeMode: settings.threadTreeMode === true,
+    anchorTargetLimitEnabled: settings.anchorTargetLimitEnabled !== false,
+    anchorTargetLimit: normalizeSteppedNumber(
+      settings.anchorTargetLimit,
+      DEFAULT_ANCHOR_TARGET_LIMIT,
+      MIN_ANCHOR_TARGET_LIMIT,
+      MAX_ANCHOR_TARGETS,
+      1,
+    ),
     autoScrollSpeed: normalizeSteppedNumber(
       settings.autoScrollSpeed,
       DEFAULT_INTERACTION_SETTINGS.autoScrollSpeed,

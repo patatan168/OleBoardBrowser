@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, View } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
 import { TransientErrorBadge } from "@/components/common/TransientErrorBadge";
+import { ThreadPreviewRequests, ThreadPreviewRequestsContext } from "@/components/media/ThreadPreviewRequests";
 import { AppHeader } from "@/components/navigation/AppHeader";
 import { createFooterActions } from "@/components/navigation/createFooterActions";
 import { FooterWorkspace } from "@/components/navigation/FooterWorkspace";
@@ -246,7 +247,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   // 保存位置も移動先の指定もない初回は、描画済みの先頭レスを全文の解析前に表示できる。
   const canRevealInitialPreview =
     Platform.OS === "android" &&
-    initialCacheAbsent === true &&
+    (initialCacheAbsent === true || props.offlineDatText !== undefined) &&
     initialResponseNumber === undefined &&
     initialReadBoundaryResponseNumber === undefined &&
     !initialHighlightQuery?.trim() &&
@@ -551,7 +552,9 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       );
   }
 
-  return (
+  // biome-ignore lint/correctness/useExhaustiveDependencies: URLの切り替え時に手動取得の許可を破棄する。
+  const previewRequests = useMemo(() => new ThreadPreviewRequests(), [url]);
+  const screen = (
     <OuterThemedSafeAreaView
       allowBackgroundImage
       style={[
@@ -856,5 +859,8 @@ export default function ThreadScreen(props: ThreadScreenProps) {
         />
       ) : null}
     </OuterThemedSafeAreaView>
+  );
+  return (
+    <ThreadPreviewRequestsContext.Provider value={previewRequests}>{screen}</ThreadPreviewRequestsContext.Provider>
   );
 }

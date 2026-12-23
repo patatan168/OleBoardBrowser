@@ -89,9 +89,11 @@ export function createResponseHeaderLayoutHint(source: ResponseHeaderLayoutSourc
 
 /** 永続化・native境界から受け取ったヘッダー幅ヒントを検証する。 */
 export function isResponseHeaderLayoutHint(value: unknown): value is ResponseHeaderLayoutHint {
-  return (
-    Array.isArray(value) && value.length === 7 && value.every((units) => Number.isSafeInteger(units) && units >= 0)
-  );
+  if (!Array.isArray(value) || value.length !== 7) return false;
+  for (let index = 0; index < value.length; index++) {
+    if (!Number.isSafeInteger(value[index]) || value[index] < 0) return false;
+  }
+  return true;
 }
 
 /** 本文幅pxを文字幅計算用の整数単位へ変換する。 */

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
+import { createSharedInitialization } from "../common/sharedInitialization.ts";
 
 const policy = JSON.parse(readFileSync(new URL("../../constants/mediaCachePolicy.json", import.meta.url), "utf8"));
 const defaults = Object.fromEntries(Object.entries(policy.caches).map(([key, spec]) => [key, spec.defaultMb]));
@@ -10,12 +12,15 @@ const defaults = Object.fromEntries(Object.entries(policy.caches).map(([key, spe
 function fixture({
   platform = "android",
   clearVideoError,
+  setVideoCacheSizeAsync,
   clearImageResult = true,
   clearOriginalError,
   limits = defaults,
 } = {}) {
   const calls = [];
   const module = loadTypeScriptModule(new URL("./mediaPreviewCache.native.ts", import.meta.url), {
+    "@/functions/common/sharedInitialization": { createSharedInitialization },
+    "@/functions/common/serialTaskQueue": { createSerialTaskQueue },
     "@react-native-async-storage/async-storage": {
       getItem: async () => null,
       setItem: async () => calls.push("save-keys"),
@@ -32,7 +37,7 @@ function fixture({
       },
     },
     "expo-video": {
-      setVideoCacheSizeAsync: async (bytes) => calls.push(["video-capacity", bytes]),
+      setVideoCacheSizeAsync: setVideoCacheSizeAsync ?? (async (bytes) => calls.push(["video-capacity", bytes])),
       clearVideoCacheAsync: async () => {
         calls.push("clear-videos");
         if (clearVideoError) throw clearVideoError;
@@ -125,4 +130,17 @@ test("SDKがfalseを返す場合も削除成功にせず、他のキャッシュ
     return true;
   });
   assert.ok(api.calls.includes("clear-thumbnails"));
+});
+
+test("動画容量の設定失敗後に再初期化し、後続のキャッシュ操作を継続できる", async () => {
+  let attempts = 0;
+  const api = fixture({
+    async setVideoCacheSizeAsync() {
+      if (++attempts === 1) throw Error("busy");
+    },
+  });
+  await assert.rejects(api.configureMediaPreviewCache(), /busy/);
+  await Promise.all([api.getMediaPreviewCacheInfo(), api.configureMediaPreviewCache()]);
+  await api.clearMediaPreviewCache();
+  assert.equal(attempts, 2);
 });

@@ -8,6 +8,8 @@ export class DatTextDecoder {
   private readonly chunks: Uint8Array[] = [];
   private receivedBytes = 0;
   private decodedBytes = 0;
+  private nextChunkIndex = 0;
+  private nextChunkOffset = 0;
   private text = "";
   private utf8 = true;
 
@@ -16,11 +18,14 @@ export class DatTextDecoder {
   private readonly decodeWhole?: (bytes: Uint8Array) => { text: string; encoding: BoardEncoding };
   private wholeEncoding?: BoardEncoding;
   private needsWhole = false;
+  private readonly detectJis: boolean;
 
   constructor(
     decodeChunk: DecodeDatChunk,
     decodeWhole?: (bytes: Uint8Array) => { text: string; encoding: BoardEncoding },
+    detectJis = true,
   ) {
+    this.detectJis = detectJis;
     this.decodeWhole = decodeWhole;
     this.decodeChunk = decodeChunk;
   }
@@ -32,7 +37,11 @@ export class DatTextDecoder {
 
   /** 受信バイト列への参照を保持する。入力の内容は変更しない。 */
   append(chunk: Uint8Array): void {
-    if (this.decodeWhole && (chunk.includes(0x1b) || (!this.receivedBytes && chunk[0] === 0xef)))
+    if (
+      this.decodeWhole &&
+      !this.needsWhole &&
+      ((!this.receivedBytes && chunk[0] === 0xef) || (this.detectJis && chunk.includes(0x1b)))
+    )
       this.needsWhole = true;
     this.chunks.push(chunk);
     this.receivedBytes += chunk.byteLength;
@@ -40,18 +49,25 @@ export class DatTextDecoder {
 
   /** 未変換部分だけを結合する。文字コード判定が変わった場合は先頭から取り出せる。 */
   private copyRange(start: number, end: number): Uint8Array {
-    const bytes = new Uint8Array(end - start);
-    let offset = 0;
-    for (const chunk of this.chunks) {
-      const nextOffset = offset + chunk.byteLength;
-      if (nextOffset > start && offset < end) {
-        const from = Math.max(start, offset);
-        const to = Math.min(end, nextOffset);
-        bytes.set(chunk.subarray(from - offset, to - offset), from - start);
-      }
-      offset = nextOffset;
-      if (offset >= end) break;
+    // 文字コードの再判定で先頭へ戻る場合だけ、既に通過したchunkも読み直す。
+    let index = start < this.nextChunkOffset ? 0 : this.nextChunkIndex;
+    let offset = start < this.nextChunkOffset ? 0 : this.nextChunkOffset;
+    const first = this.chunks[index];
+    if (first && end <= offset + first.length) {
+      return first.subarray(start - offset, end - offset);
     }
+    const bytes = new Uint8Array(end - start);
+    while (offset < end) {
+      const chunk = this.chunks[index];
+      const from = Math.max(start, offset);
+      const to = Math.min(end, offset + chunk.length);
+      if (to > from) bytes.set(chunk.subarray(from - offset, to - offset), from - start);
+      if (offset + chunk.length > end) break;
+      offset += chunk.length;
+      index++;
+    }
+    this.nextChunkIndex = index;
+    this.nextChunkOffset = offset;
     return bytes;
   }
 

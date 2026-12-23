@@ -5,6 +5,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { type AnimatedImageFormat, detectAnimatedImageFormat } from "@/functions/media/animatedImageFormat";
 import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
+import { isMediaAutoRetryBlocked } from "@/functions/media/mediaPreviewFailureMemory";
 import {
   isAnimatedImageCandidateUrl,
   isAnimatedImageUrl,
@@ -77,7 +78,13 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
 
   useEffect(() => {
     setDetectedAnimation(null);
-    if (Platform.OS !== "android" || explicitFormat !== null || !isAnimatedImageCandidateUrl(url)) return;
+    if (
+      Platform.OS !== "android" ||
+      explicitFormat !== null ||
+      isMediaAutoRetryBlocked(url) ||
+      !isAnimatedImageCandidateUrl(url)
+    )
+      return;
 
     let cancelled = false;
     void detectAnimatedImageFormat(url).then((format) => {
@@ -175,7 +182,7 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   return (
     <GestureDetector gesture={gesture}>
       <Reanimated.View style={[styles.fill, imageStyle]}>
-        {format && nativeAnimatedFailureUrl !== url ? (
+        {format && nativeAnimatedFailureUrl !== url && !isMediaAutoRetryBlocked(url) ? (
           <AndroidAnimatedImage
             url={item.previewUrl}
             format={format}

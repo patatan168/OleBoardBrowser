@@ -12,39 +12,65 @@ function removeLegacyGlideConfiguration(source) {
   return contents;
 }
 
+/** SDKの差し替え対象と生成先だけをモジュールごとに指定する。 */
+function mediaSourceProject({ module, task, directory, target, excludes, extra = "" }) {
+  return `project(":expo-${module}") { mediaProject ->
+  mediaProject.plugins.withId("org.jetbrains.kotlin.android") {
+    mediaProject.dependencies.add("implementation", project(":legacy-text-decoder"))
+    def preparedSources = mediaProject.tasks.register("prepareOle${task}Sources", Sync) {
+      from(mediaProject.file("src/main/java")) {
+        exclude(${excludes.map((file) => JSON.stringify(`**/${file}.kt`)).join(", ")})
+      }
+      from(rootProject.file("${directory}")) {
+        into("expo/modules/${target}")
+      }
+      into(mediaProject.layout.buildDirectory.dir("generated/ole${task}"))
+    }
+    mediaProject.android.sourceSets.main.java.setSrcDirs([preparedSources])
+    mediaProject.kotlin.sourceSets.main.kotlin.setSrcDirs([preparedSources])${extra}
+  }
+}`;
+}
+
 /** KotlinとKSPの設定前に、SDKのソースを生成タスクの出力へ差し替える。 */
 function configureAndroidImageCacheGradle(source) {
-  const body = `project(":expo-image") { imageProject ->
-  imageProject.plugins.withId("org.jetbrains.kotlin.android") {
-    def preparedSources = imageProject.tasks.register("prepareOleImageCacheSources", Sync) {
-      from(imageProject.file("src/main/java")) {
-        exclude("**/ExpoImageAppGlideModule.kt")
-        exclude("**/ExpoImageModule.kt", "**/CustomDownsampleStrategy.kt", "**/enums/ContentFit.kt", "**/ExpoImageViewWrapper.kt")
-        exclude("**/events/OkHttpProgressListener.kt", "**/okhttp/ExpoImageOkHttpClientGlideModule.kt")
-      }
-      from(rootProject.file("ole-image-cache")) {
-        into("expo/modules/image")
-      }
-      into(imageProject.layout.buildDirectory.dir("generated/oleImageCache"))
-    }
-    imageProject.android.sourceSets.main.java.setSrcDirs([preparedSources])
-    imageProject.kotlin.sourceSets.main.kotlin.setSrcDirs([preparedSources])
-    imageProject.plugins.withId("com.google.devtools.ksp") {
-      imageProject.tasks.matching { it.name in ["kspDebugKotlin", "kspReleaseKotlin"] }.configureEach { kspTask ->
+  const image = mediaSourceProject({
+    module: "image",
+    task: "ImageCache",
+    directory: "ole-image-cache",
+    target: "image",
+    excludes: [
+      "ExpoImageAppGlideModule",
+      "ExpoImageModule",
+      "CustomDownsampleStrategy",
+      "enums/ContentFit",
+      "ExpoImageViewWrapper",
+      "events/OkHttpProgressListener",
+      "okhttp/ExpoImageOkHttpClientGlideModule",
+    ],
+    extra: `
+    mediaProject.plugins.withId("com.google.devtools.ksp") {
+      mediaProject.tasks.matching { it.name in ["kspDebugKotlin", "kspReleaseKotlin"] }.configureEach { kspTask ->
         kspTask.doLast {
           def variant = kspTask.name.substring(3, kspTask.name.length() - "Kotlin".length()).uncapitalize()
-          def registry = imageProject.layout.buildDirectory.file("generated/ksp/" + variant + "/kotlin/com/bumptech/glide/GeneratedAppGlideModuleImpl.kt").get().asFile
+          def registry = mediaProject.layout.buildDirectory.file("generated/ksp/" + variant + "/kotlin/com/bumptech/glide/GeneratedAppGlideModuleImpl.kt").get().asFile
           if (!registry.exists() || !registry.text.contains("ExpoImageOkHttpClientGlideModule().registerComponents")) {
             throw new GradleException("画像ローダーの登録が欠落しています。:expo-image:clean 後に再ビルドしてください。")
           }
         }
       }
-    }
-  }
-}`;
+    }`,
+  });
+  const video = mediaSourceProject({
+    module: "video",
+    task: "Video",
+    directory: "ole-video",
+    target: "video/utils",
+    excludes: ["utils/DataSourceUtils"],
+  });
   return mergeContents({
     src: removeLegacyGlideConfiguration(source),
-    newSrc: body,
+    newSrc: `${image}\n\n${video}`,
     tag: SOURCE_TAG,
     anchor: /^allprojects\s*\{/,
     offset: 0,

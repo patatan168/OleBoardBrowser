@@ -6,6 +6,7 @@ import {
   countNegativeMediaWarnings,
   createMediaLayoutHint,
   extractMediaLinks,
+  hasNegativeMediaWarning,
   isAnimatedImageCandidateUrl,
   isAnimatedImageUrl,
   isGifImageUrl,
@@ -280,4 +281,24 @@ test("注意画像集計はDAT解析済みの結果だけを使い本文を再�
     new Map([[1, 1]]),
   );
   assert.deepEqual(countNegativeMediaWarnings([{ body: "グロ >>1", index: 2 }]), new Map());
+});
+
+test("注意語は否定されたグロとグローバルを除外し、同じ本文の別の注意語を拾う", () => {
+  for (const word of [
+    "グロ",
+    "死ね",
+    "閲覧注意",
+    "見るな",
+    "見ない方がいい",
+    "見ないほうがいい",
+    "開くな",
+    "死体",
+    "蓮コラ",
+    "スカトロ",
+    "ブラクラ",
+  ]) {
+    assert.equal(hasNegativeMediaWarning(`>>4 グロじゃない\n${word}！`), true, word);
+  }
+  assert.equal(hasNegativeMediaWarning("グロくない グロではない グロじゃない グローバル"), false);
+  assert.equal(hasNegativeMediaWarning("グローバル これはグロ"), true);
 });

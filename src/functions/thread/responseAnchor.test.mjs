@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createResponseAnchorSourceIndexes,
   extractResponseAnchorTargets,
   findResponseIndexesReferringToTargets,
+  indexResponseAnchors,
   parseResponseAnchorTargets,
   RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE,
   resolveResponseAnchorTargets,
@@ -39,6 +39,14 @@ test("単一・複数・範囲安価を同じ規則で解析する", () => {
 test("文章を挟んだ安価は別々の操作対象として扱う", () => {
   assert.equal(matchFirstAnchorBlock(">>5 のあとに >>7"), ">>5");
 });
+
+/** 実際のポップアップと同じく、表示対象の順に逆引きを構築する。 */
+function createResponseAnchorSourceIndexes(indexes, targets) {
+  const existing = new Set(indexes);
+  const sources = new Map();
+  for (const index of indexes) indexResponseAnchors(index, targets.get(index) ?? [], existing, sources);
+  return sources;
+}
 
 test("訂正文は本文で後に書かれた安価からも返信として逆引きできる", () => {
   const targetsByResponse = new Map([[900, extractResponseAnchorTargets(">>854は>>836の間違い。")]]);
@@ -89,4 +97,44 @@ test("自分宛て返信は解析済み安価を優先し、旧キャッシュ�
 
   assert.deepEqual(findResponseIndexesReferringToTargets(items, new Set([1])), new Set([3, 4]));
   assert.deepEqual(findResponseIndexesReferringToTargets(items, new Set()), new Set());
+});
+
+test("1レス内の範囲・個別・複数行の安価を重複なく数え、超過時はすべて無効にする", () => {
+  assert.deepEqual(extractResponseAnchorTargets(">>1-4000 >>5"), []);
+  assert.deepEqual(extractResponseAnchorTargets(">>5 コメント\n>>4000-1"), []);
+  assert.deepEqual(
+    extractResponseAnchorTargets(">>1-5\n>>6,7、8 >>9 >>10 >>1"),
+    Array.from({ length: 10 }, (_, i) => i + 1),
+  );
+  assert.deepEqual(extractResponseAnchorTargets(">>1-5\n>>6,7、8 >>9 >>10 >>11"), []);
+  assert.deepEqual(parseResponseAnchorTargets(">>1,2,3,4,5,6", 5), []);
+  assert.deepEqual(parseResponseAnchorTargets(">>5-1,2", 5), [5, 4, 3, 2, 1]);
+  assert.deepEqual(extractResponseAnchorTargets(">>1-100000000 >>5", 5), []);
+  assert.equal(extractResponseAnchorTargets(">>1-4000 >>5", 0).length, 4000);
+  assert.deepEqual(extractResponseAnchorTargets(">>1-5 >>6", 6), [1, 2, 3, 4, 5, 6]);
+});
+
+test("安価の途中打ち切りや単独番号の直後も次の本文は先頭から解析する", () => {
+  for (const text of [">>1-4000 >>5", ">>15", ">>0", ">>9999999999999999999", ">>9,10,11,12,13,14"]) {
+    extractResponseAnchorTargets(text, 5);
+    assert.deepEqual(extractResponseAnchorTargets(">>1, 2、3～5 >>2"), [1, 2, 3, 4, 5]);
+  }
+});
+
+test("カンマで並べた2件の安価も重複除去・件数制限・範囲展開を維持する", () => {
+  assert.deepEqual(extractResponseAnchorTargets("本文 >>03, 3", 1), [3]);
+  assert.deepEqual(extractResponseAnchorTargets(">>5,7", 1), []);
+  assert.deepEqual(extractResponseAnchorTargets(">>5,7", 0), [5, 7]);
+  assert.deepEqual(extractResponseAnchorTargets(">>1-3,7"), [1, 2, 3, 7]);
+  assert.deepEqual(extractResponseAnchorTargets(">>1,7-9"), [1, 7, 8, 9]);
+  assert.deepEqual(extractResponseAnchorTargets(">>1,7 >>2"), [1, 7, 2]);
+});
+
+test("単純な安価の抽出は後続の範囲・別安価・件数上限を無視しない", () => {
+  assert.deepEqual(extractResponseAnchorTargets("前 >>0012 \t、 12 本文", 1), [12]);
+  assert.deepEqual(extractResponseAnchorTargets("前 >>0012 \t、 13 本文", 1), []);
+  assert.deepEqual(extractResponseAnchorTargets(">>2, 3 \t〜 5"), [2, 3, 4, 5]);
+  assert.deepEqual(extractResponseAnchorTargets(">>1,2,3 >>4", 3), []);
+  assert.deepEqual(extractResponseAnchorTargets(">>>3,4 本文 >>8"), [3, 4, 8]);
+  assert.deepEqual(extractResponseAnchorTargets(">>9007199254740992,2"), [2]);
 });

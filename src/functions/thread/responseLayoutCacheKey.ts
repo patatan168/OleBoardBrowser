@@ -115,11 +115,9 @@ type CachedResponseLayoutKey = Readonly<{
   marker: ResponseLayoutMarker;
   expanded: boolean;
   ngHidden: boolean;
-  parent: number | null;
   referenceCount: number;
   secondaryIdOrdinal: number;
   secondaryIdTotal: number;
-  treeIndentLevel: number;
   wacchoiOrdinal: number;
   wacchoiTotal: number;
 }>;
@@ -138,12 +136,8 @@ export function clearResponseLayoutCacheKeys(): void {
 
 /** 高さに影響するレス固有条件がキャッシュ生成時と一致するか判定する。 */
 function matchesCachedLayoutKey(cached: CachedResponseLayoutKey, input: ResponseLayoutCacheKeyInput): boolean {
-  const treeIndentLevel = input.item.treeIndentLevel ?? 0;
-  const treeParent = input.item.treeParent ?? null;
   return (
     cached.index === input.item.index &&
-    cached.treeIndentLevel === treeIndentLevel &&
-    cached.parent === treeParent &&
     cached.referenceCount === input.referenceCount &&
     cached.idOrdinal === (input.idOccurrence?.ordinal ?? 0) &&
     cached.idTotal === (input.idOccurrence?.total ?? 0) &&
@@ -172,6 +166,14 @@ function getContextCache(contextKey: string): ResponseLayoutContextCache {
   return created;
 }
 
+/** 通常表示のキーを保ったまま、ツリー固有の外寸条件だけを追加する。 */
+export function withResponseTreeLayout(base: string, item: TreeResponse): string {
+  const indent = item.treeIndentLevel ?? 0;
+  const parent = item.treeParent ?? 0;
+  const key = indent || parent ? `${base}:tree:${indent}:${parent}` : base;
+  return item.treeRepost ? `${key}:repost:${item.treeRepost.hash}` : key;
+}
+
 /**
  * レス高キャッシュ用の短いキーを生成し、同じ表示条件では画面再オープン後も再利用する。
  *
@@ -179,13 +181,20 @@ function getContextCache(contextKey: string): ResponseLayoutContextCache {
  * @returns 高さ推定・実測高の共有に使用するキャッシュキー。
  */
 export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
+  return withResponseTreeLayout(getBaseLayoutCacheKey(input), input.item);
+}
+
+/** 既存の通常表示スナップショットと照合できるよう、字下げと親番号の欄は0のままにする。 */
+function getBaseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
   const contextCache = getContextCache(input.contextKey);
   const bucket = contextCache.entries.get(input.item.hash);
-  const cached = bucket?.find((entry) => matchesCachedLayoutKey(entry, input));
-  if (cached) return cached.key;
+  if (bucket) {
+    for (let i = 0; i < bucket.length; i++) {
+      const entry = bucket[i];
+      if (matchesCachedLayoutKey(entry, input)) return entry.key;
+    }
+  }
 
-  const treeIndentLevel = input.item.treeIndentLevel ?? 0;
-  const treeParent = input.item.treeParent ?? null;
   const idOrdinal = input.idOccurrence?.ordinal ?? 0;
   const idTotal = input.idOccurrence?.total ?? 0;
   const secondaryIdOrdinal = input.secondaryIdOccurrence?.ordinal ?? 0;
@@ -193,7 +202,7 @@ export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyI
   const wacchoiOrdinal = input.wacchoiOccurrence?.ordinal ?? 0;
   const wacchoiTotal = input.wacchoiOccurrence?.total ?? 0;
   // JS・nativeのスナップショット照合は末尾の既読線だけを正規化する。
-  const key = `${input.contextKey}:${input.item.hash}:${input.item.index}:${treeIndentLevel}:${treeParent ?? 0}:${input.referenceCount}:${idOrdinal}-${idTotal}:${secondaryIdOrdinal}-${secondaryIdTotal}:${wacchoiOrdinal}-${wacchoiTotal}:${input.ngHidden ? 1 : 0}:${input.asciiArtOverride === undefined ? "a" : input.asciiArtOverride ? "y" : "n"}:${input.expanded ? 1 : 0}:${input.marker}`;
+  const key = `${input.contextKey}:${input.item.hash}:${input.item.index}:0:0:${input.referenceCount}:${idOrdinal}-${idTotal}:${secondaryIdOrdinal}-${secondaryIdTotal}:${wacchoiOrdinal}-${wacchoiTotal}:${input.ngHidden ? 1 : 0}:${input.asciiArtOverride === undefined ? "a" : input.asciiArtOverride ? "y" : "n"}:${input.expanded ? 1 : 0}:${input.marker}`;
   const entry: CachedResponseLayoutKey = {
     asciiArtOverride: input.asciiArtOverride,
     idOrdinal,
@@ -203,11 +212,9 @@ export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyI
     marker: input.marker,
     expanded: input.expanded === true,
     ngHidden: input.ngHidden,
-    parent: treeParent,
     referenceCount: input.referenceCount,
     secondaryIdOrdinal,
     secondaryIdTotal,
-    treeIndentLevel,
     wacchoiOrdinal,
     wacchoiTotal,
   };

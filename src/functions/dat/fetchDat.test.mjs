@@ -787,3 +787,65 @@ test("キャッシュと異なるcharsetのRange応答は全文へ切り替え�
   assert.equal(next.mode, "full");
   assert.equal(next.datText, "更新後");
 });
+
+test("大きいと判明したDATは48KiBに達する前でも先頭64件を通知する", async () => {
+  const line = "名前<><>日付<>本文<>タイトル\n";
+  const first = line.repeat(64);
+  const text = line.repeat(2000);
+  const bytes = new TextEncoder().encode(text);
+  const split = new TextEncoder().encode(first).length;
+  const previews = [];
+  const fixture = createFetchDatFixture(
+    () => new Response(bytes, { headers: { "Content-Length": String(bytes.length) } }),
+    {
+      "@/functions/common/readResponseBytes": {
+        readResponseBytes: async (_response, _signal, _timeout, onChunk) => {
+          onChunk(bytes.subarray(0, split - 1), split - 1);
+          assert.deepEqual(previews, []);
+          onChunk(bytes.subarray(split - 1, split), split);
+          assert.deepEqual(previews, [first]);
+          onChunk(bytes.subarray(split), bytes.length);
+          return bytes;
+        },
+      },
+    },
+  );
+  const update = await fixture.fetchDatUpdate(threadUrl, 0, "", undefined, (value) => previews.push(value));
+  assert.equal(update.datText, text);
+  assert.deepEqual(previews, [first]);
+});
+
+test("差分復号は大きな先頭chunkでも64件を先行し、保留した区間も一度だけ変換する", async () => {
+  const line = "名前<><>日時<>本文<>タイトル\n";
+  const text = line.repeat(9000);
+  const bytes = new TextEncoder().encode(text);
+  const lineBytes = new TextEncoder().encode(line).length;
+  let decoded = 0;
+  const previews = [];
+  const fixture = createFetchDatFixture(
+    () => new Response(bytes, { headers: { "Content-Length": String(bytes.length) } }),
+    {
+      "@/functions/common/fetchText": {
+        createDatTextDecoder: () =>
+          new DatTextDecoder((chunk) => {
+            decoded += chunk.length;
+            return { text: new TextDecoder().decode(chunk), utf8: true };
+          }),
+      },
+      "@/functions/common/readResponseBytes": {
+        readResponseBytes: async (_response, _signal, _timeout, onChunk) => {
+          let start = 0;
+          for (const end of [lineBytes * 300, lineBytes * 600, bytes.length]) {
+            onChunk(bytes.subarray(start, end), end);
+            start = end;
+          }
+          return bytes;
+        },
+      },
+    },
+  );
+  const result = await fixture.fetchDatUpdate(threadUrl, 0, "", undefined, (value) => previews.push(value));
+  assert.deepEqual(previews, [line.repeat(64), line.repeat(512)]);
+  assert.equal(decoded, bytes.length);
+  assert.equal(result.datText, text);
+});

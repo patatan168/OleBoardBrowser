@@ -1,7 +1,11 @@
 /** UIに依存せず、レス本文を文字列・安価・URL・識別子のトークンへ解析する。 */
 
 import { containsSchemeLessHttpUrl, EXPLICIT_HTTP_URL_SOURCE, HTTP_URL_PATTERN_SOURCE } from "../url/httpUrl";
-import { extractResponseAnchorTargets, RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE } from "./responseAnchor";
+import {
+  extractResponseAnchorTargets,
+  RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE,
+  shouldIgnoreResponseAnchors,
+} from "./responseAnchor";
 import { splitResponseTextByKnownWacchois } from "./responseBodyIdentity";
 import { classifyResponseUrl, type ResponseUrl } from "./responseUrl";
 
@@ -26,6 +30,8 @@ export function tokenizeResponseBody(
   body: string,
   knownBoardUrls: ReadonlySet<string>,
   knownWacchois: ReadonlySet<string>,
+  targetLimit?: number,
+  ignoreAnchors = shouldIgnoreResponseAnchors(body, targetLimit),
 ): ResponseBodyToken[] {
   const tokens: ResponseBodyToken[] = [];
   if (!BODY_TOKEN_CANDIDATE.test(body)) {
@@ -43,7 +49,7 @@ export function tokenizeResponseBody(
     appendPlainBodyTokens(tokens, body.slice(offset, match.index), knownWacchois);
     const text = match[0];
     if (match[1] !== undefined) {
-      const targets = extractResponseAnchorTargets(text);
+      const targets = ignoreAnchors ? [] : extractResponseAnchorTargets(text, targetLimit);
       if (targets.length > 0) tokens.push({ type: "anchor", text, targets });
       else appendPlainBodyTokens(tokens, text, knownWacchois);
     } else if (match[2] !== undefined) {

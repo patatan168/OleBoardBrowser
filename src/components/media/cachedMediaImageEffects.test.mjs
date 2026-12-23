@@ -1,10 +1,12 @@
 /** 画像のプレビュー表示とプラットフォームごとの再生制御を検証する。 */
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import * as httpFailure from "../../functions/media/mediaHttpFailure.ts";
 import { isImgurPreviewUrl } from "../../functions/media/mediaPreviewFailureMemory.ts";
 
 /** 実際のEffectを抽出し、端末命令と状態更新の境界だけ差し替える。 */
@@ -75,6 +77,7 @@ test("許可済みサイズ判定を同値更新せず、URL変更時は旧判�
   const initial = { key: "first", decision: { allowed: true, byteLength: null, reason: "allowed" } };
   let current = initial;
   const effect = loadEffect("maximumBytes === null", {
+    failPreview: assert.fail,
     maximumBytes: null,
     allowUnknownSize: true,
     sizeLimitOverridden: false,
@@ -104,6 +107,7 @@ function createImageFixture(
 ) {
   const slots = [];
   const failures = [];
+  const manualOnly = [];
   const settled = [];
   let cursor = 0;
   let now = 0;
@@ -174,6 +178,7 @@ function createImageFixture(
     "./MediaPreviewPressable": {},
     "./ImageLoadingOverlay": { ImageLoadingOverlay: "ImageLoadingOverlay" },
     "@/functions/media/mediaImageSizePolicy": { formatMediaImageSizeBlockReason: () => "上限超過" },
+    "@/functions/media/mediaHttpFailure": httpFailure,
     "@/functions/media/mediaImageSizeProbe": { probeMediaImageSize: sizeCheck?.probe },
     "@/functions/media/mediaPreviewCache": {
       hasMediaPreviewCache: (url) => sizeCheck?.known?.(url) ?? false,
@@ -186,7 +191,10 @@ function createImageFixture(
       forgetMediaPreviewFailure() {},
       hasMediaPreviewFailure: () => false,
       isImgurPreviewUrl,
-      rememberMediaPreviewFailure: (value) => failures.push(value),
+      rememberMediaPreviewFailure: (value, manual) => {
+        failures.push(value);
+        if (manual) manualOnly.push(value);
+      },
     },
   };
   if (sizeCheck) dependencies.react.useEffect = dependencies.react.useLayoutEffect;
@@ -209,6 +217,7 @@ function createImageFixture(
   const renderChildren = () => renderContainer().props.children;
   return {
     failures,
+    manualOnly,
     settled,
     cancel: () => cancelLoading(),
     setTime: (value) => {
@@ -257,7 +266,7 @@ test("Imgur画像は同じURLを一度だけ再マウントし、2回目の失�
   const url = "https://i.imgur.com/abcdef.jpg";
   const fixture = createImageFixture(url);
   const first = fixture.render();
-  first.props.onError({ error: "temporary" });
+  first.props.onError({ error: "HTTP 429" });
   first.props.onError({ error: "duplicate" });
   assert.deepEqual(fixture.failures, []);
   assert.deepEqual(fixture.settled, []);
@@ -358,7 +367,7 @@ test("画像を再取得した後に旧試行の完了が届いても、現在�
   const url = "https://i.imgur.com/abcdef.jpg";
   const fixture = createImageFixture(url);
   const first = fixture.render();
-  first.props.onError({ error: "temporary" });
+  first.props.onError({ error: "HTTP 429" });
   const retry = fixture.render();
   first.props.onLoad({ source: { url, width: 120, height: 80 } });
   first.props.onDisplay();
@@ -479,4 +488,36 @@ test("画像切替後に旧URLのディスク照会が完了してもサイズ�
   await new Promise(setImmediate);
   assert.deepEqual(probes, []);
   assert.equal(fixture.renderContainer({ imageSizePolicy, url: "next" }).props.children[0].props.source, "next");
+});
+
+test("Imgurの404・410・503は初回エラーで終了して読み込み枠を解放する", () => {
+  for (const error of ["HttpException(Not Found, status code: 404)", "HTTP 410", "Response code: 503"]) {
+    const url = "https://i.imgur.com/removed.jpg";
+    const fixture = createImageFixture(url);
+    fixture.render().props.onError({ error });
+    assert.equal(fixture.render(), undefined);
+    assert.deepEqual(fixture.failures, [url]);
+    assert.deepEqual(fixture.settled, [url]);
+  }
+});
+
+test("サイズ確認で削除済みと判明したら本体を取得せず確認表示も閉じる", async () => {
+  const url = "https://example.test/missing.png";
+  const fixture = createImageFixture(url, false, true, "android", {
+    known: () => false,
+    check: async () => false,
+    probe: async () => {
+      throw { status: 410 };
+    },
+  });
+  const render = () => fixture.renderContainer({ imageSizePolicy: { maximumBytes: 100, allowUnknownSize: true } });
+  render();
+  await new Promise(setImmediate);
+  const children = render().props.children;
+  assert.equal(
+    children.some((node) => node?.type === "Image" || node?.props.children?.props?.children === "画像サイズを確認中…"),
+    false,
+  );
+  assert.deepEqual(fixture.manualOnly, [url]);
+  assert.deepEqual(fixture.settled, [url]);
 });

@@ -20,8 +20,13 @@ import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { MediaBatchDownloadModal } from "@/components/media/MediaBatchDownloadModal";
 import { useCachedMediaPreviewUrls } from "@/components/media/MediaPreviewCacheProvider";
 import { MediaPreviewPressable } from "@/components/media/MediaPreviewPressable";
-import { invalidateLoadedImageDimensions, MediaPreview } from "@/components/media/MediaThumbnailPreview";
+import {
+  FailedMediaPreview,
+  invalidateLoadedImageDimensions,
+  MediaPreview,
+} from "@/components/media/MediaThumbnailPreview";
 import { MediaViewerModal } from "@/components/media/MediaViewerModal";
+import { ThreadPreviewRequestsContext } from "@/components/media/ThreadPreviewRequests";
 import { useMediaBatchDownload } from "@/components/media/useMediaBatchDownload";
 import { useMediaThumbnailRefresh } from "@/components/media/useMediaThumbnailRefresh";
 import { useMediaViewerSelection } from "@/components/media/useMediaViewerSelection";
@@ -29,6 +34,7 @@ import { IgnoreHistorySwipeContext } from "@/components/navigation/useHistorySwi
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { openExternalUrl } from "@/functions/common/openExternalUrl";
+import { hasMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import { getMediaImageSizePolicy, getThumbnailWidth, type MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import {
@@ -184,7 +190,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const { width: windowWidth } = useWindowDimensions();
   const imageMediaLinks = useMemo(() => mediaLinks.filter((media) => media.type === "image"), [mediaLinks]);
   const [locallyRevealedUrls, setLocallyRevealedUrls] = useState<Set<string>>(() => new Set());
-  const [requestedPreviewUrls, setRequestedPreviewUrls] = useState<Set<string>>(() => new Set());
+  const previewRequests = useContext(ThreadPreviewRequestsContext);
   const viewer = useMediaViewerSelection(mediaLinks, getThumbnailWidth(settings.thumbnailSize));
   const viewerVisible = viewer.selection !== null;
   const anyViewerVisible = useMediaViewerActive();
@@ -210,11 +216,12 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     downloadImages,
   } = useMediaBatchDownload(mediaLinks, settings);
   const imageSizePolicy = useMemo(() => getMediaImageSizePolicy(settings), [settings]);
-  const { refreshByUrl, refreshThumbnail } = useMediaThumbnailRefresh(
+  const { refreshByUrl, refreshThumbnail, requestPreview } = useMediaThumbnailRefresh(
     mediaLinks,
     width,
     imageSizePolicy,
     invalidateLoadedImageDimensions,
+    previewRequests,
   );
   const previewViewportWidthRef = useRef(windowWidth);
   const [, setPreviewViewportRevision] = useState(0);
@@ -271,7 +278,6 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     localStateIdentityRef.current = { mediaLinks, width };
     if (previousIdentity.mediaLinks === mediaLinks && previousIdentity.width === width) return;
     setLocallyRevealedUrls(new Set());
-    setRequestedPreviewUrls(new Set());
     clearReadyPreviews();
   }, [clearReadyPreviews, mediaLinks, width]);
 
@@ -333,7 +339,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     const hidden = shouldHide && !locallyRevealedUrls.has(media.url) && !revealedWarningMediaUrls?.has(media.url);
     const previewDeferred =
       deferPreviews &&
-      !requestedPreviewUrls.has(media.url) &&
+      !refreshByUrl.has(media.url) &&
       !readyPreviewUrls?.has(media.url) &&
       // 動画のディスク照会は、取得保留の判断に必要な場合だけ行う。
       !(media.previewType === "video"
@@ -402,6 +408,13 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
           {mediaLinks.slice(cardStart, cardEnd + 1).map((media, offset) => {
             const mediaIndex = cardStart + offset;
             const { hidden, previewDeferred } = getPreviewVisibility(media);
+            // 失敗表示は通信なしで復元し、明示操作までビューアーの先読みからも除外する。
+            const failedWhileDeferred =
+              previewDeferred &&
+              !hidden &&
+              media.previewType === "image" &&
+              hasMediaPreviewFailure(media.previewResolver === "imgurAlbum" ? media.url : media.previewUrl);
+            const canRetry = !hidden && (!previewDeferred || failedWhileDeferred);
             const refresh = refreshByUrl.get(media.url);
             const refreshVersion = refresh?.version ?? 0;
             const refreshing = refresh?.refreshing ?? false;
@@ -417,27 +430,23 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                 accessibilityLabel={
                   hidden
                     ? `注意報告${warningCount}件。タップして取得`
-                    : previewDeferred
-                      ? `${media.type}のサムネイルを取得`
-                      : `${media.type}を開く`
+                    : failedWhileDeferred
+                      ? `${media.type}の取得失敗。タップして再取得`
+                      : previewDeferred
+                        ? `${media.type}のサムネイルを取得`
+                        : `${media.type}を開く`
                 }
-                accessibilityHint={!previewDeferred && !hidden ? "長押しで再取得" : undefined}
+                accessibilityHint={canRetry ? "長押しで再取得" : undefined}
                 accessibilityState={{ busy: refreshing || viewer.openingUrl === media.url }}
                 delayLongPress={450}
                 onLongPress={
-                  previewDeferred || hidden || refreshing
+                  !canRetry || refreshing
                     ? undefined
                     : (event) => {
                         event.stopPropagation();
                         if (shouldSuppressGesturePress?.()) return;
                         void refreshThumbnail(media, () => {
                           lastLongPressRef.current = { url: media.url, at: Date.now() };
-                          // Wi-Fiで始めた手動再取得も、アプリ復帰時の回線再確認で保留へ戻さない。
-                          if (media.previewType === "image" || deferPreviews) {
-                            setRequestedPreviewUrls((current) =>
-                              current.has(media.url) ? current : new Set(current).add(media.url),
-                            );
-                          }
                         });
                       }
                 }
@@ -456,12 +465,16 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   onRevealWarningMedia?.(media.url);
                   if (hidden) {
                     if (previewDeferred) {
-                      setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                      requestPreview(media.url);
                     }
                     return;
                   }
+                  if (failedWhileDeferred) {
+                    void refreshThumbnail(media, () => {});
+                    return;
+                  }
                   if (previewDeferred) {
-                    setRequestedPreviewUrls((current) => new Set(current).add(media.url));
+                    requestPreview(media.url);
                     return;
                   }
                   if (media.openInApp || media.previewResolver === "imgurAlbum") {
@@ -473,7 +486,9 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                 }}
                 style={[styles.card, { width, height }]}
               >
-                {previewDeferred ? (
+                {failedWhileDeferred ? (
+                  <FailedMediaPreview media={media} width={width} height={height} dark={isDark} />
+                ) : previewDeferred ? (
                   <View style={[styles.deferredPreview, isDark && styles.placeholderDark, { width, height }]}>
                     <Text style={[styles.deferredPreviewIcon, isDark && styles.placeholderTextDark]}>
                       {media.previewType === "video" ? "▶" : "▧"}

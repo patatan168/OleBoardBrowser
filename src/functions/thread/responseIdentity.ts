@@ -96,8 +96,8 @@ export function createResponseIdentityIndex(
   const ids = new Map<string, typeParseDat[]>();
   const secondaryIds = new Map<string, typeParseDat[]>();
   const wacchois = new Map<string, typeParseDat[]>();
-  let previousDate: string | undefined;
   let postingDay = "";
+  let dayPrefix = "";
 
   for (const item of items) {
     const name = getIndexedResponseName(item, defaultName);
@@ -105,9 +105,10 @@ export function createResponseIdentityIndex(
     const hasId = item.id && item.id !== "???";
     const hasSecondaryId = item.secondaryId && item.secondaryId !== "???";
     if (hasId || hasSecondaryId) {
-      if (previousDate !== item.date) {
-        previousDate = item.date;
+      // 同じ日付に時刻だけが変わる場合は、日付文字列の再切り出しを避ける。
+      if (item.date !== postingDay && (!dayPrefix || !item.date.startsWith(dayPrefix))) {
         postingDay = getPostingDay(item.date);
+        dayPrefix = postingDay ? `${postingDay} ` : "";
       }
       if (hasId) appendIdentityGroup(ids, `${postingDay}\u0000${item.id}`, item);
       if (hasSecondaryId) appendIdentityGroup(secondaryIds, `${postingDay}\u0000${item.secondaryId}`, item);

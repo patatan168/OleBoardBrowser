@@ -40,6 +40,9 @@ function fixture({
           return start ? newPosts : text === "old\n" ? oldPosts : [...oldPosts, ...newPosts];
         },
       },
+      "@/functions/settings/interactionSettings": {
+        loadInteractionSettings: async () => ({ anchorTargetLimitEnabled: true, anchorTargetLimit: 10 }),
+      },
       "@/functions/notification/notificationSettings": {
         loadNotificationSettings: async () => ({ notifyOwnReplies: notify }),
       },

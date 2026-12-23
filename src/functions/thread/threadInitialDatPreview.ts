@@ -6,6 +6,13 @@ const INITIAL_PREVIEW_LOOKAHEAD_RESPONSE_COUNT = 8;
 const INITIAL_PREVIEW_MAX_DAT_FRACTION = 0.25;
 const INLINE_DAT_PREVIEW_MAX_LENGTH = 16 * 1024;
 
+/** 全文が揃った場合は先頭64件が十分小さいときだけ先行表示し、短いDATの二重描画を防ぐ。 */
+export function createCompleteDatPreview(datText: string) {
+  if (datText.length < INLINE_DAT_PREVIEW_MAX_LENGTH * 4) return null;
+  const first = createInitialDatPreview(datText, INITIAL_PREVIEW_MIN_RESPONSE_COUNT);
+  return first && first.length <= INLINE_DAT_PREVIEW_MAX_LENGTH ? first : null;
+}
+
 /**
  * キャッシュなしの受信プレビューを、JSで先に解析できる長さへ収める。
  * @param datText 受信済みのDAT。

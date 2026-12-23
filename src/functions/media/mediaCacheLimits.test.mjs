@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import { createSharedInitialization } from "../common/sharedInitialization.ts";
 
 const policy = JSON.parse(readFileSync(new URL("../../constants/mediaCachePolicy.json", import.meta.url), "utf8"));
 const defaults = Object.fromEntries(Object.entries(policy.caches).map(([key, spec]) => [key, spec.defaultMb]));
@@ -96,6 +97,7 @@ test("保存後も起動中の上限は変えず、新しいプロセスで再�
   let saved = { ...defaults, imageMb: 250, animatedOriginalMb: 240 };
   let reads = 0;
   const dependencies = {
+    "@/functions/common/sharedInitialization": { createSharedInitialization },
     "@/functions/media/mediaCacheLimits": limitsModule(),
     "@/functions/media/mediaCacheSettings": {
       loadMediaCacheLimits: async () => {
@@ -112,4 +114,24 @@ test("保存後も起動中の上限は変えず、新しいプロセスで再�
   assert.equal(reads, 1);
   const restarted = loadTypeScriptModule(new URL("./mediaCacheRuntime.ts", import.meta.url), dependencies);
   assert.equal((await restarted.loadActiveMediaCacheLimits()).imageMb, 1024);
+});
+
+test("容量の初回読み込み失敗を共有した後、再試行の成功値だけを保持する", async () => {
+  let attempts = 0;
+  const api = loadTypeScriptModule(new URL("./mediaCacheRuntime.ts", import.meta.url), {
+    "@/functions/common/sharedInitialization": { createSharedInitialization },
+    "@/functions/media/mediaCacheLimits": limitsModule(),
+    "@/functions/media/mediaCacheSettings": {
+      async loadMediaCacheLimits() {
+        if (++attempts === 1) throw Error("offline");
+        return { ...defaults, imageMb: 250 };
+      },
+    },
+  });
+  const first = api.loadActiveMediaCacheLimits();
+  assert.equal(first, api.loadActiveMediaCacheLimits());
+  await assert.rejects(first, /offline/);
+  assert.equal((await api.loadActiveMediaCacheLimits()).imageMb, 250);
+  assert.equal((await api.loadActiveMediaCacheLimits()).imageMb, 250);
+  assert.equal(attempts, 2);
 });

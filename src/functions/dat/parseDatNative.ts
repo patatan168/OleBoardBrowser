@@ -8,7 +8,7 @@ import {
   type ResponseHeaderLayoutHint,
 } from "@/functions/common/responseTextMetrics";
 import { createDatParseAbortError, throwIfDatParseAborted } from "@/functions/dat/datParseCancellation";
-import type { typeParseDat } from "@/functions/dat/parseDat";
+import { initializeDatPostMetadata, type typeParseDat } from "@/functions/dat/parseDat";
 import { yieldDatNativeControl } from "@/functions/dat/yieldDatNativeControl";
 import {
   createMediaLayoutHint,
@@ -62,7 +62,7 @@ export type NativeDatParseResult = {
 const nativeDatParser =
   Platform.OS === "android" ? requireOptionalNativeModule<NativeDatParserModule>("LegacyTextDecoder") : null;
 let nativeDatParseRequestSequence = 0;
-const NATIVE_DAT_RESTORE_BUDGET_MS = 8;
+const NATIVE_DAT_RESTORE_BUDGET_MS = 4;
 const NATIVE_DAT_RESTORE_CLOCK_INTERVAL = 16;
 
 /** native固定順配列を、表示側が共有するレス型へ復元する。 */
@@ -120,12 +120,14 @@ function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boole
  * @param datText デコード済みのDAT本文。
  * @param startingIndex 差分解析時の既存レス数。
  * @param signal 画面遷移や検索終了時にnative解析とJS復元を中断するSignal。
+ * @param includeExpensiveMetadata 先頭を表示済みなら、復元の時間制限内で返信情報も集計する。
  * @returns Androidでは解析結果、ネイティブモジュールのない環境ではnull。
  */
 export async function parseDatNative(
   datText: string,
   startingIndex = 0,
   signal?: AbortSignal,
+  includeExpensiveMetadata = false,
 ): Promise<NativeDatParseResult | null> {
   if (!nativeDatParser) return null;
   throwIfDatParseAborted(signal);
@@ -147,7 +149,8 @@ export async function parseDatNative(
     const posts: typeParseDat[] = [];
     let batchStartedAt = jsonParsedAt;
     for (const row of parsed.posts) {
-      posts.push(restoreNativeDatRow(row, acceptsInitialLayoutHints));
+      const post = restoreNativeDatRow(row, acceptsInitialLayoutHints);
+      posts.push(includeExpensiveMetadata ? initializeDatPostMetadata(post) : post);
       if (
         posts.length < parsed.posts.length &&
         posts.length % NATIVE_DAT_RESTORE_CLOCK_INTERVAL === 0 &&

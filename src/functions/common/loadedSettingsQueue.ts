@@ -12,9 +12,11 @@ export function createLoadedSettingsQueue<T>(
   let loaded = false;
   let loading: { generation: number; promise: Promise<void> } | null = null;
   let generation = 0;
+  let pendingWrites: Promise<void> | undefined;
   const replace = (value: T) => {
     generation += 1;
     loaded = true;
+    pendingWrites = undefined;
     queue.replace(value);
   };
   const reload = (): Promise<void> => {
@@ -23,15 +25,14 @@ export function createLoadedSettingsQueue<T>(
     const request = generation;
     let read: Promise<T>;
     try {
-      read = load();
+      read = pendingWrites ? pendingWrites.then(load) : load();
     } catch (reason) {
       return Promise.reject(reason);
     }
     const promise = read
       .then((value) => {
         if (request !== generation) return;
-        loaded = true;
-        queue.replace(value);
+        replace(value);
       })
       .finally(() => {
         if (loading?.promise === promise) loading = null;
@@ -52,6 +53,8 @@ export function createLoadedSettingsQueue<T>(
     /** 復元後の実値が不明な場合、次の保存前に読み直す。 */
     invalidate() {
       generation += 1;
+      // 既に受け付けた保存が端末へ反映されてから読み直す。
+      if (loaded) pendingWrites = queue.waitForPending();
       loaded = false;
     },
     /** 初回読込前の編集は、保存値を表示して利用者が確認できるよう再操作を求める。 */

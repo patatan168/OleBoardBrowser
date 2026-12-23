@@ -74,3 +74,14 @@ test("開発者モードを外すと疑似回線と診断設定を通常利用�
   assert.equal(normalized.simulateCellularNetwork, false);
   assert.equal(normalized.threadLayoutTraceEnabled, false);
 });
+test("1レスの返信先の初期上限は10、最小は5で、解除しても選択値を保存する", async () => {
+  const f = fixture();
+  const old = f.normalizeInteractionSettings({ autoScrollSpeed: 70 });
+  assert.equal(old.anchorTargetLimitEnabled, true);
+  assert.equal(old.anchorTargetLimit, 10);
+  assert.equal(f.normalizeInteractionSettings({ anchorTargetLimit: 1 }).anchorTargetLimit, 5);
+  await f.saveInteractionSettings({ ...old, anchorTargetLimitEnabled: false, anchorTargetLimit: 17 });
+  const restored = await f.loadInteractionSettings();
+  assert.equal(restored.anchorTargetLimitEnabled, false);
+  assert.equal(restored.anchorTargetLimit, 17);
+});

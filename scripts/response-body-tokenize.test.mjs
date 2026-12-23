@@ -10,6 +10,7 @@ import * as mediaUrl from "../src/functions/media/mediaUrl.ts";
 import {
   extractResponseAnchorTargets,
   RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE,
+  shouldIgnoreResponseAnchors,
 } from "../src/functions/thread/responseAnchor.ts";
 import { splitResponseTextByKnownWacchois } from "../src/functions/thread/responseBodyIdentity.ts";
 import * as httpUrl from "../src/functions/url/httpUrl.ts";
@@ -54,9 +55,10 @@ const { tokenizeResponseBody } = loadTypeScriptModule(
   new URL("../src/functions/thread/responseBodyTokens.ts", import.meta.url),
   {
     "./responseAnchor": {
-      extractResponseAnchorTargets: (value) => {
+      shouldIgnoreResponseAnchors,
+      extractResponseAnchorTargets: (value, limit) => {
         anchorParseInputs.push(value);
-        return extractResponseAnchorTargets(value);
+        return extractResponseAnchorTargets(value, limit);
       },
       RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE,
     },
@@ -234,4 +236,22 @@ test("範囲・複数行の安価、h省略URL、ID、未知ID、Unicodeの文�
     [{ type: "identity", identityKind: "id", text: "ID:ABC", value: "ABC" }],
   );
   assert.equal(tokens.find((token) => token.type === "url").link.url, "ttps://example.com/a");
+});
+
+test("上限を超える安価をすべて通常文に戻し、URLや分割後の本文を保つ", () => {
+  const body = ">>1-4000 >>5\n確認 https://example.com/ >>20";
+  const tokens = tokenizeResponseBody(body, new Set(), new Set(), 10);
+  assert.ok(!tokens.some((token) => token.type === "anchor"));
+  assert.ok(tokens.some((token) => token.type === "url"));
+  assert.equal(tokens.map((t) => (t.type === "url" ? t.link.url : t.text)).join(""), body);
+  const separated = ">>1,2,3\n続き >>4,5,6";
+  assert.equal(shouldIgnoreResponseAnchors(separated, 5), true);
+  for (const chunk of separated.split("\n")) {
+    assert.ok(
+      !tokenizeResponseBody(chunk, new Set(), new Set(), 5, shouldIgnoreResponseAnchors(separated, 5)).some(
+        (t) => t.type === "anchor",
+      ),
+    );
+  }
+  assert.equal(tokenizeResponseBody(separated, new Set(), new Set(), 0).filter((t) => t.type === "anchor").length, 2);
 });

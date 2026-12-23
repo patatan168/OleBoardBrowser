@@ -1,3 +1,5 @@
+import { createResponseAbortError, runResponseRequest } from "./responseRequest.ts";
+
 type ReadableResponse = Pick<Response, "arrayBuffer" | "body">;
 
 export type ResponseBytesChunkObserver = (chunk: Uint8Array, receivedByteLength: number) => void;
@@ -5,86 +7,12 @@ export type ResponseBytesChunkObserver = (chunk: Uint8Array, receivedByteLength:
 /** テキスト本文が1byteも進まないまま待機できる最大時間。 */
 export const RESPONSE_BODY_INACTIVITY_TIMEOUT_MS = 60_000;
 
-/** 取得中断を呼び出し元で識別できる標準名のエラーを作成する。 */
-function createAbortError() {
-  const error = new Error("取得を中断しました");
-  error.name = "AbortError";
-  return error;
-}
-
 /** 無通信状態が期限を超えたことを呼び出し元へ伝えるエラーを作成する。 */
 function createInactivityTimeoutError(inactivityTimeoutMs: number) {
   const seconds = Math.max(1, Math.ceil(inactivityTimeoutMs / 1_000));
   const error = new Error(`応答本文の受信が${seconds}秒間停止しました`);
   error.name = "TimeoutError";
   return error;
-}
-
-/** 保留中のストリーム読取を破棄する。中断処理自身の失敗は元の中断結果を妨げない。 */
-function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>) {
-  try {
-    void reader.cancel().catch(() => undefined);
-  } catch {
-    // 既に閉じたreaderはそのまま破棄する。
-  }
-}
-
-/** 1回の本文読取を中断または無通信期限で必ず解放する。 */
-function waitForRequest<T>(
-  request: Promise<T>,
-  signal: AbortSignal | undefined,
-  inactivityTimeoutMs: number,
-  stopRequest?: () => void,
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function cleanup() {
-      signal?.removeEventListener("abort", handleAbort);
-      if (inactivityTimer !== null) clearTimeout(inactivityTimer);
-    }
-
-    function stopSafely() {
-      try {
-        stopRequest?.();
-      } catch {
-        // 待機解除後の後始末エラーは元の中断・timeout結果を妨げない。
-      }
-    }
-
-    function rejectOnce(reason: unknown, stop: boolean) {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(reason);
-      if (stop) stopSafely();
-    }
-
-    function handleAbort() {
-      rejectOnce(createAbortError(), true);
-    }
-
-    if (signal?.aborted) {
-      handleAbort();
-      return;
-    }
-    signal?.addEventListener("abort", handleAbort, { once: true });
-    inactivityTimer = setTimeout(() => {
-      rejectOnce(createInactivityTimeoutError(inactivityTimeoutMs), true);
-    }, inactivityTimeoutMs);
-    request.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(value);
-      },
-      (reason) => {
-        rejectOnce(reason, false);
-      },
-    );
-  });
 }
 
 /**
@@ -104,38 +32,53 @@ export async function readResponseBytes(
   inactivityTimeoutMs = RESPONSE_BODY_INACTIVITY_TIMEOUT_MS,
   onChunk?: ResponseBytesChunkObserver,
 ): Promise<Uint8Array> {
-  if (signal?.aborted) throw createAbortError();
+  if (signal?.aborted) throw createResponseAbortError();
   const readTimeoutMs =
     Number.isFinite(inactivityTimeoutMs) && inactivityTimeoutMs > 0
       ? inactivityTimeoutMs
       : RESPONSE_BODY_INACTIVITY_TIMEOUT_MS;
 
+  const options = { signal, timeoutMs: readTimeoutMs, timeoutError: createInactivityTimeoutError };
   const reader = response.body?.getReader();
   if (!reader) {
-    const arrayBufferRequest = response.arrayBuffer();
-    const bytes = new Uint8Array(await waitForRequest(arrayBufferRequest, signal, readTimeoutMs));
-    onChunk?.(bytes, bytes.byteLength);
+    const bytes = new Uint8Array(await runResponseRequest({ ...options, start: () => response.arrayBuffer() }));
+    if (signal?.aborted) throw createResponseAbortError();
+    if (bytes.byteLength) onChunk?.(bytes, bytes.byteLength);
+    if (signal?.aborted) throw createResponseAbortError();
     return bytes;
   }
 
   const chunks: Uint8Array[] = [];
   let totalByteLength = 0;
-  try {
-    while (true) {
-      const result = await waitForRequest(reader.read(), signal, readTimeoutMs, () => cancelReader(reader));
-      if (result.done) break;
+  let lastProgress = performance.now();
+  let stopped = false;
+  const consume = async () => {
+    while (!stopped) {
+      const result = await reader.read();
+      if (stopped || result.done) return;
+      if (!result.value.byteLength) continue;
       chunks.push(result.value);
       totalByteLength += result.value.byteLength;
       onChunk?.(result.value, totalByteLength);
+      lastProgress = performance.now();
     }
-    if (signal?.aborted) throw createAbortError();
+  };
+  try {
+    await runResponseRequest({
+      ...options,
+      start: consume,
+      stop: () => {
+        stopped = true;
+        void reader.cancel().catch(() => undefined);
+      },
+      lastProgress: () => lastProgress,
+    });
+    if (signal?.aborted) throw createResponseAbortError();
   } finally {
-    if (!signal?.aborted) {
-      try {
-        reader.releaseLock();
-      } catch {
-        // 終端処理中のreaderはGCへ任せる。
-      }
+    try {
+      reader.releaseLock();
+    } catch {
+      // 終端処理中のreaderはGCへ任せる。
     }
   }
 

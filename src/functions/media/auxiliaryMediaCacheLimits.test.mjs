@@ -1,8 +1,10 @@
 /** 補助キャッシュが保存された個別上限に従って古いファイルを整理することを確認する。 */
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as serial from "../common/serialTaskQueue.ts";
+import * as httpFailure from "./mediaHttpFailure.ts";
 
 const cacheLimits = loadTypeScriptModule(new URL("./mediaCacheLimits.ts", import.meta.url), {
   "@/constants/mediaCachePolicy.json": JSON.parse(
@@ -76,6 +78,7 @@ function animatedCacheFixture(existingSizes, downloadFile = async () => false) {
     ),
     "@/functions/media/diskCachePruning": loadTypeScriptModule(new URL("./diskCachePruning.ts", import.meta.url)),
     "@/functions/media/mediaCacheRuntime": { getActiveMediaCacheLimits: () => ({ animatedOriginalMb: 300 }) },
+    "@/functions/media/mediaHttpFailure": httpFailure,
     "@/functions/media/androidAnimatedImageDownload": { downloadAnimatedImageFileHttp1: downloadFile },
     "@/functions/media/downloadMediaFile": {},
     "@/functions/media/mediaRequestUrl": { getMediaImageSource: (url) => url },
@@ -197,3 +200,10 @@ for (const clearAll of [false, true]) {
     assert.equal(fs.entries.has("file:///temporary-old.jpg"), false);
   });
 }
+
+test("アニメ原本の410は別の通信方式へ切り替えずサムネイル生成元へ返す", async () => {
+  const { api } = animatedCacheFixture([], async () => {
+    throw new Error("HTTP 410");
+  });
+  await assert.rejects(api.getAnimatedImageOriginalFileUri("https://example.invalid/gone.gif"), /HTTP 410/);
+});

@@ -1,4 +1,5 @@
 import { waitForResponse } from "@/functions/common/waitForResponse";
+import { isManualRetryStatus, MediaHttpError, shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import {
   evaluateMediaImageSize,
   type MediaImageSizeDecision,
@@ -19,8 +20,9 @@ export async function probeMediaImageSize(
   const testMedia = getResponseLayoutTestMedia(url);
   if (testMedia) return evaluateMediaImageSize(testMedia.byteLength, policy);
   if (policy.maximumBytes === null) return evaluateMediaImageSize(null, policy);
+  let response: Response;
   try {
-    const response = await waitForResponse(
+    response = await waitForResponse(
       (requestSignal) =>
         fetch(getMediaRequestUrl(url), {
           method: "HEAD",
@@ -31,12 +33,13 @@ export async function probeMediaImageSize(
       signal,
       IMAGE_SIZE_PROBE_TIMEOUT_MS,
     );
-    if (!response.ok) return evaluateMediaImageSize(null, policy);
-    return evaluateMediaImageSize(parseMediaContentLength(response.headers.get("content-length")), policy);
   } catch (reason) {
-    if (signal?.aborted) throw reason;
+    if (signal?.aborted || shouldStopMediaAutoRetry(reason)) throw reason;
     return evaluateMediaImageSize(null, policy);
   }
+  if (isManualRetryStatus(response.status)) throw new MediaHttpError(response.status);
+  const length = response.ok ? parseMediaContentLength(response.headers.get("content-length")) : null;
+  return evaluateMediaImageSize(length, policy);
 }
 
 /** 制限対象の画像であれば理由付きで拒否する。 */

@@ -1,9 +1,24 @@
-const RANGE_SEPARATOR_PATTERN = /[-‐‑‒–—―~〜～]/u;
-const LIST_SEPARATOR_PATTERN = /[,、]/u;
-const MAX_ANCHOR_TARGETS = 1000;
+const RANGE_SEPARATORS = "-‐‑‒–—―~〜～";
+const RANGE_SEPARATOR_PATTERN = new RegExp(`[${RANGE_SEPARATORS}]`, "u");
+const LIST_SEPARATORS = ",、";
+const LIST_SEPARATOR_PATTERN = new RegExp(`[${LIST_SEPARATORS}]`, "u");
+export const DEFAULT_ANCHOR_TARGET_LIMIT = 10;
+export const MIN_ANCHOR_TARGET_LIMIT = 5;
+/** 制限を解除しても、異常に大きな安価は有限の件数まで展開する。 */
+export const MAX_ANCHOR_TARGETS = 4000;
+
+/** 旧キャッシュも含め、返信先が複数になり得る本文を絞り込む。 */
+export function mayHaveMultipleAnchorTargets(body: string) {
+  const first = body.indexOf(">>");
+  return (
+    first >= 0 &&
+    (body.includes(">>", first + 2) || LIST_SEPARATOR_PATTERN.test(body) || RANGE_SEPARATOR_PATTERN.test(body))
+  );
+}
 
 /** 本文中で単一・複数・範囲安価を見つけるための正規表現ソース。 */
-export const RESPONSE_ANCHOR_PATTERN_SOURCE = String.raw`>>\d+(?:[ \t]*[-‐‑‒–—―~〜～][ \t]*\d+)?(?:[ \t]*[,、][ \t]*\d+(?:[ \t]*[-‐‑‒–—―~〜～][ \t]*\d+)?)*`;
+const ANCHOR_SEGMENT_SOURCE = String.raw`\d+(?:[ \t]*[${RANGE_SEPARATORS}][ \t]*\d+)?`;
+export const RESPONSE_ANCHOR_PATTERN_SOURCE = String.raw`>>${ANCHOR_SEGMENT_SOURCE}(?:[ \t]*[${LIST_SEPARATORS}][ \t]*${ANCHOR_SEGMENT_SOURCE})*`;
 
 const EXACT_RESPONSE_ANCHOR_PATTERN = new RegExp(`^${RESPONSE_ANCHOR_PATTERN_SOURCE}$`, "u");
 const GLOBAL_RESPONSE_ANCHOR_PATTERN = new RegExp(RESPONSE_ANCHOR_PATTERN_SOURCE, "gu");
@@ -13,7 +28,7 @@ export const RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE = String.raw`${RESPONSE_ANCHOR
 
 /** 重複を除きながらレス番号を上限件数まで追加する。 */
 function appendTarget(targets: number[], seen: Set<number>, target: number) {
-  if (!Number.isSafeInteger(target) || target <= 0 || seen.has(target) || targets.length >= MAX_ANCHOR_TARGETS) return;
+  if (!Number.isSafeInteger(target) || target <= 0 || seen.has(target)) return;
   seen.add(target);
   targets.push(target);
 }
@@ -29,61 +44,97 @@ function isSimpleResponseAnchor(anchorText: string) {
 }
 
 /** 検証済みの安価を既存の重複除去Setへ直接展開する。 */
-function appendResponseAnchorTargets(anchorText: string, targets: number[], seen: Set<number>) {
+function appendResponseAnchorTargets(anchorText: string, targets: number[], seen: Set<number>, stopAt: number) {
   if (isSimpleResponseAnchor(anchorText)) {
     appendTarget(targets, seen, Number(anchorText.slice(2)));
     return;
   }
 
-  const segments = anchorText.slice(2).split(LIST_SEPARATOR_PATTERN);
-  for (const segment of segments) {
-    const bounds = segment.split(RANGE_SEPARATOR_PATTERN).map((value) => Number(value.trim()));
-    const start = bounds[0];
-    const end = bounds[1];
-    if (start === undefined || !Number.isSafeInteger(start) || start <= 0) continue;
-    if (end === undefined) {
-      appendTarget(targets, seen, start);
+  for (const segment of anchorText.slice(2).split(LIST_SEPARATOR_PATTERN)) {
+    const separator = segment.search(RANGE_SEPARATOR_PATTERN);
+    if (separator < 0) {
+      appendTarget(targets, seen, Number(segment));
+      if (targets.length >= stopAt) return;
       continue;
     }
-    if (!Number.isSafeInteger(end) || end <= 0) continue;
+    const start = Number(segment.slice(0, separator));
+    const end = Number(segment.slice(separator + 1));
+    if (!Number.isSafeInteger(start) || start <= 0 || !Number.isSafeInteger(end) || end <= 0) continue;
     const direction = start <= end ? 1 : -1;
     for (let target = start; direction > 0 ? target <= end : target >= end; target += direction) {
       appendTarget(targets, seen, target);
-      if (targets.length >= MAX_ANCHOR_TARGETS) return;
+      if (targets.length >= stopAt) return;
     }
   }
 }
 
 /**
- * 表示用安価文字列を、参照先レス番号の配列へ展開する。
- *
- * @param anchorText - `>>11`、`>>11,13`、`>>11-15`などの安価文字列。
- * @returns 出現順で重複を除いたレス番号。範囲は両端を含む。
+ * 単独の安価の1〜2番号を直接読み取る。
+ * @returns 番号列、件数超過ならnull、範囲など共通解析が必要ならundefined。
  */
-export function parseResponseAnchorTargets(anchorText: string): number[] {
-  if (!EXACT_RESPONSE_ANCHOR_PATTERN.test(anchorText)) return [];
+function readSimpleTargets(body: string, start: number, limit: number): number[] | null | undefined {
+  let first = 0;
+  let offset = start;
+  while (true) {
+    const digitStart = offset;
+    let value = 0;
+    while (offset < body.length) {
+      const digit = body.charCodeAt(offset) - 48;
+      if (digit < 0 || digit > 9) break;
+      value = value * 10 + digit;
+      offset++;
+    }
+    if (offset === digitStart || value <= 0 || !Number.isSafeInteger(value)) return undefined;
+    while (body[offset] === " " || body[offset] === "\t") offset++;
+    const separator = body[offset];
+    if (separator && LIST_SEPARATORS.includes(separator)) {
+      if (first) return undefined;
+      first = value;
+      offset++;
+      while (body[offset] === " " || body[offset] === "\t") offset++;
+      continue;
+    }
+    if (separator && RANGE_SEPARATORS.includes(separator)) return undefined;
+    if (!first || first === value) return [value];
+    return limit > 0 && limit < 2 ? null : [first, value];
+  }
+}
 
+/** 重複を除いた返信先が上限を超えたら、その時点で全安価を無効とする。 */
+function collectAnchorTargets(body: string, limit: number): number[] | null {
+  const first = body.indexOf(">>");
+  if (first < 0) return [];
+  if (!body.includes(">>", first + 2)) {
+    const simple = readSimpleTargets(body, first + 2, limit);
+    if (simple !== undefined) return simple;
+  }
+  GLOBAL_RESPONSE_ANCHOR_PATTERN.lastIndex = first;
+  let match = GLOBAL_RESPONSE_ANCHOR_PATTERN.exec(body);
+  if (!match) return [];
   const targets: number[] = [];
   const seen = new Set<number>();
-  appendResponseAnchorTargets(anchorText, targets, seen);
+  const stopAt = limit > 0 ? limit + 1 : MAX_ANCHOR_TARGETS;
+  do {
+    appendResponseAnchorTargets(match[0], targets, seen, stopAt);
+    if (targets.length >= stopAt) return limit > 0 ? null : targets;
+    match = GLOBAL_RESPONSE_ANCHOR_PATTERN.exec(body);
+  } while (match);
   return targets;
 }
 
-/**
- * 本文に含まれる全安価を解析し、参照先レス番号をまとめる。
- *
- * @param body - 解析対象のレス本文。
- * @returns 本文での出現順に重複を除いた参照先レス番号。
- */
-export function extractResponseAnchorTargets(body: string): number[] {
-  if (!body.includes(">>")) return [];
-  const targets: number[] = [];
-  const seen = new Set<number>();
-  for (const match of body.matchAll(GLOBAL_RESPONSE_ANCHOR_PATTERN)) {
-    appendResponseAnchorTargets(match[0], targets, seen);
-    if (targets.length >= MAX_ANCHOR_TARGETS) break;
-  }
-  return targets;
+/** 省略や分割の前に、レス本文全体でリンクを無効にするか判定する。 */
+export function shouldIgnoreResponseAnchors(body: string, limit = DEFAULT_ANCHOR_TARGET_LIMIT) {
+  return limit > 0 && mayHaveMultipleAnchorTargets(body) && collectAnchorTargets(body, limit) === null;
+}
+
+/** 完全一致した単一・複数・範囲安価を出現順で展開する。 */
+export function parseResponseAnchorTargets(anchorText: string, limit = DEFAULT_ANCHOR_TARGET_LIMIT): number[] {
+  return EXACT_RESPONSE_ANCHOR_PATTERN.test(anchorText) ? extractResponseAnchorTargets(anchorText, limit) : [];
+}
+
+/** 本文中の参照先を重複なく集計する。上限0は利用者設定による除外を行わない。 */
+export function extractResponseAnchorTargets(body: string, limit = DEFAULT_ANCHOR_TARGET_LIMIT): number[] {
+  return collectAnchorTargets(body, limit) ?? [];
 }
 
 /**
@@ -125,31 +176,24 @@ export function findResponseIndexesReferringToTargets(
   return responseIndexes;
 }
 
-/**
- * 各レスの安価先から、参照先ごとの返信レス番号を逆引きする。
- *
- * @param responseIndexes - スレッド内に存在するレス番号。
- * @param targetsByResponse - 返信レス番号をキーとする安価先一覧。
- * @param existingIndexes - 同じレス番号から作成済みの集合があれば再利用する。
- * @returns 参照先レス番号をキー、本文中で参照しているレス番号を値とする対応表。
- */
-export function createResponseAnchorSourceIndexes(
-  responseIndexes: Iterable<number>,
-  targetsByResponse: ReadonlyMap<number, readonly number[]>,
-  existingIndexes?: Pick<ReadonlySet<number>, "has">,
-): Map<number, readonly number[]> {
-  const sourceIndexes = existingIndexes ? responseIndexes : [...responseIndexes];
-  const knownIndexes = existingIndexes ?? new Set(sourceIndexes);
-  const sourcesByTarget = new Map<number, number[]>();
-
-  for (const sourceIndex of sourceIndexes) {
-    for (const targetIndex of targetsByResponse.get(sourceIndex) ?? []) {
-      if (targetIndex === sourceIndex || !knownIndexes.has(targetIndex)) continue;
-      const sources = sourcesByTarget.get(targetIndex) ?? [];
-      sources.push(sourceIndex);
-      sourcesByTarget.set(targetIndex, sources);
+/** 表示対象内の最大の過去番号を優先し、なければ最大の未来番号を返す。ポップアップ用の逆引きも同じ走査で作る。 */
+export function indexResponseAnchors(
+  index: number,
+  targets: readonly number[],
+  existing: Pick<ReadonlySet<number>, "has">,
+  sourcesByTarget?: Map<number, number[]>,
+): number | undefined {
+  let past: number | undefined;
+  let future: number | undefined;
+  for (const target of targets) {
+    if (target === index || !existing.has(target)) continue;
+    if (sourcesByTarget) {
+      const sources = sourcesByTarget.get(target);
+      if (sources) sources.push(index);
+      else sourcesByTarget.set(target, [index]);
     }
+    if (target < index) past = Math.max(past ?? target, target);
+    else future = Math.max(future ?? target, target);
   }
-
-  return sourcesByTarget;
+  return past ?? future;
 }

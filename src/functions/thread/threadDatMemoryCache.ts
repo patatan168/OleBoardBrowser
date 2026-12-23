@@ -66,6 +66,20 @@ export function getParsedThreadDatMemory(threadUrl: string, datText: string): ty
   return entry.posts;
 }
 
+/** 完全な行だけで構成される既知のDATに追記された場合、解析済み部分を返す。 */
+export function getParsedThreadDatPrefix(threadUrl: string, datText: string) {
+  const entry = threadDatMemoryCache.get(threadUrl);
+  if (
+    !entry?.posts?.length ||
+    entry.cache?.requiresFullRefresh ||
+    entry.datText.length >= datText.length ||
+    !entry.datText.endsWith("\n") ||
+    !datText.startsWith(entry.datText)
+  )
+    return null;
+  return { datText: entry.datText, posts: entry.posts };
+}
+
 /**
  * 読み込み処理が保持するDATと取得本文が一致する場合、LRU状態に依存せず解析済みレスを返す。
  * @param cachedDatText 読み込み開始時に取得した保存済みDAT。

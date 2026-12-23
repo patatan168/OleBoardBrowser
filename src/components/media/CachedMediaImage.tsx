@@ -1,5 +1,11 @@
 /** プレビュー画像の取得制限、キャッシュと表示状態を管理する。 */
-import { Image, type ImageProgressEventData, type ImageProps, type ImageSource } from "expo-image";
+import {
+  Image,
+  type ImageErrorEventData,
+  type ImageProgressEventData,
+  type ImageProps,
+  type ImageSource,
+} from "expo-image";
 import {
   type Ref,
   useCallback,
@@ -14,6 +20,7 @@ import {
 import { type GestureResponderEvent, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useMediaPreviewCacheReady } from "@/components/media/MediaPreviewCacheProvider";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import {
   formatMediaImageSizeBlockReason,
   type MediaImageSizeDecision,
@@ -166,6 +173,19 @@ export function CachedMediaImage({
   onPreviewReadyRef.current = onPreviewReady;
   const onPreviewSettledRef = useRef(onPreviewSettled);
   onPreviewSettledRef.current = onPreviewSettled;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  /** サイズ確認・サムネイル生成・本体取得の失敗を同じ表示へ反映する。 */
+  const failPreview = useCallback(
+    (event: ImageErrorEventData, manualRetryOnly: boolean) => {
+      rejectMediaPreviewCache(url);
+      rememberMediaPreviewFailure(url, manualRetryOnly);
+      setUrlLoadState({ url, state: "error" });
+      onPreviewSettledRef.current?.();
+      onErrorRef.current?.(event);
+    },
+    [url],
+  );
   const sizeGateKey = `${url}|${imageSizePolicy.maximumBytes ?? "unlimited"}|${imageSizePolicy.allowUnknownSize}`;
   const [sizeGate, setSizeGate] = useState<SizeGateState>(() =>
     imageSizePolicy.maximumBytes === null || hasMediaPreviewCache(url)
@@ -188,6 +208,7 @@ export function CachedMediaImage({
       );
       return;
     }
+    if (hasMediaPreviewFailure(url)) return;
     const controller = new AbortController();
     let active = true;
     // ディスク照会中は容量確認の表示を出さず、未保存と判明した画像だけ配信元へ問い合わせる。
@@ -209,27 +230,34 @@ export function CachedMediaImage({
         setSizeGate({ key: sizeGateKey, decision });
         if (!decision.allowed) onPreviewSettledRef.current?.();
       })
-      .catch(() => undefined);
+      .catch((reason) => {
+        if (active && shouldStopMediaAutoRetry(reason)) failPreview({ error: String(reason) }, true);
+      });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [allowUnknownSize, maximumBytes, sizeGateKey, sizeLimitOverridden, url]);
+  }, [allowUnknownSize, failPreview, maximumBytes, sizeGateKey, sizeLimitOverridden, url]);
 
   useEffect(() => {
-    if (!currentSizeDecision?.allowed || !sourceResolver) return;
+    if (!currentSizeDecision?.allowed || !sourceResolver || hasMediaPreviewFailure(url)) return;
     let active = true;
     void sourceResolver(url)
       .then((nextSource) => {
         if (active) setResolvedSource({ source: nextSource, url });
       })
-      .catch(() => {
-        if (active) setResolvedSource({ source: getMediaPreviewImageSource(url), url });
+      .catch((reason) => {
+        if (!active) return;
+        if (shouldStopMediaAutoRetry(reason)) {
+          failPreview({ error: String(reason) }, true);
+          return;
+        }
+        setResolvedSource({ source: getMediaPreviewImageSource(url), url });
       });
     return () => {
       active = false;
     };
-  }, [currentSizeDecision?.allowed, sourceResolver, url]);
+  }, [currentSizeDecision?.allowed, failPreview, sourceResolver, url]);
 
   const source = useMemo<string | ImageSource | null>(() => {
     if (!currentSizeDecision?.allowed) return null;
@@ -367,15 +395,12 @@ export function CachedMediaImage({
           onError={(event) => {
             if (activeLoad.current !== loadIdentity) return;
             activeLoad.current = null;
-            if (!isRetry && retryImgurPreview && isImgurPreviewUrl(url)) {
+            const manualRetryOnly = shouldStopMediaAutoRetry(event);
+            if (!manualRetryOnly && !isRetry && retryImgurPreview && isImgurPreviewUrl(url)) {
               setIsRetry(true);
               return;
             }
-            rejectMediaPreviewCache(url);
-            rememberMediaPreviewFailure(url);
-            markLoadState("error");
-            onPreviewSettledRef.current?.();
-            onError?.(event);
+            failPreview(event, manualRetryOnly);
           }}
           onLoad={(event) => {
             if (activeLoad.current !== loadIdentity) return;
@@ -397,7 +422,7 @@ export function CachedMediaImage({
           style={[StyleSheet.absoluteFill, imageStyle]}
         />
       ) : null}
-      {sizeGate.key === sizeGateKey && sizeGate.pending === "probe" ? (
+      {loadState === "loading" && sizeGate.key === sizeGateKey && sizeGate.pending === "probe" ? (
         <View pointerEvents="none" style={[styles.status, darkStatus && styles.statusDark]}>
           <Text style={[styles.loadingText, darkStatus && styles.loadingTextDark]}>画像サイズを確認中…</Text>
         </View>

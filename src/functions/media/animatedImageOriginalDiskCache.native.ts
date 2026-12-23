@@ -6,6 +6,7 @@ import { downloadMediaFile } from "@/functions/media/downloadMediaFile";
 import { AUXILIARY_MEDIA_CACHE_ITEM_LIMITS } from "@/functions/media/mediaCacheLimits";
 import { clearCacheDirectory } from "@/functions/media/mediaCacheOperations";
 import { getActiveMediaCacheLimits } from "@/functions/media/mediaCacheRuntime";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
 import { getResponseLayoutTestMedia } from "@/functions/thread/responseLayoutTestMediaRegistry";
 
@@ -64,7 +65,10 @@ export function getAnimatedImageOriginalCacheTargetUri(url: string) {
 
 /** AndroidではHTTP/1.1固定、その他では通常ストリームで原本を取得する。 */
 async function downloadOriginal(uri: string, headers: Record<string, string> | undefined, destination: File) {
-  const downloadedNatively = await downloadAnimatedImageFileHttp1(uri, destination.uri, headers).catch(() => false);
+  const downloadedNatively = await downloadAnimatedImageFileHttp1(uri, destination.uri, headers).catch((reason) => {
+    if (shouldStopMediaAutoRetry(reason)) throw reason;
+    return false;
+  });
   if (downloadedNatively) return destination;
   return downloadMediaFile(uri, destination, headers);
 }
@@ -85,7 +89,8 @@ function pruneCache(protectedUri: string) {
 /**
  * GIF/APNG/WebP/AVIF原本をストリーミングで専用キャッシュへ保存し、同一URLの取得を共有する。
  * @param url アニメーション画像のURL。
- * @returns OSデコーダーへ渡せるfile URI。取得失敗時はnull。
+ * @returns OSデコーダーへ渡せるfile URI。代替手段を試せる失敗ではnull。
+ * @throws 自動再試行を止めるHTTP応答の場合は元のエラーを通知する。
  */
 export function getAnimatedImageOriginalFileUri(url: string): Promise<string | null> {
   const cachedUri = getCachedAnimatedImageOriginalFileUri(url);
@@ -116,7 +121,8 @@ export function getAnimatedImageOriginalFileUri(url: string): Promise<string | n
         // 原本保存は完了しているため、整理だけ次回へ送る。
       }
       return cachedFile.uri;
-    } catch {
+    } catch (reason) {
+      if (shouldStopMediaAutoRetry(reason)) throw reason;
       return null;
     } finally {
       try {

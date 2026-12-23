@@ -131,6 +131,7 @@ export type ThreadLoaderRuntimeDependencies = Pick<
   ThreadScreenRuntime,
   | "url"
   | "offlineDatText"
+  | "initialReadBoundaryResponseNumber"
   | "layoutTestRefreshDat"
   | "layoutTestPost"
   | "initialCacheAbsent"

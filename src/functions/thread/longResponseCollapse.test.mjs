@@ -3,6 +3,7 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as historySwipe from "../settings/historySwipe.ts";
 import { getCollapsedResponseBody } from "./longResponseCollapse.ts";
+import * as responseAnchor from "./responseAnchor.ts";
 
 test("長文だけ先頭を残し、サロゲートペアを分断しない", () => {
   assert.equal(getCollapsedResponseBody("あ".repeat(100), 100), null);
@@ -15,6 +16,7 @@ test("保存された長文省略設定を範囲内へ正規化する", () => {
     new URL("../settings/interactionSettings.ts", import.meta.url),
     {
       "@react-native-async-storage/async-storage": { getItem: async () => null, setItem: async () => {} },
+      "@/functions/thread/responseAnchor": responseAnchor,
       "@/functions/settings/historySwipe": historySwipe,
       "@/functions/thread/responseActionFlick": {
         DEFAULT_RESPONSE_ACTION_FLICK_MAPPING: {},

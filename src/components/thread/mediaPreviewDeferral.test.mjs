@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { shouldStopMediaAutoRetry } from "../../functions/media/mediaHttpFailure.ts";
 import { MediaPreviewLoadQueue } from "../../functions/media/mediaPreviewLoadQueue.ts";
 import { MediaPreviewPriorities } from "../media/MediaPreviewPriorityContext.ts";
 
@@ -156,6 +157,7 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
   const options = {
     useMediaPreviewCacheReady: () => true,
     nativeAdaptiveThumbnailFit: "adaptive",
+    shouldStopMediaAutoRetry,
     hasMediaPreviewCache: () => true,
     isAnimatedImageUrl: () => false,
     getMediaPreviewImageSource: (url) => ({ uri: url }),

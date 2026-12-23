@@ -470,3 +470,63 @@ test("既読線を使わない先頭表示は余分な再配置を待たず完�
   f.measured(0);
   assert.equal(f.refs.restoreCompletedRef.current, true);
 });
+
+test("Androidの先頭固定時は全件実測と補正完了後の最初の静止フレームで表示する", () => {
+  const f = listFixture();
+  f.layout.atStart = true;
+  f.layout.observed = true;
+  f.load.contentReadyCacheKeysRef.current.add("a");
+  f.schedule();
+  f.frame();
+  assert.equal(f.notifications, 0);
+  f.load.contentReadyCacheKeysRef.current.add("b");
+  f.layout.correctionPending = true;
+  f.frame();
+  assert.equal(f.notifications, 0);
+  f.layout.correctionPending = false;
+  f.layout.revision++;
+  f.frame();
+  assert.equal(f.notifications, 0);
+  f.frame();
+  assert.equal(f.notifications, 1);
+  f.frame();
+  assert.equal(f.notifications, 1);
+});
+
+test("Android先頭の実測commitは未準備の本文や補正を待ち、RAFと二重に通知しない", () => {
+  const f = listFixture();
+  f.layout.atStart = true;
+  f.schedule();
+  f.load.contentReadyCacheKeysRef.current.add("a");
+  f.load.checkCommittedStart();
+  f.layout.observed = true;
+  f.load.checkCommittedStart();
+  f.load.contentReadyCacheKeysRef.current.add("b");
+  f.layout.correctionPending = true;
+  f.load.checkCommittedStart();
+  f.layout.correctionPending = false;
+  f.commit(false);
+  f.load.checkCommittedStart();
+  assert.equal(f.notifications, 0);
+  f.commit(true);
+  f.load.checkCommittedStart();
+  assert.equal(f.notifications, 1);
+  f.load.checkCommittedStart();
+  f.frame();
+  f.frame();
+  assert.equal(f.notifications, 1);
+  assert.equal(f.pendingFrames, 0);
+});
+
+test("途中位置とnative補正がないときは実測commitで静止待ちを省略しない", () => {
+  for (const androidAtomicPlacement of [true, false]) {
+    const f = listFixture({ androidAtomicPlacement });
+    f.layout.atStart = !androidAtomicPlacement;
+    f.layout.observed = true;
+    f.load.contentReadyCacheKeysRef.current.add("a").add("b");
+    f.schedule();
+    f.load.checkCommittedStart();
+    assert.equal(f.notifications, 0);
+    assert.equal(f.pendingFrames, 1);
+  }
+});

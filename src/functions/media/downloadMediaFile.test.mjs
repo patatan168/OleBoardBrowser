@@ -69,3 +69,26 @@ test("Androidの再取得にも画像用の通信を使い、動画保存は従�
   await module.downloadMediaFile(url, module.destination, {}, "video");
   assert.deepEqual(calls, ["image", "image", "video"]);
 });
+
+test("Androidのサムネイル再取得はGETにサイズ制限を渡し、失敗時は別経路で再送しない", async () => {
+  const calls = [];
+  const module = load("android", {
+    downloadPreviewFileAsync: async (...args) => {
+      calls.push(args);
+      throw new Error("HTTP 410");
+    },
+    downloadImageFileAsync: async () => calls.push("unexpected"),
+  });
+  const url = "https://example.test/expired.jpg";
+  const headers = { "User-Agent": "fixture" };
+  assert.equal(module.checksPreviewSizeOnDownload, true);
+  await assert.rejects(
+    module.downloadMediaFile(url, module.destination, headers, "image", {
+      maximumBytes: 1024,
+      allowUnknownSize: false,
+    }),
+    /410/,
+  );
+  assert.deepEqual(calls, [[url, module.destination.uri, headers, 1024, false]]);
+  assert.equal(load("android", {}).checksPreviewSizeOnDownload, false);
+});

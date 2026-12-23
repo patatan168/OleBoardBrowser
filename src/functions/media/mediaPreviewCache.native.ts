@@ -1,13 +1,17 @@
 /** 画像・動画の保存容量を設定し、キャッシュ修復と一括削除を管理する。 */
+
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { File, Paths } from "expo-file-system";
 import { Image, type ImageSource } from "expo-image";
 import { clearVideoCacheAsync, setVideoCacheSizeAsync } from "expo-video";
 import { Platform } from "react-native";
+import { createSerialTaskQueue } from "@/functions/common/serialTaskQueue";
+import { createSharedInitialization } from "@/functions/common/sharedInitialization";
 import { clearAnimatedImageOriginalDiskCache } from "@/functions/media/animatedImageOriginalDiskCache";
 import { downloadMediaFile } from "@/functions/media/downloadMediaFile";
 import { runCacheClearOperations } from "@/functions/media/mediaCacheOperations";
 import { getActiveMediaCacheLimits, loadActiveMediaCacheLimits } from "@/functions/media/mediaCacheRuntime";
+import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
 import { createMediaPreviewCacheState } from "@/functions/media/mediaPreviewCacheState";
 import { clearMediaPreviewFailures } from "@/functions/media/mediaPreviewFailureMemory";
@@ -19,6 +23,7 @@ import {
   waitForVideoThumbnailDiskWrites,
 } from "@/functions/media/videoThumbnailMemory";
 
+export { checksPreviewSizeOnDownload } from "@/functions/media/downloadMediaFile";
 export type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
 
 const MEGABYTE = 1024 * 1024;
@@ -27,8 +32,7 @@ const IOS_NATIVE_MEMORY_ITEM_LIMIT = 256;
 const REPAIRED_CACHE_KEYS_STORAGE_KEY = "media-preview-repaired-cache-keys-v1";
 const cacheState = createMediaPreviewCacheState();
 const pendingCacheChecks = new Map<string, Promise<boolean>>();
-let configurationPromise: Promise<void> | null = null;
-let repairMappingSaveQueue: Promise<void> = Promise.resolve();
+const enqueueMappingSave = createSerialTaskQueue();
 
 /** expo-imageへ渡す元の取得先とキャッシュキーを返す。 */
 function getBaseImageSource(url: string) {
@@ -53,10 +57,7 @@ async function loadRepairedCacheKeys() {
 /** 現在の修復キー対応表を直列化して保存する。 */
 function enqueueRepairedCacheKeysSave() {
   const snapshot = cacheState.serializeMappings();
-  repairMappingSaveQueue = repairMappingSaveQueue
-    .catch(() => undefined)
-    .then(() => AsyncStorage.setItem(REPAIRED_CACHE_KEYS_STORAGE_KEY, snapshot));
-  return repairMappingSaveQueue;
+  return enqueueMappingSave(() => AsyncStorage.setItem(REPAIRED_CACHE_KEYS_STORAGE_KEY, snapshot));
 }
 
 /** 一時ファイルへ元画像の拡張子を引き継ぎ、GIFなどの形式判定を保つ。 */
@@ -98,23 +99,18 @@ export async function getMediaPreviewCacheFileUri(url: string) {
  * Android画像は同じネイティブ保存値をGlide初期化時に適用する。
  * @returns キャッシュ設定の完了を表すPromise。
  */
-export function configureMediaPreviewCache() {
-  if (!configurationPromise) {
-    configurationPromise = (async () => {
-      const cacheLimits = await loadActiveMediaCacheLimits();
-      await loadRepairedCacheKeys().catch(() => undefined);
-      await setVideoCacheSizeAsync(cacheLimits.videoMb * MEGABYTE);
-      if (Platform.OS === "ios") {
-        Image.configureCache({
-          maxDiskSize: cacheLimits.imageMb * MEGABYTE,
-          maxMemoryCost: IOS_NATIVE_MEMORY_CAPACITY_MB * MEGABYTE,
-          maxMemoryCount: IOS_NATIVE_MEMORY_ITEM_LIMIT,
-        });
-      }
-    })();
+export const configureMediaPreviewCache = createSharedInitialization(async () => {
+  const cacheLimits = await loadActiveMediaCacheLimits();
+  await setVideoCacheSizeAsync(cacheLimits.videoMb * MEGABYTE);
+  if (Platform.OS === "ios") {
+    Image.configureCache({
+      maxDiskSize: cacheLimits.imageMb * MEGABYTE,
+      maxMemoryCost: IOS_NATIVE_MEMORY_CAPACITY_MB * MEGABYTE,
+      maxMemoryCount: IOS_NATIVE_MEMORY_ITEM_LIMIT,
+    });
   }
-  return configurationPromise;
-}
+  await loadRepairedCacheKeys().catch(() => undefined);
+});
 
 /** この実行中にネイティブキャッシュ済みと確認できたURLか同期判定する。 */
 export function hasMediaPreviewCache(url: string) {
@@ -167,8 +163,10 @@ export async function getMediaPreviewCacheInfo(): Promise<MediaPreviewCacheInfo>
 /**
  * 元URLを改変せずに画像を再取得し、新しいキャッシュキーへ正常な元データを書き込む。
  * @param url 再取得する画像URL。
+ * @param policy GET応答で確認するサイズ制限。
+ * @returns 新しい取得や一括削除により結果が破棄された場合はfalse。
  */
-export async function repairMediaPreviewCache(url: string) {
+export async function repairMediaPreviewCache(url: string, policy?: MediaImageSizePolicy) {
   await configureMediaPreviewCache();
   const { source, cacheKey: baseKey } = getBaseImageSource(url);
   const uri = typeof source === "string" ? source : source.uri;
@@ -180,13 +178,13 @@ export async function repairMediaPreviewCache(url: string) {
     `media-preview-repair-${Date.now()}-${ticket.sequence}${getTemporaryImageExtension(uri)}`,
   );
   try {
-    const downloadedFile = await downloadMediaFile(uri, temporaryFile, headers);
-    if (!cacheState.isRepairCurrent(ticket)) return;
+    const downloadedFile = await downloadMediaFile(uri, temporaryFile, headers, "image", policy);
+    if (!cacheState.isRepairCurrent(ticket)) return false;
     const repairedKey = `${baseKey}#ole-cache-repair-${Date.now()}-${ticket.sequence}`;
     await Image.writeToCacheAsync(downloadedFile.uri, repairedKey);
-    if (!cacheState.isRepairCurrent(ticket)) return;
-    if (!cacheState.stageRepair(ticket, repairedKey)) return;
+    if (!cacheState.isRepairCurrent(ticket)) return false;
     await Image.clearMemoryCache().catch(() => false);
+    return cacheState.stageRepair(ticket, repairedKey);
   } finally {
     cacheState.finishRepair(ticket);
     try {

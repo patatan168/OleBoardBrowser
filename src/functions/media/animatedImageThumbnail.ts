@@ -7,6 +7,7 @@ import {
   getAnimatedImageOriginalFileUri,
   waitForAnimatedImageViewerRelease,
 } from "@/functions/media/animatedImageOriginalDiskCache";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { getMediaPreviewImageSource } from "@/functions/media/mediaPreviewCache";
 import { isAnimatedImageUrl, isGifImageUrl } from "@/functions/media/mediaUrl";
 
@@ -94,7 +95,7 @@ async function writeRangedGifThumbnail(source: string | ImageSource, cacheKey: s
   }
 }
 
-/** GIF/APNGの静止サムネイルを解決し、生成失敗時はnullを返す。 */
+/** GIF/APNGの静止サムネイルを解決し、原本の取得に切り替えられる場合だけnullを返す。 */
 async function resolveAnimatedImageThumbnail(url: string): Promise<ImageSource | null> {
   const source = getMediaPreviewImageSource(url);
   const cacheKey = getAnimatedImageThumbnailCacheKey(url);
@@ -125,7 +126,8 @@ async function resolveAnimatedImageThumbnail(url: string): Promise<ImageSource |
       await Image.writeToCacheAsync(originalFileUri, originalCacheKey);
       await writeStaticThumbnail(originalFileUri, cacheKey);
       return withCacheKey(source, cacheKey);
-    } catch {
+    } catch (reason) {
+      if (shouldStopMediaAutoRetry(reason)) throw reason;
       return null;
     }
   })().finally(() => {

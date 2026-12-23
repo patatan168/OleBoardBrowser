@@ -34,12 +34,12 @@ import {
   type ThreadRefreshPosition,
   type ThreadScrollbarSide,
 } from "@/functions/settings/interactionSettings";
+import { MAX_ANCHOR_TARGETS, MIN_ANCHOR_TARGET_LIMIT } from "@/functions/thread/responseAnchor";
 import {
   MAX_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   MIN_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   THREAD_ACTION_LONG_PRESS_DELAY_STEP_MS,
 } from "@/functions/thread/threadInteractionTiming";
-
 import { SettingsSegmentedControl } from "./SettingsSegmentedControl";
 import { useInteractionSettingsEditor } from "./useInteractionSettingsEditor";
 
@@ -248,6 +248,41 @@ export function InteractionSettingsPanel({ settings, onSave }: Props) {
     <ScrollView contentContainerStyle={settingsPanelStyles.container}>
       <BoardUpdateSoundSettingsPanel />
       <ScrollbarSettingsControls settings={displaySettings} onChange={updateSetting} />
+      <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
+        <View style={settingsPanelStyles.settingRow}>
+          <View style={settingsPanelStyles.settingCopy}>
+            <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>
+              返信先が多いレスの安価を無視
+            </Text>
+            <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+              1レスの返信先が上限を超えたら、そのレスの安価をすべて無視します。返信数、ツリー、ポップアップに反映しません。
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="返信先が多いレスの安価を無視"
+            value={displaySettings.anchorTargetLimitEnabled}
+            onValueChange={(anchorTargetLimitEnabled) => updateSetting({ anchorTargetLimitEnabled })}
+          />
+        </View>
+        {displaySettings.anchorTargetLimitEnabled ? (
+          <>
+            <NumericStepper
+              value={displaySettings.anchorTargetLimit}
+              minimum={MIN_ANCHOR_TARGET_LIMIT}
+              maximum={MAX_ANCHOR_TARGETS}
+              step={1}
+              suffix="件"
+              decreaseLabel="返信先の上限を減らす"
+              increaseLabel="返信先の上限を増やす"
+              inputLabel="返信先の上限を入力"
+              onCommit={(anchorTargetLimit) => updateSetting({ anchorTargetLimit })}
+            />
+            <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+              範囲指定や複数行の安価を合計し、同じ返信先は1件と数えます。
+            </Text>
+          </>
+        ) : null}
+      </View>
       <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
         <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>自動スクロールの速度</Text>
         <NumericStepper

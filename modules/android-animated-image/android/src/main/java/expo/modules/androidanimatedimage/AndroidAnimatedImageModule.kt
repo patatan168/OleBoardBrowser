@@ -16,12 +16,20 @@ class AndroidAnimatedImageModule : Module() {
 
     AsyncFunction("downloadFileAsync") Coroutine { sourceUri: String, destinationUri: String, headers: Map<String, String> ->
       val context = appContext.reactContext ?: throw IllegalStateException("React Contextを取得できません")
-      downloadFileHttp1(context, sourceUri, destinationUri, headers, http1Fallback = false, image = false)
+      downloadFileHttp1(context, sourceUri, destinationUri, headers, http1Fallback = false)
     }
 
     AsyncFunction("downloadImageFileAsync") Coroutine { sourceUri: String, destinationUri: String, headers: Map<String, String> ->
       val context = appContext.reactContext ?: throw IllegalStateException("React Contextを取得できません")
       downloadFileHttp1(context, sourceUri, destinationUri, headers, http1Fallback = false)
+    }
+
+    AsyncFunction("downloadPreviewFileAsync") Coroutine {
+      sourceUri: String, destinationUri: String, headers: Map<String, String>,
+      maximumBytes: Int, allowUnknownSize: Boolean ->
+      val context = appContext.reactContext ?: throw IllegalStateException("React Contextを取得できません")
+      downloadFileHttp1(context, sourceUri, destinationUri, headers, http1Fallback = false,
+        preview = PreviewDownload(maximumBytes, allowUnknownSize))
     }
 
     AsyncFunction("createGifThumbnailAsync") Coroutine {

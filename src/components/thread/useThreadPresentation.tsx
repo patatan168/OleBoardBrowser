@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Platform } from "react-native";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
 import { filterArrayPreservingIdentity } from "@/functions/common/filterArrayPreservingIdentity";
-import type { typeParseDat } from "@/functions/dat/parseDat";
+import { applyAnchorTargetLimit, type typeParseDat } from "@/functions/dat/parseDat";
 import { yieldDatNativeControl } from "@/functions/dat/yieldDatNativeControl";
 import { extractMediaLinks, type MediaLink } from "@/functions/media/mediaUrl";
 import { compileNgRules, createNgMatchesByIndex, filterNgResponses } from "@/functions/ng/ngRuleApplication";
@@ -20,7 +20,7 @@ import {
 import { formatResponseBodyForDisplay } from "@/functions/thread/formatResponseBodyForDisplay";
 import { getCollapsedResponseBody } from "@/functions/thread/longResponseCollapse";
 import { getResponseAliasName } from "@/functions/thread/responseAliasStorage";
-import { findResponseIndexesReferringToTargets } from "@/functions/thread/responseAnchor";
+import { findResponseIndexesReferringToTargets, shouldIgnoreResponseAnchors } from "@/functions/thread/responseAnchor";
 import { splitResponseBodyIntoRenderChunks } from "@/functions/thread/responseBodyRenderChunks";
 import { getInitialResponseBodyRenderCount } from "@/functions/thread/responseBodyRenderProgress";
 import { tokenizeResponseBody } from "@/functions/thread/responseBodyTokens";
@@ -94,7 +94,7 @@ export function useThreadPresentation(
     deferMediaPreviews,
     initialRenderReady,
     loading,
-    parsedDat,
+    parsedDat: storedDat,
     boardDefaultName,
     setPopupHistory,
     searchOrMode,
@@ -167,6 +167,8 @@ export function useThreadPresentation(
       responseSurfaceOpacity,
     ],
   );
+  const targetLimit = interactionSettings.anchorTargetLimitEnabled ? interactionSettings.anchorTargetLimit : 0;
+  const parsedDat = useMemo(() => applyAnchorTargetLimit(storedDat, targetLimit), [storedDat, targetLimit]);
   const compiledNgRules = useMemo(() => compileNgRules(ngRules, boardUrl), [boardUrl, ngRules]);
   const ngMatchesByIndex = useMemo(() => {
     const startedAt = performance.now();
@@ -234,13 +236,13 @@ export function useThreadPresentation(
   );
   const contentModels = useMemo(() => {
     const startedAt = performance.now();
-    const models = getOrCreateThreadPresentationContentModels(url, ngContentDat, boardDefaultName);
+    const models = getOrCreateThreadPresentationContentModels(url, ngContentDat, boardDefaultName, targetLimit);
     traceThreadLayout("presentation-model-build", {
       durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
       responseCount: ngContentDat.length,
     });
     return models;
-  }, [boardDefaultName, ngContentDat, url]);
+  }, [boardDefaultName, ngContentDat, url, targetLimit]);
   const { negativeWarningCounts, responseAnchorTargetIndexes, responseIdentityIndex, responseReferenceCounts } =
     contentModels;
   const knownBodyWacchois = useMemo(
@@ -355,23 +357,27 @@ export function useThreadPresentation(
         cache.knownWacchois = knownBodyWacchois;
       }
       const cached = cache.entries.get(item.hash);
-      if (cached?.body === displayBody && cached.asciiArtEnabled === asciiArtEnabled) {
+      if (
+        cached?.body === displayBody &&
+        cached.targetLimit === targetLimit &&
+        cached.asciiArtEnabled === asciiArtEnabled
+      ) {
         return rememberThreadLazyCacheEntry(cache.entries, item.hash, cached);
       }
       const bodyChunks =
         Platform.OS === "android" && !asciiArtEnabled ? splitResponseBodyIntoRenderChunks(displayBody) : [displayBody];
-      const chunks =
-        bodyChunks.length === 1
-          ? [tokenizeResponseBody(displayBody, knownBoardUrlSet, knownBodyWacchois)]
-          : bodyChunks.map((bodyChunk) => tokenizeResponseBody(bodyChunk, knownBoardUrlSet, knownBodyWacchois));
+      const ignoreAnchors = shouldIgnoreResponseAnchors(item.body, targetLimit);
+      const chunks = bodyChunks.map((chunk) =>
+        tokenizeResponseBody(chunk, knownBoardUrlSet, knownBodyWacchois, targetLimit, ignoreAnchors),
+      );
       const tokens =
         chunks.length === 1
           ? chunks[0]
           : chunks.flatMap((chunk, index) => (index === 0 ? chunk : [{ type: "text" as const, text: "\n" }, ...chunk]));
-      const entry = { asciiArtEnabled, body: displayBody, chunks, tokens };
+      const entry = { asciiArtEnabled, body: displayBody, chunks, tokens, targetLimit };
       return rememberThreadLazyCacheEntry(cache.entries, item.hash, entry);
     },
-    [bodyTokenCacheRef, knownBoardUrlSet, knownBodyWacchois],
+    [bodyTokenCacheRef, knownBoardUrlSet, knownBodyWacchois, targetLimit],
   );
   /** ポップアップも一覧と同じ遅延キャッシュから本文トークンを取得する。 */
   const getBodyTokens = useCallback(
@@ -398,6 +404,7 @@ export function useThreadPresentation(
       const cached = responseRenderModels.get(item.hash);
       if (
         cached?.sourceBody === item.body &&
+        cached.targetLimit === targetLimit &&
         cached.displayBody === displayBody &&
         cached.longResponseCollapsed === (collapsedBody !== null) &&
         cached.asciiArtEnabled === asciiArtEnabled &&
@@ -412,6 +419,7 @@ export function useThreadPresentation(
       }
       const bodyTokenChunks = getBodyTokenCacheEntry(item, displayBody, asciiArtEnabled).chunks;
       const model = {
+        targetLimit,
         asciiArtEnabled,
         longResponseCollapsed: collapsedBody !== null,
         bodyFontSize: interactionSettings.responseBodyFontSize,
@@ -455,6 +463,7 @@ export function useThreadPresentation(
       knownBoardUrlSet,
       knownBodyWacchois,
       responseRenderModels,
+      targetLimit,
     ],
   );
   const ownPostIndexes = useMemo(
@@ -588,27 +597,29 @@ export function useThreadPresentation(
   }, [ngFilteredDat, searchMatcher, searchTerms.length, searchableTextByHash]);
 
   const orderedDat = useMemo(() => {
+    const responseCache = displayedResponseCacheRef.current;
+    const normalCache = normalDisplayedDatCacheRef.current;
+    const cachedTree = normalCache?.source === ngFilteredDat ? normalCache.items : undefined;
+    // 通常表示へ戻しても同じレス列のツリーは保持し、元の列が変わったら解放する。
     if (!treeMode) {
-      displayedResponseCacheRef.current.clear();
-      if (filteredDat === ngFilteredDat) {
-        normalDisplayedDatCacheRef.current = { items: filteredDat, source: ngFilteredDat, treeMode: false };
+      if (!cachedTree) {
+        normalDisplayedDatCacheRef.current = null;
+        responseCache.clear();
       }
       return filteredDat;
     }
-    const normalCache = normalDisplayedDatCacheRef.current;
-    if (filteredDat === ngFilteredDat && normalCache?.source === ngFilteredDat && normalCache.treeMode === treeMode) {
-      pruneDisplayedResponseCache(displayedResponseCacheRef.current, normalCache.items);
-      return normalCache.items;
+    if (filteredDat === ngFilteredDat && cachedTree) {
+      if (responseCache.size > cachedTree.length) pruneDisplayedResponseCache(responseCache, cachedTree);
+      return cachedTree;
     }
-    const responseCache = displayedResponseCacheRef.current;
     const reusableTreeAnchorTargetIndexes =
       ngContentDat.length === ngFilteredDat.length ? responseAnchorTargetIndexes : undefined;
     const nextItems = createResponseTree(filteredDat, undefined, reusableTreeAnchorTargetIndexes);
-    const retainedNormalItems =
-      normalCache?.source === ngFilteredDat && normalCache.treeMode === treeMode ? normalCache.items : [];
-    const displayedItems = reuseAndPruneDisplayedResponses(nextItems, responseCache, retainedNormalItems);
+    const displayedItems = reuseAndPruneDisplayedResponses(nextItems, responseCache, cachedTree);
     if (filteredDat === ngFilteredDat) {
-      normalDisplayedDatCacheRef.current = { items: displayedItems, source: ngFilteredDat, treeMode };
+      normalDisplayedDatCacheRef.current = { items: displayedItems, source: ngFilteredDat };
+    } else if (!cachedTree) {
+      normalDisplayedDatCacheRef.current = null;
     }
     return displayedItems;
   }, [
@@ -617,8 +628,7 @@ export function useThreadPresentation(
     ngFilteredDat,
     responseAnchorTargetIndexes,
     treeMode,
-    normalDisplayedDatCacheRef.current,
-    displayedResponseCacheRef.current,
+    displayedResponseCacheRef,
     normalDisplayedDatCacheRef,
   ]);
   const { displayedDat, applyTreeUpdate } = useThreadTreeUpdates(runtime, orderedDat, ngContentDat);

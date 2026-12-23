@@ -6,6 +6,7 @@ import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
 import { getAnimatedImageThumbnailSource } from "@/functions/media/animatedImageThumbnail";
 import { loadImgurAlbumPreviewUrl } from "@/functions/media/imgurAlbum";
+import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import {
   checkMediaPreviewCache,
@@ -179,8 +180,9 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
       enforceEarlyResizing
       onDisplay={markDisplayed}
       onLoad={markDisplayed}
-      onError={() => {
+      onError={(event) => {
         if (activeUrl.current !== props.url) return;
+        if (shouldStopMediaAutoRetry(event)) rememberMediaPreviewFailure(props.url, true);
         activeUrl.current = null;
         setCachedUrl(null);
       }}
@@ -352,7 +354,7 @@ function VideoBadge() {
 }
 
 /** 取得失敗が確定した画像を、画像用Hookやネイティブ画像Viewを作らず固定高で表示する。 */
-function FailedMediaPreview({ dark, height, media, width }: PreviewFrame & Pick<AlbumPreviewProps, "media">) {
+export function FailedMediaPreview({ dark, height, media, width }: PreviewFrame & Pick<AlbumPreviewProps, "media">) {
   return (
     <View style={[styles.preview, { width, height }]}>
       <View style={[styles.albumPlaceholder, dark && styles.placeholderDark, { width, height }]}>

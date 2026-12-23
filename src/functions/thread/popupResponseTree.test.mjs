@@ -26,7 +26,7 @@ test("別の安価を開く場合も返信索引を共有し、NGで表示対象
     [1, 2],
   );
   const firstReads = indexBuildReads;
-  assert.ok(firstReads > 0);
+  assert.equal(firstReads, 1, "表示範囲外の親選択と逆引きは同じ走査で作る");
   assert.deepEqual(
     Array.from(context.createTree([1]), (row) => row.index),
     [1, 2],
@@ -72,25 +72,25 @@ test("大きいレス列から一部の枝を開いても元の列の兄弟順�
 test("返信として含めたレスでも新たな安価対象になったら未走査の祖先を補う", () => {
   const items = [item(1), item(2), item(3, [1, 2]), item(4, [3])];
   assert.deepEqual(
-    Array.from(createResponseContextTrees(items, [2, 4]), (row) => row.index).sort((a, b) => a - b),
+    Array.from(createResponseContextTrees(items, [1, 4]), (row) => row.index).sort((a, b) => a - b),
     [1, 2, 3, 4],
   );
 });
 
-test("最初の参照先が表示対象外でも、ポップアップ内の別の返信先へつなぐ", () => {
+test("最大の参照先が表示対象外なら、ポップアップ内の次に大きい過去レスへつなぐ", () => {
   const items = [item(1), item(2), item(3, [1, 2]), item(4, [3])];
-  const tree = createResponseContextTrees(items, [2]);
+  const tree = createResponseContextTrees(items, [1]);
   assert.deepEqual(
     Array.from(tree, (row) => [row.index, row.treeParent, row.treeDepth]),
     [
-      [2, null, 0],
-      [3, 2, 1],
+      [1, null, 0],
+      [3, 1, 1],
       [4, 3, 2],
     ],
   );
 });
 
-test("未来レスへの参照も、参照先の直後へ返信の枝としてまとめる", () => {
+test("過去の候補がなければ未来レスの子になり、その下に通常の返信が続く", () => {
   const items = [item(5, [8]), item(6, [5]), item(8)];
   const tree = createResponseContextTrees(items, [8]);
   assert.deepEqual(
@@ -103,8 +103,7 @@ test("未来レスへの参照も、参照先の直後へ返信の枝として�
   );
   assert.deepEqual(
     Array.from(createResponseTree(items), (row) => row.index),
-    [5, 6, 8],
-    "通常一覧の並び方は維持する",
+    [8, 5, 6],
   );
 });
 
@@ -123,14 +122,18 @@ test("循環・自己参照・重複参照でもレスを一度ずつ表示し�
   assert.equal(tree.filter((row) => row.treeDepth === 0).length, 2);
 });
 
-test("長い未来参照の連鎖でも実際の深さを保ち、一本道の字下げは10段で止める", () => {
+test("長い未来参照の連鎖でも枝ごとに未来への接続は一度までにする", () => {
   const items = Array.from({ length: 10000 }, (_, i) => item(i + 1, i === 9999 ? [] : [i + 2]));
   const tree = createResponseContextTrees(items, [10000]);
   assert.equal(tree.length, 10000);
-  assert.equal(tree[0].index, 10000);
+  assert.equal(tree[0].index, 2);
   assert.equal(new Set(tree.map((row) => row.index)).size, 10000);
-  assert.equal(tree.at(-1).treeDepth, 9999);
-  assert.ok(tree.every((row, depth) => row.treeIndentLevel === Math.min(depth, 10)));
+  assert.ok(
+    tree.every(
+      (row, i) =>
+        row.index === (i % 2 ? i : i + 2) && row.treeParent === (i % 2 ? i + 1 : null) && row.treeDepth === i % 2,
+    ),
+  );
 });
 
 test("通常一覧とポップアップとも10段まで字下げし、枝を戻る行の返信先を保持する", () => {
@@ -188,7 +191,7 @@ test("複数安価でつながる根を同じ会話に集め、無関係な根�
   const tree = createResponseContextTrees(items, [1, 10, 20]);
   assert.deepEqual(
     Array.from(tree, (row) => row.index),
-    [1, 21, 22, 20, 10, 23],
+    [1, 22, 20, 21, 10, 23],
   );
   assert.deepEqual(
     Array.from(tree, (row) => row.treeConversationRoot),
@@ -235,4 +238,61 @@ test("実機用DATでも2の枝と4の枝を分け、4の直後へ7を置く", a
     Array.from(createResponseContextTrees(posts, [8]), (row) => row.index),
     [8, 9],
   );
+});
+
+test("通常一覧・ポップアップ・祖先探索は、複数の未来番号や自己、不在番号を飛ばして最大の過去番号を選ぶ", () => {
+  for (const targets of [
+    [2, 7, 12, 6, 10, 11, 9],
+    [12, 11, 10, 9, 7, 6, 2],
+    [2, 6, 7, 7],
+  ]) {
+    const items = [item(2), item(6), item(7), item(10, targets), item(11), item(12)];
+    for (const tree of [createResponseTree(items), createResponseContextTrees(items, [2, 6, 7, 10, 11, 12])]) {
+      assert.equal(tree.find((row) => row.index === 10).treeParent, 7);
+    }
+    assert.deepEqual(
+      Array.from(createResponseContextTrees(items, [10]), (row) => row.index),
+      [7, 10],
+    );
+  }
+});
+
+test("過去に候補がない場合だけ、存在する最も先の未来の親を一つ選ぶ", () => {
+  const items = [item(10, [15, 9, 10, 12, 99]), item(12), item(15)];
+  for (const tree of [createResponseTree(items), createResponseContextTrees(items, [10])]) {
+    assert.equal(tree.find((row) => row.index === 10).treeParent, 15);
+  }
+  assert.deepEqual(
+    Array.from(createResponseContextTrees(items, [10]), (row) => row.index),
+    [15, 10],
+  );
+});
+
+test("未来の親から過去の返信をたどって循環する場合も、過去への返信を優先する", () => {
+  const items = [item(10, [15]), item(12, [10]), item(15, [12])];
+  for (const tree of [createResponseTree(items), createResponseContextTrees(items, [10])]) {
+    assert.deepEqual(
+      Array.from(tree, (row) => row.treeParent),
+      [null, 10, 12],
+    );
+  }
+});
+
+test("全件を含むポップアップは親を再計算せず、部分表示では存在する親を選び直す", () => {
+  const items = [item(2), item(7), item(10, [2, 7]), item(12, [10])];
+  const targets = new Map(items.map((row) => [row.index, row.anchorTargets]));
+  let reads = 0;
+  const get = targets.get.bind(targets);
+  targets.get = (index) => {
+    if (index === 10) reads++;
+    return get(index);
+  };
+  const context = createResponseContextModel(items, targets);
+  const parent = (indexes) => context.createTree(indexes).find((row) => row.index === 10).treeParent;
+  assert.equal(parent([2, 7]), 7);
+  assert.equal(reads, 2, "初回の索引作成と会話のグループ化");
+  assert.equal(parent([2, 7]), 7);
+  assert.equal(reads, 3, "再表示では会話のグループ化だけ");
+  assert.equal(parent([2]), 2);
+  assert.equal(parent([2, 7]), 7);
 });

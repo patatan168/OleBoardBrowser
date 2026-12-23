@@ -9,6 +9,7 @@ export type BodyTokenCache = {
   entries: Map<
     string,
     {
+      targetLimit: number;
       asciiArtEnabled: boolean;
       body: string;
       chunks: readonly (readonly ResponseBodyToken[])[];

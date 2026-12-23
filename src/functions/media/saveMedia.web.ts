@@ -1,4 +1,5 @@
 import { getMediaFileName } from "@/functions/media/mediaFileName";
+import { MediaHttpError, shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import type { MediaLink } from "@/functions/media/mediaUrl";
 import type {
@@ -48,12 +49,13 @@ export async function saveMedia(media: MediaLink, _options: SaveMediaOptions): P
   const fileName = getMediaFileName(media);
   try {
     const response = await fetch(getMediaRequestUrl(media.previewUrl));
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw new MediaHttpError(response.status);
     const objectUrl = URL.createObjectURL(await response.blob());
     clickDownloadLink(objectUrl, fileName);
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     return "saved";
-  } catch {
+  } catch (reason) {
+    if (shouldStopMediaAutoRetry(reason)) throw reason;
     clickDownloadLink(media.previewUrl, fileName, true);
     return "opened";
   }

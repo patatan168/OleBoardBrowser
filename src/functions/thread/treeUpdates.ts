@@ -72,10 +72,14 @@ export function arrangeTreeUpdates(
 
   /** 各更新内で最初に現れた返信の順に枝を作る。異なる更新の同一親とは分ける。 */
   function groupReplies(numbers: readonly number[]) {
+    const inGroup = new Set(numbers);
     const byParent = new Map<number, Branch>();
     for (const number of numbers) {
       const item = byNumber.get(number);
       if (!item) continue;
+      // 同じ更新の親や後から届いた未来の親は、ツリー順に走査するときに枝を引き継ぐ。
+      const parent = item.treeParent;
+      if (parent != null && (inGroup.has(parent) || (parent > number && byNumber.has(parent)))) continue;
       const key = item.treeParent ?? number;
       let branch = byParent.get(key);
       if (!branch) {
@@ -84,7 +88,6 @@ export function arrangeTreeUpdates(
         groups.push(branch);
         byParent.set(key, branch);
       }
-      byParent.set(number, branch);
       membership.set(number, branch);
     }
   }

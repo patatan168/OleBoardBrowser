@@ -17,6 +17,7 @@ export function createOptimisticSaveQueue<T>(
   let current = initialValue;
   let persisted = initialValue;
   let revision = 0;
+  let replacedAt = 0;
   const enqueue = createSerialTaskQueue();
 
   /**
@@ -24,7 +25,7 @@ export function createOptimisticSaveQueue<T>(
    * @param value 保存状態と表示状態の両方へ反映する値。
    */
   const replace = (value: T) => {
-    revision += 1;
+    replacedAt = ++revision;
     current = persisted = value;
     publish(value);
   };
@@ -42,7 +43,8 @@ export function createOptimisticSaveQueue<T>(
     return enqueue(async () => {
       try {
         await save(value);
-        persisted = value;
+        // 置換前の保存結果は、以後の失敗時の復元先にしない。
+        if (request > replacedAt) persisted = value;
       } catch (reason) {
         if (revision === request) {
           current = persisted;

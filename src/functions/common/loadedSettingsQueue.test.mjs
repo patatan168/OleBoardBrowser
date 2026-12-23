@@ -118,3 +118,25 @@ test("実値の取得中に無効化された場合は初期値を復元元と�
   finish("obsolete");
   await assert.rejects(read, /読み込/);
 });
+
+test("未完了の保存がある設定を無効化しても、再読み込みで保存前の値へ戻らない", async () => {
+  const write = Promise.withResolvers();
+  let stored = "initial";
+  const queue = createLoadedSettingsQueue(
+    "default",
+    async () => stored,
+    async (value) => {
+      await write.promise;
+      stored = value;
+    },
+    () => {},
+  );
+  await queue.reload();
+  const saving = queue.update("edited");
+  queue.invalidate();
+  queue.invalidate();
+  const reading = queue.getLoaded();
+  write.resolve();
+  await saving;
+  assert.equal(await reading, "edited");
+});
