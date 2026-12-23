@@ -37,7 +37,7 @@ test("画像のHEADが5秒間無応答なら中断し、サイズ不明の設定
     assert.equal((await pending).allowed, allowUnknownSize);
     assert.equal(requestSignal.aborted, true);
   }
-  for (status of [404, 410, 429, 503, 405]) {
+  for (status of [403, 404, 410, 429, 503, 405]) {
     const probe = probeMediaImageSize("https://example.test/image", { maximumBytes: 1000, allowUnknownSize: true });
     if (status === 405 || status === 429) assert.equal((await probe).allowed, true);
     else await assert.rejects(probe, { name: "MediaHttpError", status });

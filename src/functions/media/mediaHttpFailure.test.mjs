@@ -5,6 +5,8 @@ import * as http from "./mediaHttpFailure.ts";
 
 test("メディアのHTTP応答とSDKエラーだけを判定し、ファイル名や対象外のエラーは除く", () => {
   for (const reason of [
+    { status: 403 },
+    { message: "Source error Response code: 403" },
     { status: 404 },
     new http.MediaHttpError(503, "サービスを利用できません"),
     "HTTP 503",
@@ -31,7 +33,7 @@ test("メディアのHTTP応答とSDKエラーだけを判定し、ファイル�
 
 test("Web一括保存では自動再試行対象外の画像・動画を別画面で再取得せず失敗として数える", async () => {
   let opened = 0;
-  const statuses = [404, 410, 503];
+  const statuses = [403, 404, 410, 503];
   const { saveMediaBatch } = loadTypeScriptModule(
     new URL("./saveMedia.web.ts", import.meta.url),
     {
@@ -53,7 +55,7 @@ test("Web一括保存では自動再試行対象外の画像・動画を別画�
     statuses.map((status) => ({ previewUrl: status % 2 ? "video.mp4" : "image.jpg" })),
     {},
   );
-  assert.equal(result.failed, 3);
+  assert.equal(result.failed, 4);
   assert.equal(statuses.length, 0);
   assert.equal(opened, 0);
 });

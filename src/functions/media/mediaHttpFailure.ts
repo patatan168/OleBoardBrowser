@@ -1,3 +1,6 @@
+/** 画像のサイズ確認と動画の読み込み開始を待つ上限。転送全体の期限とは独立。 */
+export const MEDIA_RESPONSE_TIMEOUT_MS = 5_000;
+
 /** fetchで取得できたステータスを保持し、表示用メッセージからの再解析を避ける。 */
 export class MediaHttpError extends Error {
   readonly status: number;
@@ -9,9 +12,9 @@ export class MediaHttpError extends Error {
   }
 }
 
-/** 未検出・削除済み・サービス停止の応答では手動再取得を待つ。 */
+/** アクセス拒否・未検出・削除済み・サービス停止の応答では手動再取得を待つ。 */
 export function isManualRetryStatus(status: unknown): boolean {
-  return status === 404 || status === 410 || status === 503;
+  return status === 403 || status === 404 || status === 410 || status === 503;
 }
 
 /** SDKが文字列だけを渡す場合も、URLやファイル名の数字をHTTPステータスと混同しない。 */

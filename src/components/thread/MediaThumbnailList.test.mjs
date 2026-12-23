@@ -428,3 +428,16 @@ test("携帯回線に変わっても失敗済み画像は失敗表示を保ち�
   f.card(3).onLongPress({ stopPropagation() {} });
   assert.deepEqual(retries, ["failed", "album"]);
 });
+
+test("携帯回線に切り替えても失敗した動画は未操作の動画と区別して再取得できる", () => {
+  const retries = [];
+  const other = { ...video, url: "other", previewUrl: "other" };
+  const f = fixture({ mediaLinks: [video, other], deferPreviews: true, failures: new Set([video.previewUrl]) }, () => ({
+    refreshByUrl: new Map(),
+    refreshThumbnail: (media) => retries.push(media.url),
+  }));
+  assert.equal(f.card(0).children[0].type, "FailedMediaPreview");
+  assert.equal(f.card(1).accessibilityLabel, "videoのサムネイルを取得");
+  f.card(0).onLongPress({ stopPropagation() {} });
+  assert.deepEqual(retries, [video.url]);
+});

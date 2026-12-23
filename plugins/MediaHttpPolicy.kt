@@ -10,12 +10,12 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.FallbackOption
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.FallbackSelection
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 
-/** 404・410・503では同一リクエストの再試行も別トラックへの切り替えも行わない。 */
+/** 403・404・410・503では同一リクエストの再試行も別トラックへの切り替えも行わない。 */
 @OptIn(UnstableApi::class)
 internal class MediaHttpPolicy(
   private val delegate: LoadErrorHandlingPolicy
 ) : LoadErrorHandlingPolicy by delegate {
-  private companion object { val stopCodes = setOf(404, 410, 503) }
+  private companion object { val stopCodes = setOf(403, 404, 410, 503) }
 
   private fun shouldStop(info: LoadErrorInfo): Boolean =
     generateSequence<Throwable>(info.exception) { it.cause }.take(8).any {

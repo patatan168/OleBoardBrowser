@@ -1,11 +1,10 @@
 /** 動画サムネイルの生成・取得の共有・ネイティブ参照の解放を管理する。 */
-import { createVideoPlayer, type VideoPlayer } from "expo-video";
 import { Platform } from "react-native";
 import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { configureMediaPreviewCache } from "@/functions/media/mediaPreviewCache";
 import { hasMediaPreviewFailure, rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
-import { createVideoThumbnailSource } from "@/functions/media/videoSource";
 import { readVideoThumbnailDiskCache } from "@/functions/media/videoThumbnailDiskCache";
+import { generateVideoThumbnail, type VideoSourceWait } from "@/functions/media/videoThumbnailFrame";
 import {
   getVideoThumbnailCacheKey,
   getVideoThumbnailMemoryGeneration,
@@ -16,44 +15,13 @@ import {
 } from "@/functions/media/videoThumbnailMemory";
 
 let androidThumbnailQueue: Promise<void> = Promise.resolve();
-type VideoThumbnailJob = {
+type VideoThumbnailJob = VideoSourceWait & {
   consumers: number;
   generation: ReturnType<typeof getVideoThumbnailMemoryGeneration>;
   promise: Promise<void>;
 };
 const videoThumbnailJobs = new Map<string, VideoThumbnailJob>();
 const ANDROID_VIDEO_THUMBNAIL_MOUNT_DELAY = 120;
-const VIDEO_THUMBNAIL_MAX_SIZE = 480;
-
-/** デコーダーにHTTP情報が届かない端末でも、再生側のHTTPエラーで待機を終了する。 */
-async function generateFirstFrame(player: VideoPlayer) {
-  let listener: { remove(): void } | undefined;
-  const httpFailure = new Promise<never>((_, reject) => {
-    listener = player.addListener("statusChange", ({ error }) => {
-      if (shouldStopMediaAutoRetry(error)) reject(error);
-    });
-  });
-  try {
-    const frames = player.generateThumbnailsAsync(0.25, {
-      maxHeight: VIDEO_THUMBNAIL_MAX_SIZE,
-      maxWidth: VIDEO_THUMBNAIL_MAX_SIZE,
-    });
-    try {
-      return await Promise.race([frames, httpFailure]);
-    } catch (reason) {
-      // ネイティブの生成処理自体はキャンセルできないため、遅れて返った参照も解放する。
-      void frames.then(
-        (items) => {
-          for (const item of items) item.release();
-        },
-        () => undefined,
-      );
-      throw reason;
-    }
-  } finally {
-    listener?.remove();
-  }
-}
 
 /** Androidの動画デコーダーが同時に複数起動しないよう、サムネイル生成を直列化する。 */
 function enqueueAndroidThumbnail(task: () => Promise<void>) {
@@ -74,6 +42,8 @@ export function subscribeVideoThumbnail(url: string) {
     return attachConsumer(cacheKey, existingJob);
   }
 
+  // 再取得で無効になった世代の応答待ちは、新しい取得をブロックさせない。
+  existingJob?.cancelWait?.();
   const generation = getVideoThumbnailMemoryGeneration(cacheKey);
   const job: VideoThumbnailJob = { consumers: 0, generation, promise: Promise.resolve() };
   const startedAt = performance.now();
@@ -84,10 +54,9 @@ export function subscribeVideoThumbnail(url: string) {
 
     await configureMediaPreviewCache().catch(() => undefined);
     if (!canGenerate()) return;
-    const player = createVideoPlayer(createVideoThumbnailSource(url));
     try {
-      const [thumbnail] = await generateFirstFrame(player);
-      if (!thumbnail) throw new Error("動画サムネイルを生成できませんでした");
+      const thumbnail = await generateVideoThumbnail(url, job, canGenerate);
+      if (!thumbnail) return;
       if (job.consumers === 0 || !rememberVideoThumbnail(cacheKey, thumbnail, generation)) {
         thumbnail.release();
       } else {
@@ -98,8 +67,6 @@ export function subscribeVideoThumbnail(url: string) {
         rememberMediaPreviewFailure(cacheKey, true);
       }
       throw reason;
-    } finally {
-      player.release();
     }
   };
   /** 保存済みJPEGは動画デコーダーの待機列を通さず表示できるようにする。 */
@@ -140,6 +107,7 @@ function attachConsumer(cacheKey: string, job: VideoThumbnailJob) {
       if (!active) return;
       active = false;
       job.consumers--;
+      if (job.consumers === 0) job.cancelWait?.();
     },
   };
 }

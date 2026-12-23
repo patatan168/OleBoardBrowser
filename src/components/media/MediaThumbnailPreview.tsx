@@ -2,7 +2,6 @@
 import { Image, type ImageLoadEventData } from "expo-image";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
-import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
 import { getAnimatedImageThumbnailSource } from "@/functions/media/animatedImageThumbnail";
 import { loadImgurAlbumPreviewUrl } from "@/functions/media/imgurAlbum";
@@ -26,10 +25,12 @@ import {
   getAdaptiveThumbnailZoom,
   getStableThumbnailDimensions,
   getThumbnailZoomLayout,
+  isYouTubePlaceholder,
   isYouTubeThumbnailUrl,
 } from "@/functions/media/thumbnailFit";
 import { CachedMediaImage } from "./CachedMediaImage";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
+import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
 import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
 
@@ -49,6 +50,7 @@ type AlbumPreviewProps = PreviewFrame & {
 type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
   blurred: boolean;
   fullScale?: boolean;
+  youtube?: boolean;
   onReady?: () => void;
   transition?: number;
   url: string;
@@ -200,6 +202,7 @@ function LoadingMediaThumbnail({
   blurred,
   dark,
   fullScale: explicitFullScale,
+  youtube = false,
   height,
   imageSizePolicy,
   onReady,
@@ -242,9 +245,10 @@ function LoadingMediaThumbnail({
     <CachedMediaImage
       key={url}
       url={url}
+      videoPoster={youtube ? { badge: <VideoBadge />, isPlaceholder: isYouTubePlaceholder } : undefined}
       retryImgurPreview
       autoplay={false}
-      allowDownscaling
+      allowDownscaling={!youtube}
       cachePolicy="memory-disk"
       contentFit={contentFit}
       enforceEarlyResizing
@@ -327,24 +331,13 @@ function ImgurAlbumPreview({ media, width, height, blurred, onReady, dark, image
       {resolvedUrl === undefined ? (
         <Text style={[styles.albumLoading, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
       ) : (
-        <PreviewErrorText dark={dark} />
+        <MediaPreviewError dark={dark} />
       )}
     </View>
   );
 }
 
-/** 代表画像の解決失敗と画像の取得失敗で同じメッセージを表示する。 */
-function PreviewErrorText({ dark }: Pick<PreviewFrame, "dark">) {
-  return (
-    <>
-      <Text style={[styles.albumErrorIcon, dark && styles.errorTextDark]}>!</Text>
-      <Text style={[styles.albumError, dark && styles.errorTextDark]}>画像を表示できません</Text>
-      <Text style={[styles.albumErrorDetail, dark && styles.errorTextDark]}>削除済み、または取得失敗</Text>
-    </>
-  );
-}
-
-/** 動画リンクであることを、取得結果にかかわらず同じ位置に表示する。 */
+/** 動画リンクであることをサムネイルの右下に表示する。 */
 function VideoBadge() {
   return (
     <View style={[styles.videoBadge, styles.noPointerEvents]}>
@@ -353,14 +346,11 @@ function VideoBadge() {
   );
 }
 
-/** 取得失敗が確定した画像を、画像用Hookやネイティブ画像Viewを作らず固定高で表示する。 */
+/** 取得失敗を通信やデコードなしで復元する。 */
 export function FailedMediaPreview({ dark, height, media, width }: PreviewFrame & Pick<AlbumPreviewProps, "media">) {
   return (
     <View style={[styles.preview, { width, height }]}>
-      <View style={[styles.albumPlaceholder, dark && styles.placeholderDark, { width, height }]}>
-        <PreviewErrorText dark={dark} />
-      </View>
-      {media.type === "video" ? <VideoBadge /> : null}
+      <MediaPreviewError video={media.type === "video"} dark={dark} />
     </View>
   );
 }
@@ -423,13 +413,23 @@ export const MediaPreview = memo(function MediaPreview({
     const previewUrl = getRefreshedVideoUrl(media.previewUrl, refreshVersion);
     return (
       <View style={[styles.preview, { width, height }]}>
-        <VideoThumbnailPreview url={previewUrl} width={width} height={height} dark={dark} onReady={onReady} />
-        <VideoBadge />
+        <VideoThumbnailPreview
+          url={previewUrl}
+          width={width}
+          height={height}
+          dark={dark}
+          onReady={onReady}
+          badge={<VideoBadge />}
+        />
       </View>
     );
   }
+  // キャッシュ済みの代替画像も通常の取得時と同じ寸法判定を通す。
+  const youtube = media.type === "video" && isYouTubeThumbnailUrl(media.previewUrl);
+  const Thumbnail = youtube ? LoadingMediaThumbnail : AdaptiveCachedMediaThumbnail;
   const thumbnail = (
-    <AdaptiveCachedMediaThumbnail
+    <Thumbnail
+      youtube={youtube}
       url={media.previewUrl}
       width={width}
       height={height}
@@ -437,11 +437,11 @@ export const MediaPreview = memo(function MediaPreview({
       dark={dark}
       imageSizePolicy={imageSizePolicy}
       onReady={onReady}
-      fullScale={isYouTubeThumbnailUrl(media.url)}
+      fullScale={youtube || isYouTubeThumbnailUrl(media.url)}
       transition={Platform.OS === "android" ? 0 : 120}
     />
   );
-  if (media.type !== "video") return thumbnail;
+  if (media.type !== "video" || youtube) return thumbnail;
   return (
     <View style={[styles.preview, { width, height }]}>
       {thumbnail}
@@ -457,14 +457,10 @@ const styles = StyleSheet.create({
   previewLoadingText: { color: "#64748b", fontSize: 10, fontWeight: "700", textAlign: "center" },
   albumPlaceholder: { alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: "#e2e8f0" },
   albumLoading: { color: "#475569", fontSize: 10, fontWeight: "700" },
-  albumErrorIcon: { color: "#b91c1c", fontSize: 18, fontWeight: "900" },
-  albumError: { paddingHorizontal: 8, color: "#991b1b", fontSize: 10, fontWeight: "800", textAlign: "center" },
-  albumErrorDetail: { color: "#b91c1c", fontSize: 9, textAlign: "center" },
   previewPlaceholder: { alignItems: "center", justifyContent: "center", backgroundColor: "#e2e8f0" },
   previewPlaceholderIcon: { color: "#64748b", fontSize: 30 },
   placeholderDark: { borderColor: "#475569", backgroundColor: "#202631" },
   placeholderTextDark: { color: "#cbd5e1" },
-  errorTextDark: { color: FEEDBACK_COLORS.dark.error },
   videoBadge: {
     position: "absolute",
     right: 7,

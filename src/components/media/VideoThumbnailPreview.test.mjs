@@ -8,12 +8,15 @@ const coldUrl = "https://example.test/cold.mp4";
 const savedUrl = "https://example.test/saved.mp4";
 
 /** OSとタイマーを置き換え、実際の表示コンポーネントと共有キャッシュを呼び出す。 */
-function createFixture(readSavedImage, nextDecode) {
+function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
   const effects = [];
   const timers = [];
   const decoderStarts = [];
   const diskReads = [];
   const listeners = new Set();
+  const sources = new Set();
+  const frames = [];
+  const releasedPlayers = [];
   const decode = Promise.withResolvers();
   const jsx = (type, props) => ({ type, props });
   let currentStates;
@@ -31,18 +34,26 @@ function createFixture(readSavedImage, nextDecode) {
   const { VideoThumbnailPreview } = loadProjectModule(
     new URL("./VideoThumbnailPreview.tsx", import.meta.url),
     {
+      expo: {},
       "expo-image": { Image: "Image" },
       "expo-video": {
         createVideoPlayer(source) {
           const result = decoderStarts.length === 0 ? decode : (nextDecode ?? decode);
           decoderStarts.push(source);
           return {
-            addListener(_, handle) {
-              listeners.add(handle);
-              return { remove: () => listeners.delete(handle) };
+            status,
+            addListener(event, handle) {
+              const handlers = event === "sourceLoad" ? sources : listeners;
+              handlers.add(handle);
+              return { remove: () => handlers.delete(handle) };
             },
-            generateThumbnailsAsync: () => result.promise,
-            release() {},
+            generateThumbnailsAsync() {
+              frames.push(source);
+              return result.promise;
+            },
+            release() {
+              releasedPlayers.push(source);
+            },
           };
         },
       },
@@ -55,7 +66,12 @@ function createFixture(readSavedImage, nextDecode) {
         },
       },
       "react/jsx-runtime": { jsx, jsxs: jsx },
-      "react-native": { Platform: { OS: "android" }, StyleSheet: { create: (styles) => styles }, View: "View" },
+      "react-native": {
+        Text: "Text",
+        Platform: { OS: "android" },
+        StyleSheet: { create: (styles) => styles },
+        View: "View",
+      },
       "@/functions/media/mediaPreviewCache": { configureMediaPreviewCache: async () => {} },
       "@/functions/media/mediaRequestUrl": { getMediaRequestUrl: (url) => url },
       "@/functions/media/videoSource": { createVideoThumbnailSource: (url) => url },
@@ -64,7 +80,15 @@ function createFixture(readSavedImage, nextDecode) {
     },
     {
       performance: { now: () => 0 },
-      setTimeout: (run, delay) => timers.push({ run, delay }),
+      setTimeout(run, delay) {
+        const timer = { run, delay };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimeout(timer) {
+        const index = timers.indexOf(timer);
+        if (index >= 0) timers.splice(index, 1);
+      },
     },
   );
 
@@ -86,7 +110,18 @@ function createFixture(readSavedImage, nextDecode) {
     };
   }
 
-  return { listeners, mount, timers, decoderStarts, diskReads, decode, invalidate: memory.invalidateVideoThumbnail };
+  return {
+    frames,
+    releasedPlayers,
+    sources,
+    listeners,
+    mount,
+    timers,
+    decoderStarts,
+    diskReads,
+    decode,
+    invalidate: memory.invalidateVideoThumbnail,
+  };
 }
 
 test("生成中の動画があっても保存済みJPEGを待機なしで表示へ渡し、重複する読み込みを共有する", async () => {
@@ -220,4 +255,112 @@ test("再表示後に旧プレイヤーから届いた503で新しい取得を�
   assert.equal(current.states.at(-1).thumbnail, thumbnail);
   assert.equal(released, 1);
   current.unmount();
+});
+
+test("403の通知でフレーム生成を開始せず失敗し、再表示しても自動再取得しない", async () => {
+  const fixture = createFixture(undefined, undefined, "loading");
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  for (const listener of fixture.listeners)
+    listener({
+      status: "error",
+      error: { message: "A playback exception has occurred: Source error Response code: 403" },
+    });
+  await setImmediate();
+  assert.deepEqual(fixture.frames, []);
+  assert.equal(fixture.sources.size, 0);
+  assert.equal(first.states.at(-1), true);
+  assert.equal(fixture.listeners.size, 0);
+  first.unmount();
+  const again = fixture.mount(coldUrl);
+  await setImmediate();
+  assert.equal(again.states.at(-1), true);
+  assert.equal(fixture.timers.length, 0);
+  assert.deepEqual(fixture.decoderStarts, [coldUrl]);
+  fixture.decode.resolve([]);
+  again.unmount();
+});
+
+test("HTTP番号が通知されない再生エラーでも待機を打ち切る", async () => {
+  const fixture = createFixture();
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  for (const listener of fixture.listeners) listener({ status: "error", error: { message: "Source error" } });
+  await setImmediate();
+  assert.equal(first.states.at(-1), true);
+  assert.equal(fixture.listeners.size, 0);
+  fixture.decode.resolve([]);
+  first.unmount();
+});
+
+test("Androidは動画トラックの取得後に一度だけフレームを抽出する", async () => {
+  const fixture = createFixture(undefined, undefined, "loading");
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  assert.deepEqual(fixture.frames, []);
+  for (const listener of fixture.sources) listener({ availableVideoTracks: [{}] });
+  await setImmediate();
+  assert.equal(fixture.timers.length, 0);
+  assert.deepEqual(fixture.frames, [coldUrl]);
+  const thumbnail = { release() {} };
+  fixture.decode.resolve([thumbnail]);
+  await setImmediate();
+  assert.equal(first.states.at(-1).thumbnail, thumbnail);
+  first.unmount();
+});
+
+test("Androidで無応答が5秒続いたらフレーム抽出を開始せず失敗する", async () => {
+  const fixture = createFixture(undefined, undefined, "loading");
+  const first = fixture.mount(coldUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  await setImmediate();
+  const timeout = fixture.timers.shift();
+  assert.equal(timeout.delay, 5000);
+  timeout.run();
+  await setImmediate();
+  assert.deepEqual(fixture.frames, []);
+  assert.equal(first.states.at(-1), true);
+  assert.equal(fixture.sources.size, 0);
+  assert.equal(fixture.listeners.size, 0);
+  first.unmount();
+});
+
+test("共有動画の最後の表示を閉じたら5秒を待たず次の動画を開始する", async () => {
+  const fixture = createFixture(undefined, undefined, "loading");
+  const first = fixture.mount(coldUrl);
+  const shared = fixture.mount(coldUrl);
+  const nextUrl = "https://example.test/next.mp4";
+  const next = fixture.mount(nextUrl);
+  await setImmediate();
+  fixture.timers.shift().run();
+  fixture.timers.shift().run();
+  await setImmediate();
+  assert.deepEqual(fixture.decoderStarts, [coldUrl]);
+  first.unmount();
+  await setImmediate();
+  assert.deepEqual(fixture.releasedPlayers, []);
+  shared.unmount();
+  await setImmediate();
+  assert.deepEqual(fixture.releasedPlayers, [coldUrl]);
+  assert.deepEqual(fixture.decoderStarts, [coldUrl, nextUrl]);
+  assert.deepEqual(
+    fixture.timers.map(({ delay }) => delay),
+    [5000],
+  );
+  assert.equal(fixture.sources.size, 1);
+  assert.equal(fixture.listeners.size, 1);
+  next.unmount();
+  await setImmediate();
+  assert.deepEqual(fixture.releasedPlayers, [coldUrl, nextUrl]);
+  assert.equal(fixture.sources.size, 0);
+  assert.equal(fixture.listeners.size, 0);
+  assert.deepEqual(fixture.timers, []);
+  assert.deepEqual(fixture.frames, []);
 });

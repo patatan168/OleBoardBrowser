@@ -1,7 +1,8 @@
 /** 保存済みJPEGを優先し、同じ動画のサムネイル生成を共有する。 */
+import { useEvent } from "expo";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import { getAdaptiveThumbnailZoom, getThumbnailZoomLayout } from "@/functions/media/thumbnailFit";
@@ -13,7 +14,10 @@ import {
   type VideoThumbnailHandle,
 } from "@/functions/media/videoThumbnailMemory";
 
+import { MediaPreviewError } from "./MediaPreviewError";
+
 type Props = {
+  badge?: ReactNode;
   url: string;
   width: number;
   height: number;
@@ -35,9 +39,10 @@ type WebVideoElement = {
 };
 
 /** Webでは動画要素を自動再生せず、先頭フレームをプレビューとして表示する。 */
-function WebVideoThumbnail({ url, width, height, onReady }: Pick<Props, "url" | "width" | "height" | "onReady">) {
+function WebVideoThumbnail({ url, width, height, dark, badge, onReady }: Props) {
   const source = useMemo(() => createDirectVideoSource(url), [url]);
   const player = useVideoPlayer(source);
+  const event = useEvent(player, "statusChange", { status: player.status });
   const videoViewRef = useRef<VideoView | null>(null);
   const [loadedDimensions, setLoadedDimensions] = useState<LoadedVideoDimensions | null>(null);
   const zoom =
@@ -53,21 +58,25 @@ function WebVideoThumbnail({ url, width, height, onReady }: Pick<Props, "url" | 
     setLoadedDimensions({ height: videoHeight, url, width: videoWidth });
   }, [onReady, url]);
 
+  if (event.status === "error") return <MediaPreviewError video dark={dark} />;
   return (
-    <VideoView
-      ref={videoViewRef}
-      player={player}
-      nativeControls={false}
-      contentFit="contain"
-      allowsVideoFrameAnalysis={false}
-      onFirstFrameRender={handleFirstFrameRender}
-      style={[styles.videoFrame, getThumbnailZoomLayout(width, height, zoom)]}
-    />
+    <>
+      <VideoView
+        ref={videoViewRef}
+        player={player}
+        nativeControls={false}
+        contentFit="contain"
+        allowsVideoFrameAnalysis={false}
+        onFirstFrameRender={handleFirstFrameRender}
+        style={[styles.videoFrame, getThumbnailZoomLayout(width, height, zoom)]}
+      />
+      {badge}
+    </>
   );
 }
 
 /** ネイティブでは動画フレームを静止画化し、生成直後にプレイヤーを解放する。 */
-function NativeVideoThumbnail({ url, width, height, dark = false, onReady }: Props) {
+function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady }: Props) {
   const [thumbnail, setThumbnail] = useState<VideoThumbnailHandle | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -120,25 +129,27 @@ function NativeVideoThumbnail({ url, width, height, dark = false, onReady }: Pro
 
   useEffect(() => () => thumbnail?.release(), [thumbnail]);
 
+  if (failed) return <MediaPreviewError video dark={dark} />;
   if (!thumbnail) {
     return (
       <View style={[styles.placeholder, dark && styles.placeholderDark, { width, height }]}>
-        {failed ? (
-          <Text style={[styles.placeholderIcon, dark && styles.placeholderTextDark]}>▶</Text>
-        ) : (
-          <Text style={[styles.loading, dark && styles.placeholderTextDark]}>動画を読み込み中…</Text>
-        )}
+        <Text style={[styles.loading, dark && styles.placeholderTextDark]}>動画を読み込み中…</Text>
+        {badge}
       </View>
     );
   }
   const zoom = getAdaptiveThumbnailZoom(thumbnail.thumbnail.width, thumbnail.thumbnail.height, width, height);
   return (
-    <Image
-      source={thumbnail.thumbnail}
-      contentFit="contain"
-      onDisplay={onReady}
-      style={getThumbnailZoomLayout(width, height, zoom)}
-    />
+    <>
+      <Image
+        source={thumbnail.thumbnail}
+        contentFit="contain"
+        onDisplay={onReady}
+        onError={() => setFailed(true)}
+        style={getThumbnailZoomLayout(width, height, zoom)}
+      />
+      {badge}
+    </>
   );
 }
 
@@ -146,14 +157,30 @@ function NativeVideoThumbnail({ url, width, height, dark = false, onReady }: Pro
  * URLから動画の静止サムネイルを表示する。
  * Webは先頭フレーム、Android/iOSは共有メモリキャッシュへ生成した静止画を使用する。
  */
-export function VideoThumbnailPreview({ url, width, height, borderRadius = 0, dark = false, onReady }: Props) {
+export function VideoThumbnailPreview({ url, width, height, borderRadius = 0, dark = false, badge, onReady }: Props) {
   const requestUrl = useMemo(() => getMediaRequestUrl(url), [url]);
   return (
     <View style={[styles.container, { width, height, borderRadius }]}>
       {Platform.OS === "web" ? (
-        <WebVideoThumbnail url={requestUrl} width={width} height={height} onReady={onReady} />
+        <WebVideoThumbnail
+          key={requestUrl}
+          dark={dark}
+          badge={badge}
+          url={requestUrl}
+          width={width}
+          height={height}
+          onReady={onReady}
+        />
       ) : (
-        <NativeVideoThumbnail url={requestUrl} width={width} height={height} dark={dark} onReady={onReady} />
+        <NativeVideoThumbnail
+          key={requestUrl}
+          badge={badge}
+          url={requestUrl}
+          width={width}
+          height={height}
+          dark={dark}
+          onReady={onReady}
+        />
       )}
     </View>
   );
@@ -164,7 +191,6 @@ const styles = StyleSheet.create({
   videoFrame: { pointerEvents: "none" },
   placeholder: { alignItems: "center", justifyContent: "center", backgroundColor: "#e2e8f0" },
   placeholderDark: { backgroundColor: "#303846" },
-  placeholderIcon: { color: "#64748b", fontSize: 30 },
   placeholderTextDark: { color: "#cbd5e1" },
   loading: { paddingHorizontal: 8, color: "#475569", fontSize: 10, fontWeight: "700", textAlign: "center" },
 });

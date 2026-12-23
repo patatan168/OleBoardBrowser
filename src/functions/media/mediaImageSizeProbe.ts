@@ -1,5 +1,10 @@
 import { waitForResponse } from "@/functions/common/waitForResponse";
-import { isManualRetryStatus, MediaHttpError, shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
+import {
+  isManualRetryStatus,
+  MEDIA_RESPONSE_TIMEOUT_MS,
+  MediaHttpError,
+  shouldStopMediaAutoRetry,
+} from "@/functions/media/mediaHttpFailure";
 import {
   evaluateMediaImageSize,
   type MediaImageSizeDecision,
@@ -8,8 +13,6 @@ import {
 } from "@/functions/media/mediaImageSizePolicy";
 import { getMediaRequestHeaders, getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import { getResponseLayoutTestMedia } from "@/functions/thread/responseLayoutTestMediaRegistry";
-
-const IMAGE_SIZE_PROBE_TIMEOUT_MS = 5_000;
 
 /** HEAD応答から画像サイズを確認し、設定に基づく取得可否を返す。 */
 export async function probeMediaImageSize(
@@ -31,7 +34,7 @@ export async function probeMediaImageSize(
           signal: requestSignal,
         }),
       signal,
-      IMAGE_SIZE_PROBE_TIMEOUT_MS,
+      MEDIA_RESPONSE_TIMEOUT_MS,
     );
   } catch (reason) {
     if (signal?.aborted || shouldStopMediaAutoRetry(reason)) throw reason;

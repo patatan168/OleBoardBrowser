@@ -33,6 +33,11 @@ export function getStableThumbnailDimensions(
   return { url, width, height };
 }
 
+/** hqdefaultで取得失敗時に返る代替画像の寸法。通常の画像や低解像度版には適用しない。 */
+export function isYouTubePlaceholder(width: number, height: number) {
+  return width === 120 && height === 90;
+}
+
 /**
  * YouTube動画URL、または黒帯を含むhqdefault画像を枠いっぱいの表示対象として判定する。
  * @param rawUrl 判定するサムネイルURL。

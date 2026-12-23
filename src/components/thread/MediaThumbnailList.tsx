@@ -412,7 +412,6 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
             const failedWhileDeferred =
               previewDeferred &&
               !hidden &&
-              media.previewType === "image" &&
               hasMediaPreviewFailure(media.previewResolver === "imgurAlbum" ? media.url : media.previewUrl);
             const canRetry = !hidden && (!previewDeferred || failedWhileDeferred);
             const refresh = refreshByUrl.get(media.url);

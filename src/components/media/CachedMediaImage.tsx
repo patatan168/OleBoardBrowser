@@ -7,6 +7,7 @@ import {
   type ImageSource,
 } from "expo-image";
 import {
+  type ReactElement,
   type Ref,
   useCallback,
   useContext,
@@ -41,9 +42,12 @@ import {
   rememberMediaPreviewFailure,
 } from "@/functions/media/mediaPreviewFailureMemory";
 import { ImageLoadingOverlay } from "./ImageLoadingOverlay";
+import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPressContext } from "./MediaPreviewPressable";
 
 type Props = Omit<ImageProps, "source"> & {
+  /** 動画の静止画は、代替画像の判定を通過してからバッジを表示する。 */
+  videoPoster?: { badge: ReactElement; isPlaceholder: (width: number, height: number) => boolean };
   /** 静止画を表示できても、アニメーション判定中は読み込み表示を保つ。 */
   awaitingAnimation?: boolean;
   imageStyle?: ImageProps["style"];
@@ -134,6 +138,7 @@ function ImageLoadingProgressText({ dark, ref }: { dark: boolean; ref: Ref<Loadi
  * @returns キャッシュ対応画像。
  */
 export function CachedMediaImage({
+  videoPoster,
   autoplay = false,
   awaitingAnimation = false,
   cachePolicy = "disk",
@@ -389,7 +394,8 @@ export function CachedMediaImage({
           placeholder={placeholder}
           onDisplay={() => {
             if (activeLoad.current !== loadIdentity) return;
-            markLoadSucceeded();
+            // 動画の静止画は表示通知が先に来ても、元画像の寸法を確認するまで成功にしない。
+            if (!videoPoster) markLoadSucceeded();
             onDisplay?.();
           }}
           onError={(event) => {
@@ -404,6 +410,11 @@ export function CachedMediaImage({
           }}
           onLoad={(event) => {
             if (activeLoad.current !== loadIdentity) return;
+            if (videoPoster?.isPlaceholder(event.source.width, event.source.height)) {
+              activeLoad.current = null;
+              failPreview({ error: "動画のサムネイルを取得できません" }, true);
+              return;
+            }
             markLoadSucceeded();
             onLoad?.(event);
           }}
@@ -468,18 +479,8 @@ export function CachedMediaImage({
           <Text style={[styles.canceledTitle, darkStatus && styles.canceledTitleDark]}>読み込みを中断しました</Text>
         </View>
       ) : null}
-      {loadState === "error" ? (
-        <View
-          accessibilityLabel="画像を表示できません。削除済み、または取得に失敗しました"
-          accessibilityLiveRegion="polite"
-          pointerEvents="none"
-          style={[styles.status, styles.errorStatus, darkStatus && styles.errorStatusDark]}
-        >
-          <Text style={[styles.errorIcon, darkStatus && styles.errorTextDark]}>!</Text>
-          <Text style={[styles.errorTitle, darkStatus && styles.errorTextDark]}>画像を表示できません</Text>
-          <Text style={[styles.errorDetail, darkStatus && styles.errorDetailDark]}>削除済み、または取得失敗</Text>
-        </View>
-      ) : null}
+      {loadState === "loaded" ? videoPoster?.badge : null}
+      {loadState === "error" ? <MediaPreviewError video={Boolean(videoPoster)} dark={darkStatus} /> : null}
       {loadingCancelable ? (
         <GestureDetector gesture={Gesture.LongPress().minDuration(400).runOnJS(true).onStart(cancelLoading)}>
           <View accessible={false} style={StyleSheet.absoluteFill} />
@@ -509,22 +510,4 @@ const styles = StyleSheet.create({
   canceledStatusDark: { backgroundColor: "rgba(30, 41, 59, 0.94)" },
   canceledTitle: { color: "#475569", fontSize: 10, fontWeight: "800", textAlign: "center" },
   canceledTitleDark: { color: "#e2e8f0" },
-  errorStatus: { backgroundColor: "rgba(254, 226, 226, 0.96)" },
-  errorStatusDark: { backgroundColor: "rgba(69, 10, 10, 0.94)" },
-  errorIcon: {
-    width: 20,
-    height: 20,
-    color: "#b91c1c",
-    fontSize: 14,
-    fontWeight: "900",
-    lineHeight: 18,
-    textAlign: "center",
-    borderWidth: 2,
-    borderColor: "#b91c1c",
-    borderRadius: 10,
-  },
-  errorTitle: { color: "#991b1b", fontSize: 10, fontWeight: "800", textAlign: "center" },
-  errorDetail: { color: "#b91c1c", fontSize: 9, textAlign: "center" },
-  errorTextDark: { color: "#fecaca", borderColor: "#fca5a5" },
-  errorDetailDark: { color: "#fca5a5" },
 });

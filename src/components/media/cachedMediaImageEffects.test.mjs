@@ -8,6 +8,7 @@ import ts from "typescript";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as httpFailure from "../../functions/media/mediaHttpFailure.ts";
 import { isImgurPreviewUrl } from "../../functions/media/mediaPreviewFailureMemory.ts";
+import { isYouTubePlaceholder } from "../../functions/media/thumbnailFit.ts";
 
 /** 実際のEffectを抽出し、端末命令と状態更新の境界だけ差し替える。 */
 function loadEffect(marker, globals) {
@@ -176,6 +177,7 @@ function createImageFixture(
     },
     "@/components/media/MediaPreviewCacheProvider": { useMediaPreviewCacheReady: () => true },
     "./MediaPreviewPressable": {},
+    "./MediaPreviewError": { MediaPreviewError: "MediaPreviewError" },
     "./ImageLoadingOverlay": { ImageLoadingOverlay: "ImageLoadingOverlay" },
     "@/functions/media/mediaImageSizePolicy": { formatMediaImageSizeBlockReason: () => "上限超過" },
     "@/functions/media/mediaHttpFailure": httpFailure,
@@ -490,8 +492,8 @@ test("画像切替後に旧URLのディスク照会が完了してもサイズ�
   assert.equal(fixture.renderContainer({ imageSizePolicy, url: "next" }).props.children[0].props.source, "next");
 });
 
-test("Imgurの404・410・503は初回エラーで終了して読み込み枠を解放する", () => {
-  for (const error of ["HttpException(Not Found, status code: 404)", "HTTP 410", "Response code: 503"]) {
+test("Imgurの403・404・410・503は初回エラーで終了して読み込み枠を解放する", () => {
+  for (const error of ["HTTP 403", "HttpException(Not Found, status code: 404)", "HTTP 410", "Response code: 503"]) {
     const url = "https://i.imgur.com/removed.jpg";
     const fixture = createImageFixture(url);
     fixture.render().props.onError({ error });
@@ -520,4 +522,37 @@ test("サイズ確認で削除済みと判明したら本体を取得せず確�
   );
   assert.deepEqual(fixture.manualOnly, [url]);
   assert.deepEqual(fixture.settled, [url]);
+});
+
+test("YouTubeの代替画像と404は動画の失敗を表示し、表示通知で成功に戻さない", () => {
+  const url = "https://i.ytimg.com/vi/TestPrivate/hqdefault.jpg";
+  for (const httpError of [true, false]) {
+    const fixture = createImageFixture(url);
+    const videoPoster = { badge: { type: "VideoBadge" }, isPlaceholder: isYouTubePlaceholder };
+    const render = () => fixture.renderContainer({ videoPoster }).props.children;
+    const image = render()[0];
+    image.props.onDisplay();
+    assert.deepEqual(fixture.settled, []);
+    if (httpError) image.props.onError({ error: "HTTP 404" });
+    else image.props.onLoad({ source: { width: 120, height: 90 } });
+    image.props.onDisplay();
+    assert.deepEqual(fixture.manualOnly, [url]);
+    assert.deepEqual(fixture.settled, [url]);
+    const children = render();
+    assert.equal(children.includes(videoPoster.badge), false);
+    assert.equal(children.find((child) => child?.type === "MediaPreviewError")?.props.video, true);
+  }
+});
+
+test("YouTubeの通常のサムネイルと一般の120×90画像は成功扱いにする", () => {
+  for (const youtube of [true, false]) {
+    const url = youtube ? "https://i.ytimg.com/vi/TestVisible/hqdefault.jpg" : "https://example.test/image.jpg";
+    const fixture = createImageFixture(url);
+    const videoPoster = youtube ? { badge: { type: "VideoBadge" }, isPlaceholder: isYouTubePlaceholder } : undefined;
+    const render = () => fixture.renderContainer({ videoPoster }).props.children;
+    render()[0].props.onLoad({ source: youtube ? { width: 480, height: 360 } : { width: 120, height: 90 } });
+    assert.deepEqual(fixture.failures, []);
+    assert.deepEqual(fixture.settled, [url]);
+    if (youtube) assert.ok(render().includes(videoPoster.badge));
+  }
 });
