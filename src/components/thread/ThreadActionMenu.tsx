@@ -1,47 +1,48 @@
 /** スレッド閲覧中に利用できる操作を定義する。 */
-import { BoardOperationsMenu } from "@/components/board/BoardOperationsMenu";
+import { OperationsMenu } from "@/components/common/OperationsMenu";
+import { threadTitleNgSeed } from "@/functions/ng/threadTitleNgSeed";
+import type { ThreadScreenProps } from "./ThreadScreen.types";
+import { useThreadFavoritePicker } from "./useThreadFavoritePicker";
 
-type Props = {
+type Props = Pick<ThreadScreenProps, "title" | "boardUrl" | "onOpenNgSettings" | "rating" | "onRate"> & {
   visible: boolean;
-  boardUrl: string;
-  boardName: string;
   nextThreadDisabled: boolean;
   onCreateNextThread: () => void;
   onSearchNextThread: () => void;
   onSearchBoardResponses: () => void;
-  onOpenBoardSettings: () => void;
-  onOpenNgSettings: () => void;
-  onOpenAliasSettings: () => void;
-  onSwitchBoard: () => void;
   onClose: () => void;
 };
 
-/**
- * スレッド閲覧中の低頻度操作を、画面下部のメニューへまとめて表示する。
- * @param props 表示状態、操作可否、次スレ作成・掲示板切替・終了処理。
- * @returns スレッド操作用のモーダルメニュー。
- */
+/** 表示中のタイトルと板を使い、スレタイNGの編集画面を開けるようにする。 */
 export function ThreadActionMenu({
   visible,
+  title,
   boardUrl,
-  boardName,
+  rating,
+  onRate,
+  onOpenNgSettings,
   nextThreadDisabled,
   onCreateNextThread,
   onSearchNextThread,
   onSearchBoardResponses,
-  onOpenBoardSettings,
-  onOpenNgSettings,
-  onOpenAliasSettings,
-  onSwitchBoard,
   onClose,
 }: Props) {
+  const { picker, dragging } = useThreadFavoritePicker(
+    rating,
+    (level) => {
+      onClose();
+      onRate(level);
+    },
+    { useMenuColors: true },
+  );
   return (
-    <BoardOperationsMenu
+    <OperationsMenu
       visible={visible}
       title="スレッド操作"
       closeLabel="スレッド操作メニューを閉じる"
-      board={{ name: boardName, url: boardUrl }}
-      leadingActions={[
+      onClose={onClose}
+      scrollEnabled={!dragging}
+      actions={[
         {
           title: "次スレを作成",
           description: "現在のスレッドからタイトルと本文を準備します",
@@ -53,19 +54,19 @@ export function ThreadActionMenu({
           description: "レス内のURLと板のスレッド一覧から候補を探します",
           run: onSearchNextThread,
         },
-      ]}
-      trailingActions={[
+        {
+          title: "スレタイをNGに設定",
+          description: "タイトルを入力済みのNG設定を開きます",
+          run: () => onOpenNgSettings(threadTitleNgSeed(title, boardUrl)),
+        },
         {
           title: "板内レス検索",
           description: "この掲示板のスレッドを横断して検索します",
           run: onSearchBoardResponses,
         },
-        { title: "掲示板を切り替える", description: "別の掲示板を選択します", run: onSwitchBoard },
       ]}
-      onOpenBoardSettings={onOpenBoardSettings}
-      onOpenNgSettings={onOpenNgSettings}
-      onOpenAliasSettings={onOpenAliasSettings}
-      onClose={onClose}
-    />
+    >
+      {picker}
+    </OperationsMenu>
   );
 }

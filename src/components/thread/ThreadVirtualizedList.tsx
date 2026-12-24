@@ -330,8 +330,14 @@ const ThreadVirtualizedListInner = <T,>(
   } = useEndpointJumpRender(clearRetainedItemsForEndpointJump);
   const committedModelRef = useRef<HeightIndex<T> | null>(null);
   const committedScrollToStartKeyRef = useRef(scrollToStartKey);
-  const searchStartPending = scrollToStartKey != null && committedScrollToStartKeyRef.current !== scrollToStartKey;
+  const isSearchStartPending = useCallback(
+    () => scrollToStartKey != null && committedScrollToStartKeyRef.current !== scrollToStartKey,
+    [scrollToStartKey],
+  );
+  const searchStartPending = isSearchStartPending();
   const modelTransition = useMemo(() => {
+    // 先頭移動を確定した直後は同じレス列の高さを再構築しない。
+    const startingSearch = isSearchStartPending();
     const switchingMode = committedRetainedItemsResetKeyRef.current !== retainedItemsResetKey;
     return createThreadVirtualizedModelTransition({
       data,
@@ -344,9 +350,9 @@ const ThreadVirtualizedListInner = <T,>(
       logicalOffset: physicalOffsetRef.current + correctionDebtRef.current,
       preserveMeasuredAnchor: initialLoadNotifiedRef.current && !switchingMode,
       switchingMode,
-      refreshViewportAnchor: searchStartPending || switchingMode ? null : refreshViewportAnchorRef.current,
+      refreshViewportAnchor: startingSearch || switchingMode ? null : refreshViewportAnchorRef.current,
       previousReadBoundaryAnchor:
-        !searchStartPending && !switchingMode && !scrollActiveRef.current && !continuousProgrammaticScrollRef.current
+        !startingSearch && !switchingMode && !scrollActiveRef.current && !continuousProgrammaticScrollRef.current
           ? readBoundaryAnchorRef.current
           : undefined,
       readBoundaryAnchor: resolveReadBoundaryMeasurement(readBoundaryAnchor, measuredReadBoundaryRef.current),
@@ -364,7 +370,7 @@ const ThreadVirtualizedListInner = <T,>(
     keyExtractor,
     readBoundaryAnchor,
     retainedItemsResetKey,
-    searchStartPending,
+    isSearchStartPending,
   ]);
   const model = modelTransition.model;
   const prepareItemHeight = useMemo(() => {
@@ -883,7 +889,9 @@ const ThreadVirtualizedListInner = <T,>(
   useLayoutEffect(() => {
     responseEndController.setHandlers({
       onStateChange(state) {
-        nativeObservationFreshRef.current = state.nativeObservationFresh;
+        // 末尾追従のないモデル更新では、確認済みの実座標を無効化しない。
+        // 同じ位置への再送はAndroidでonScrollが届かず、検索復帰を繰り返す原因になる。
+        if (isContentEndNavigationActive()) nativeObservationFreshRef.current = state.nativeObservationFresh;
         onContentEndNavigationSnapshotChange?.(getContentEndNavigationSnapshot());
         if (
           state.status === "settled" &&
@@ -923,6 +931,7 @@ const ThreadVirtualizedListInner = <T,>(
   }, [
     cancelEndpointJumpRender,
     getContentEndNavigationSnapshot,
+    isContentEndNavigationActive,
     onContentEndNavigationSnapshotChange,
     onContentEndStateChange,
     responseEndController,
@@ -2303,9 +2312,11 @@ const ThreadVirtualizedListInner = <T,>(
   }, [mediaPriorities, model, prioritizeTargetMedia, requiredEnd, requiredStart, setInitialRequiredRange]);
   // 初回はモデル生成と同じcommitから可視セルを優先し、先読みの実測で安定待ちを延長しない。
   const deferInitialOffscreenMount = !initialPositionTransitionsReady;
-  // ツリー切り替え時も表示先の可視行を先に配置し、画面外は通常のフレーム予算で追加する。
+  // ツリー・検索の切り替えと位置復元は可視行から配置し、画面外は通常のフレーム予算で追加する。
   const prioritizeResponseMount =
-    deferInitialOffscreenMount || (Platform.OS === "android" && (!isModelTransition || isRetainedItemsResetTransition));
+    deferInitialOffscreenMount ||
+    (Platform.OS === "android" &&
+      (!isModelTransition || isRetainedItemsResetTransition || searchStartPending || !!anchorRequest));
   // 高速フリックでは画面を追い越される前に、近くのセルを既存の予算内で先に配置する。
   const urgentPreparation =
     normalScrollPreparation &&

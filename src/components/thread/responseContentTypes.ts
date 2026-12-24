@@ -28,8 +28,3 @@ export type ResponseDisplay = {
 export type MediaLinkCache = Map<string, { body: string; links: readonly MediaLink[] }>;
 /** レスのハッシュと生本文が一致する間に再利用できるAA判定。 */
 export type AsciiArtDetectionCache = Map<string, { body: string; detected: boolean }>;
-/** 現在の検索モードに合わせたテキストをレスのハッシュ別に保持する。 */
-export type SearchTextCache = {
-  regexMode: boolean;
-  texts: ReadonlyMap<string, string>;
-};

@@ -57,6 +57,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     setErrorSummary,
     setRefreshNotice,
     setQuery,
+    setSearchFilters,
     searchVisible,
     setSearchVisible,
     composerVisible,
@@ -171,6 +172,8 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     updateSearchQuery,
     changeSearchRegexMode,
     applyFavoriteSearch,
+    toggleSearchFilter,
+    clearSearchConditions,
   } = useThreadSearchOperations(runtime, getLastBodyVisibleResponseNumber, invalidateScrollbarScroll);
 
   /** 曲げジェスチャーの表示状態を、方向が変わった場合だけ更新する。 */
@@ -761,7 +764,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
       if (searchVisible) {
         traceThreadLayout("search-back-start");
         prepareSearchRestoreViewport();
-        updateSearchQuery("");
+        clearSearchConditions();
         issueSearchAnchorRequest(true);
         setSearchVisible(false);
         return true;
@@ -780,7 +783,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     issueSearchAnchorRequest,
     responseActionTarget,
     searchVisible,
-    updateSearchQuery,
+    clearSearchConditions,
     setSearchVisible,
     setResponseActionTarget,
     setLinkActionTarget,
@@ -828,6 +831,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     rawSearchActiveRef.current = false;
     renderedSearchActiveRef.current = false;
     setQuery("");
+    setSearchFilters([]);
     scrollOffsetRef.current = 0;
     readMarkerResponseNumberRef.current = null;
     readBoundaryMarkerLayoutRef.current = null;
@@ -898,6 +902,8 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     updateSearchQuery,
     changeSearchRegexMode,
     applyFavoriteSearch,
+    toggleSearchFilter,
+    clearSearchConditions,
     updateEdgeNavigationGesturePhase,
     clearEdgeNavigationGesturePhase,
     finishUncapturedEdgeNavigationGesture,

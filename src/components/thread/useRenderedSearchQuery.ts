@@ -1,29 +1,39 @@
 /** 検索欄からレス一覧への検索語の反映時期を制御する。 */
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import { resolveThreadRenderedSearchQuery } from "@/functions/thread/threadSearchPosition";
 
-const ANDROID_SEARCH_SETTLE_DELAY = 180;
+const ANDROID_SEARCH_SETTLE_DELAY = 90;
+const ANDROID_SEARCH_BATCH_DELAY = 32;
 
-/**
- * 検索欄からレス一覧への更新を遅延し、Androidでは入力中のIME操作を優先する。
- * @param query 入力欄の現在値。
- * @returns 一覧の絞り込みに利用する反映済みの検索語。
- * @remarks 入力が変わるか画面を破棄すると、前の検索語を反映するタイマーを解除する。
- */
-export function useRenderedSearchQuery(query: string) {
-  const deferredQuery = useDeferredValue(query);
-  const [settledQuery, setSettledQuery] = useState(deferredQuery);
-
+/** Androidでは入力変更から直接待機し、連続入力中は最後の検索だけを実行する。 */
+function useAndroidSearchQuery(query: string) {
+  const [settledQuery, setSettledQuery] = useState(query);
+  const previousQuery = useRef(query);
   useEffect(() => {
-    if (Platform.OS !== "android") return;
-    if (!deferredQuery.trim()) {
-      setSettledQuery(deferredQuery);
+    const previous = previousQuery.current;
+    previousQuery.current = query;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setSettledQuery(query);
       return;
     }
-    const timer = setTimeout(() => setSettledQuery(deferredQuery), ANDROID_SEARCH_SETTLE_DELAY);
+    // 空欄に複数文字がまとめて入ったときだけ短縮する。サロゲートペア1組は1文字。
+    const batch = !previous.trim() && trimmed.length > ((trimmed.codePointAt(0) ?? 0) > 0xffff ? 2 : 1);
+    const delay = batch ? ANDROID_SEARCH_BATCH_DELAY : ANDROID_SEARCH_SETTLE_DELAY;
+    const timer = setTimeout(() => setSettledQuery(query), delay);
     return () => clearTimeout(timer);
-  }, [deferredQuery]);
+  }, [query]);
+  return settledQuery;
+}
 
-  return resolveThreadRenderedSearchQuery(query, deferredQuery, settledQuery, Platform.OS === "android");
+const useDelayedQuery: (query: string) => string = Platform.OS === "android" ? useAndroidSearchQuery : useDeferredValue;
+
+/**
+ * 入力中は一覧の再描画を遅らせ、検索解除は即座に反映する。
+ * @param query 入力欄の現在値。
+ * @returns 一覧の絞り込みに利用する検索語。
+ */
+export function useRenderedSearchQuery(query: string) {
+  const delayedQuery = useDelayedQuery(query);
+  return query.trim() ? delayedQuery : query;
 }

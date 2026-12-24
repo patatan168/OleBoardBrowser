@@ -44,36 +44,22 @@ export function resolveThreadSearchAnchorInterruption(
 }
 
 /**
- * 入力欄を空にした操作だけは遅延値を待たず、通常一覧へ即座に戻す。
- * @param query 入力欄へ現在表示している検索語。
- * @param deferredQuery Reactが遅延描画へ渡した検索語。
- * @param settledQuery Androidで待機時間を終えた検索語。
- * @param android Androidの検索描画ならtrue。
- * @returns レス一覧の絞り込みへ使う検索語。
- */
-export function resolveThreadRenderedSearchQuery(
-  query: string,
-  deferredQuery: string,
-  settledQuery: string,
-  android: boolean,
-): string {
-  if (!query.trim()) return query;
-  return android ? settledQuery : deferredQuery;
-}
-
-/**
  * 描画中の検索語とAND・OR条件から、結果集合を区別する安定した識別子を作る。
  * @param orMode OR検索ならtrue、AND検索ならfalse。
  * @param searchTerms 解析済みの検索語。
  * @param regexMode 入力全体を正規表現として扱う場合はtrue。
- * @returns 有効な検索条件の識別子。検索語がなければnull。
+ * @param filters 選択中のレスフィルター。
+ * @returns 有効な検索条件の識別子。条件がなければnull。
  */
 export function createThreadSearchResultIdentity(
   orMode: boolean,
   searchTerms: readonly string[],
   regexMode = false,
+  filters: readonly string[] = [],
 ): string | null {
-  return searchTerms.length > 0 ? JSON.stringify([regexMode ? "regex" : orMode ? "or" : "and", searchTerms]) : null;
+  return searchTerms.length || filters.length
+    ? JSON.stringify([regexMode ? "regex" : orMode ? "or" : "and", searchTerms, filters])
+    : null;
 }
 
 /**

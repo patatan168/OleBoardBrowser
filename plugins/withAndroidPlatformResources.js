@@ -1,5 +1,5 @@
 /** Expoが生成したテーマをAndroidのAPI別に分け、任意のハードウェアを明示する。 */
-const { mkdir } = require("node:fs/promises");
+const { copyFile, mkdir } = require("node:fs/promises");
 const path = require("node:path");
 const { withAndroidManifest, withAndroidStyles, XML } = require("@expo/config-plugins");
 
@@ -23,6 +23,10 @@ function splitAndroidStyles(styles) {
   const splash = styles.find((style) => style.$.name === "Theme.App.SplashScreen");
   const app = styles.find((style) => style.$.name === "AppTheme");
   if (!splash?.item || !app?.item) throw new Error("ExpoのAndroidテーマを特定できません");
+  // TextInputの標準下線は透明でもAndroidが描画する。アプリ側で背景を指定するので、
+  // Expo標準の下線だけを外し、独自テーマが設定した背景には触れない。
+  const editBackground = app.item.find((item) => item.$.name === "android:editTextBackground");
+  if (editBackground?._ === "@drawable/rn_edit_text_material") editBackground._ = "@drawable/ole_edit_text";
   const splash33 = { ...splash };
   splash.item = splash.item.filter((item) => item.$.name !== "android:windowSplashScreenBehavior");
   const barColors = new Set(["android:statusBarColor", "android:navigationBarColor"]);
@@ -39,8 +43,13 @@ function withAndroidPlatformResources(config) {
   return withAndroidStyles(config, async (mod) => {
     const themes = splitAndroidStyles(mod.modResults.resources.style);
     if (!mod.modRequest.introspect) {
+      const res = path.join(mod.modRequest.platformProjectRoot, "app/src/main/res");
+      if (themes["values-v35"].item.some((item) => item._ === "@drawable/ole_edit_text")) {
+        await mkdir(path.join(res, "drawable"), { recursive: true });
+        await copyFile(path.join(__dirname, "ole_edit_text.xml"), path.join(res, "drawable/ole_edit_text.xml"));
+      }
       for (const [qualifier, theme] of Object.entries(themes)) {
-        const dir = path.join(mod.modRequest.platformProjectRoot, "app/src/main/res", qualifier);
+        const dir = path.join(res, qualifier);
         await mkdir(dir, { recursive: true });
         await XML.writeXMLAsync({ path: path.join(dir, "ole_themes.xml"), xml: { resources: { style: [theme] } } });
       }

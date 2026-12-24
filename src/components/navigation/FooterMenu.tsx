@@ -1,5 +1,6 @@
 /** 下部または横画面の左右へ、読みやすい文字と十分な押下領域で操作を配置する。 */
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import type { CSSProperties } from "react";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Circle, Line, Path, Polyline, Rect } from "react-native-svg";
 import { DecorativeSvg } from "@/components/common/DecorativeSvg";
 import { useAppTheme, useAppThemeSettings } from "@/components/theme/AppThemeProvider";
@@ -228,6 +229,8 @@ export function FooterMenu({
   const resolvedActions = actions ?? legacyActions.filter((action): action is FooterMenuAction => action !== null);
   const compact = !vertical && resolvedActions.length >= 4;
   const extraCompact = !vertical && resolvedActions.length >= 5;
+  // WebではadjustsFontSizeToFitによる縮小が効かないため、狭いボタンは折り返す。
+  const wrapLabel = compact && Platform.OS === "web";
 
   if (resolvedActions.length === 0) return null;
 
@@ -289,9 +292,10 @@ export function FooterMenu({
             adjustsFontSizeToFit={!vertical}
             maxFontSizeMultiplier={1.2}
             minimumFontScale={vertical ? 1 : 0.6}
-            numberOfLines={1}
+            numberOfLines={wrapLabel ? 2 : 1}
             style={[
               styles.buttonText,
+              wrapLabel && webWrappedLabel,
               compact && styles.compactButtonText,
               extraCompact && styles.extraCompactButtonText,
               !action.primary && styles.secondaryButtonText,
@@ -334,6 +338,8 @@ export function FooterMenu({
     </View>
   );
 }
+
+const webWrappedLabel = { textAlign: "center", maxWidth: "100%", textWrap: "balance" } as const satisfies CSSProperties;
 
 const styles = StyleSheet.create({
   footer: {

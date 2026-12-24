@@ -4,6 +4,7 @@ import {
   createSearchQueryMatcher,
   getSearchQueryTerms,
   getSearchRegexError,
+  hasSearchQuery,
   matchesSearchQuery,
 } from "./searchQuery.ts";
 
@@ -52,4 +53,11 @@ test("不正な正規表現はエラーを返し、候補には一致させな�
   assert.equal(getSearchRegexError("["), "正規表現の形式が正しくありません");
   assert.equal(getSearchRegexError("valid.*"), null);
   assert.equal(createSearchQueryMatcher("[", false, true)("["), false);
+});
+
+test("入力直後の検索開始判定と描画時の語句解析が引用符や空白でも一致する", () => {
+  for (const q of ["", '""', ' " " ', '"\\""', "  \t　 ", '\n"\n"', "a", "猫", '"a b"', "["]) {
+    assert.equal(hasSearchQuery(q, false), getSearchQueryTerms(q).length > 0, q);
+    assert.equal(hasSearchQuery(q, true), q.trim().length > 0, q);
+  }
 });

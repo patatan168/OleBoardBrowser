@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- React Nativeの入力欄と同じ余白を残し、透明な下線の画像描画を省く。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="@dimen/abc_edit_text_inset_horizontal_material"
+    android:insetRight="@dimen/abc_edit_text_inset_horizontal_material"
+    android:insetTop="@dimen/abc_edit_text_inset_top_material"
+    android:insetBottom="@dimen/abc_edit_text_inset_bottom_material">
+    <shape>
+        <solid android:color="@android:color/transparent" />
+        <!-- abc_textfield_activated_mtrl_alpha の NinePatch が持つ下余白。 -->
+        <padding android:bottom="4dp" />
+    </shape>
+</inset>

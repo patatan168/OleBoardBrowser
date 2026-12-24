@@ -106,6 +106,9 @@ export const threadScreenStyles = StyleSheet.create({
   responseBodyChunk: { ...Platform.select({ android: { includeFontPadding: false } }) },
   search: {
     flex: 1,
+    // Webのinput固有の最小幅で検索行が画面幅を越えないようにする。
+    minWidth: 0,
+    minHeight: 40,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 10,

@@ -107,3 +107,10 @@ test("本文から明示したマーカーだけを表示し、重なる検索�
   assert.deepEqual(matches(f.render(text, "pp", { markers: changed })), ["pp", "orange"]);
   assert.deepEqual(matches(f.render(text, "pp", { markers: null })), ["pp"]);
 });
+
+test("正規表現の前後の空白は照合と同じ範囲を強調する", () => {
+  const { render } = fixture();
+  const parts = render("猫 猫 猫", " 猫 ", { regexMode: true });
+  assert.deepEqual(matches(parts), [" 猫 "]);
+  assert.equal(plain(parts), "猫 猫 猫");
+});

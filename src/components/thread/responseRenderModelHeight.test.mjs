@@ -163,3 +163,27 @@ test("通常表示へ戻っても同じツリーを再利用し、検索の解�
   assert.equal(display(true, updated).length, 3);
   assert.equal(builds, 3);
 });
+
+test("検索結果は通常一覧と同じ位置の同一レスだけ高さキーを再利用する", () => {
+  const layoutDat = [{ index: 1 }, { index: 2 }, { index: 4 }];
+  const layoutKeys = ["a", "b", "d"];
+  const recalculated = [];
+  const context = vm.createContext({
+    useMemo: (build) => build(),
+    layoutDat,
+    layoutKeys,
+    displayedDat: [layoutDat[0], { index: 2 }, layoutDat[2]],
+    treeMode: false,
+    getResponseLayoutCacheKey: (item) => {
+      recalculated.push(item.index);
+      return String(item.index);
+    },
+  });
+  const resolve = () => loadCallback("./useThreadResponseLayout.ts", "itemLayoutCacheKeys", context);
+  assert.deepEqual(resolve(), ["a", "2", "4"]);
+  assert.deepEqual(recalculated, [2, 4]);
+  context.treeMode = true;
+  assert.equal(resolve(), undefined);
+  context.displayedDat = layoutDat;
+  assert.strictEqual(resolve(), layoutKeys);
+});

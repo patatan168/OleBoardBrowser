@@ -1,26 +1,17 @@
 /** スレッド一覧と履歴の長押し操作、履歴削除の確認を表示する。 */
 import * as Clipboard from "expo-clipboard";
-import { useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  type GestureResponderEvent,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { useState } from "react";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { usePopupLayout } from "@/components/common/usePopupLayout";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import type { Thread } from "@/functions/thread/fetchThreads";
 import { formatThreadForClipboard } from "@/functions/thread/threadClipboard";
-import { FAVORITE_COLORS, FAVORITE_LEVELS, type FavoriteLevel } from "@/functions/thread/threadFavorites";
+import type { FavoriteLevel } from "@/functions/thread/threadFavorites";
 
 import { ThreadHistoryDeleteConfirmation } from "./ThreadHistoryDeleteConfirmation";
+import { useThreadFavoritePicker } from "./useThreadFavoritePicker";
 
 export type ThreadActionTarget = Pick<Thread, "title" | "url" | "responseCount"> & { boardUrl?: string };
 
@@ -36,15 +27,6 @@ type Props = {
   onAddTitleNg?: () => void;
   onClose: () => void;
 };
-
-const STAR_WIDTH = 44;
-const STAR_ROW_WIDTH = STAR_WIDTH * FAVORITE_LEVELS.length;
-
-/** 指が星列の左端を越えたら解除し、右端を越えたら星5を維持する。 */
-function ratingAt(x: number, width: number): FavoriteLevel | 0 {
-  if (x < 0) return 0;
-  return FAVORITE_LEVELS[Math.min(FAVORITE_LEVELS.length - 1, Math.floor((x / width) * FAVORITE_LEVELS.length))];
-}
 
 /** スレッド一覧と閲覧履歴で共用する長押し操作メニューを提供する。 */
 export function ThreadListActionMenu({
@@ -63,34 +45,7 @@ export function ThreadListActionMenu({
   const popupLayout = usePopupLayout();
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
 
-  const [preview, setPreview] = useState<FavoriteLevel | 0 | null>(null);
-  const rowWidth = useRef(STAR_ROW_WIDTH);
-  const dragLeft = useRef<number | null>(null);
-  const shownRating = preview ?? rating;
-  const markerColor = shownRating ? FAVORITE_COLORS[shownRating] : undefined;
-
-  /** 同じ指で列外まで追跡できるよう、開始時の画面座標を基準にする。 */
-  function beginRating(event: GestureResponderEvent) {
-    const { locationX, pageX } = event.nativeEvent;
-    dragLeft.current = pageX - locationX;
-    setPreview(ratingAt(locationX, rowWidth.current));
-  }
-
-  /** 割り込み時には仮の点灯だけを取り消す。 */
-  function cancelRating() {
-    dragLeft.current = null;
-    setPreview(null);
-  }
-
-  /** 最終位置の評価を一度だけ確定する。 */
-  function finishRating(event: GestureResponderEvent) {
-    // Webでは閉じたメニューの背後へタッチ後の合成クリックが届くのを防ぐ。
-    if (Platform.OS === "web") event.preventDefault();
-    const left = dragLeft.current;
-    cancelRating();
-    if (left !== null && !busy) onRate(ratingAt(event.nativeEvent.pageX - left, rowWidth.current));
-  }
-
+  const { picker, dragging } = useThreadFavoritePicker(rating, onRate, { busy });
   /** 選択中スレッドの閲覧URLを指定の形式でクリップボードへコピーする。 */
   const copyThreadInfo = (target: "url" | "titleAndUrl") => {
     if (!thread || busy) return;
@@ -165,74 +120,8 @@ export function ThreadListActionMenu({
                 {thread?.title}
               </Text>
             </View>
-            <ScrollView bounces={false} scrollEnabled={preview === null}>
-              <View style={styles.menuRow}>
-                <View style={styles.ratingHeading}>
-                  <Text style={[styles.title, isDark && styles.textDark]}>お気に入り</Text>
-                  {rating ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="お気に入りを解除"
-                      disabled={busy}
-                      onPress={() => onRate(0)}
-                      style={styles.clearRatingButton}
-                    >
-                      <Text style={[styles.actionTitle, isDark && styles.actionTitleDark]}>解除</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-                <View
-                  style={styles.ratingRow}
-                  onLayout={({ nativeEvent }) => {
-                    if (nativeEvent.layout.width > 0) rowWidth.current = nativeEvent.layout.width;
-                  }}
-                >
-                  {FAVORITE_LEVELS.map((level) => (
-                    <Pressable
-                      key={level}
-                      accessibilityRole="button"
-                      accessibilityLabel={`星${level}に設定`}
-                      accessibilityState={{ selected: rating === level }}
-                      disabled={busy}
-                      onPress={() => onRate(level)}
-                      style={styles.starButton}
-                    >
-                      <Text
-                        style={[
-                          styles.star,
-                          isDark && styles.textDark,
-                          level <= shownRating && { color: markerColor },
-                          preview !== null &&
-                            level <= shownRating && {
-                              textShadowColor: markerColor,
-                              textShadowOffset: { width: 0, height: 0 },
-                              textShadowRadius: 4,
-                            },
-                        ]}
-                      >
-                        {level <= shownRating ? "★" : "☆"}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  <View
-                    accessible={false}
-                    importantForAccessibility="no"
-                    style={[StyleSheet.absoluteFill, Platform.OS === "web" && styles.webDrag]}
-                    onStartShouldSetResponder={({ nativeEvent }) => !busy && nativeEvent.touches.length === 1}
-                    onResponderGrant={beginRating}
-                    onResponderStart={({ nativeEvent }) => {
-                      if (nativeEvent.touches.length > 1) cancelRating();
-                    }}
-                    onResponderMove={({ nativeEvent }) => {
-                      if (dragLeft.current !== null)
-                        setPreview(ratingAt(nativeEvent.pageX - dragLeft.current, rowWidth.current));
-                    }}
-                    onResponderRelease={finishRating}
-                    onResponderTerminationRequest={() => false}
-                    onResponderTerminate={cancelRating}
-                  />
-                </View>
-              </View>
+            <ScrollView bounces={false} scrollEnabled={!dragging}>
+              {picker}
               {actions.map(({ title, description, onPress, showsProgress, destructive }) => {
                 if (!onPress) return null;
                 const label = (
@@ -329,19 +218,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "#e2e8f0",
   },
-  ratingHeading: { minHeight: 24, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  ratingRow: {
-    width: STAR_ROW_WIDTH,
-    maxWidth: "100%",
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  starButton: { width: STAR_WIDTH, flexShrink: 1, minHeight: 32, alignItems: "center", justifyContent: "center" },
-  clearRatingButton: { minWidth: 44, minHeight: 24, alignItems: "center", justifyContent: "center" },
-  webDrag: { touchAction: "none", userSelect: "none", cursor: "pointer" },
-  star: { color: "#835c08", fontSize: 22, lineHeight: 24 },
   actionTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   actionTitle: { color: "#1d4ed8", fontSize: 16, fontWeight: "700" },
   actionTitleDark: { color: "#60a5fa" },

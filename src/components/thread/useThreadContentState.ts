@@ -8,7 +8,8 @@ import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCl
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
 import { createResponseAliasMap } from "@/functions/thread/responseAliasStorage";
-import type { AsciiArtDetectionCache, BodyTokenCache, MediaLinkCache, SearchTextCache } from "./responseContentTypes";
+import type { SearchTextCache } from "@/functions/thread/responseSearchMatcher";
+import type { AsciiArtDetectionCache, BodyTokenCache, MediaLinkCache } from "./responseContentTypes";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
 import {
   clearThreadPresentationLazyCaches,

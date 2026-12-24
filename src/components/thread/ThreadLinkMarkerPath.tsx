@@ -56,7 +56,18 @@ function prepareMarkerFrame(
     const { y, kind } = points[index];
     groups[kind] ??= { fullPath: "", stationaryPath: "", moving: [] };
     const group = groups[kind];
-    const mark = `${prefix}${y}h0.01`;
+    // 直径の1/4以内で重なる同種の静止点だけを丸端の線へまとめる。
+    // 元の点列は保持し、新着時は各点をそれぞれの位置から移す。
+    let endY = y;
+    if (!origins) {
+      while (index + 1 < points.length) {
+        const next = points[index + 1];
+        if (next.kind !== kind || next.y < endY || next.y - endY > THREAD_LINK_MARKER_DIAMETER / 4) break;
+        endY = next.y;
+        index++;
+      }
+    }
+    const mark = endY === y ? `${prefix}${y}h0.01` : `M${x} ${y}V${endY}`;
     group.fullPath += mark;
     const from = origins?.[index] ?? y;
     if (from === y) group.stationaryPath += mark;
@@ -169,12 +180,12 @@ export function ThreadLinkMarkerPaths({
   const reduceMotion = useReducedMotion();
   const lastCommit = useRef({ target, updateKey, x, revision: 0 });
   const revision = useSharedValue(0);
-  const [settled, setSettled] = useState(target);
+  const [settledKey, setSettledKey] = useState(updateKey);
 
   /** 移動中の再計測や連続更新をまたいだ古い完了通知は無視する。 */
   const finishMotion = useCallback((completed: number) => {
     const latest = lastCommit.current;
-    if (latest.revision === completed) setSettled(latest.target);
+    if (latest.revision === completed) setSettledKey(latest.updateKey);
   }, []);
   useAnimatedReaction(
     () => (progress.get() === 1 ? revision.get() : 0),
@@ -189,13 +200,18 @@ export function ThreadLinkMarkerPaths({
     const previous = lastCommit.current;
     const nextRevision = previous.revision + Number(previous.target !== target);
     lastCommit.current = { target, updateKey, x, revision: nextRevision };
-    if (previous.target === target) return;
+    // 同じDATでの絞り込み・高さ変更は静止画のまま更新し、丸印をUIスレッドへ転送しない。
+    if (previous.updateKey === settledKey && updateKey === settledKey) return;
+    if (previous.target === target) {
+      if (previous.updateKey === settledKey) setSettledKey(updateKey);
+      return;
+    }
 
     scheduleOnUI(
-      (next, nextX, listUpdated, sameColumn, motionReduced) => {
+      (next, nextX, listUpdated, sameColumn, motionReduced, previousStatic) => {
         "worklet";
         revision.set(nextRevision);
-        const current = frame.get();
+        const current = previousStatic ?? frame.get();
         const amount = progress.get();
         // つまみ高の実測が後から届いても、表示中の位置を起点にする。
         const animate = !motionReduced && sameColumn && listUpdated;
@@ -222,12 +238,14 @@ export function ThreadLinkMarkerPaths({
       previous.updateKey !== updateKey,
       x === previous.x,
       reduceMotion,
+      // 静止中の最新位置を、新着のアニメーション開始時だけ渡す。
+      previous.updateKey === settledKey ? previous.target : null,
     );
-  }, [frame, generation, progress, reduceMotion, revision, target, updateKey, x]);
+  }, [frame, generation, progress, reduceMotion, revision, settledKey, target, updateKey, x]);
 
   const kinds = Object.keys(target.groups) as ResponseUrlKind[];
   // AnimatedPath の初期 d は更新前のまま残る。移動後は確定した座標を通常の SVG に渡す。
-  if (settled === target) {
+  if (settledKey === updateKey) {
     return (
       <Svg pointerEvents="none" width={width} height={height} style={styles.overlay}>
         {kinds.map((kind) => (

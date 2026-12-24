@@ -280,7 +280,7 @@ export function classifyParsedMediaUrlType(rawUrl: string, parsedUrl: URL): Medi
 }
 
 /** 初期高さ用に、プレビューURLを生成せず画像・動画の種別だけを返す。 */
-function classifyMediaUrlType(rawUrl: string): MediaLink["type"] | null {
+export function classifyMediaUrlType(rawUrl: string): MediaLink["type"] | null {
   if (!mayBeMediaUrl(rawUrl)) return null;
   const directPath = DIRECT_IMAGE_PATH_PATTERN.exec(rawUrl);
   if (

@@ -10,6 +10,7 @@ import * as gesture from "../../functions/thread/scrollGestureLifecycle.ts";
 import * as caches from "./threadPresentationLazyCache.ts";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
+const responseSearch = loadProjectModule(new URL("../../functions/thread/responseSearchMatcher.ts", import.meta.url));
 function fixture(initial = {}) {
   const slots = [];
   let cursor = 0;
@@ -52,6 +53,7 @@ function fixture(initial = {}) {
     "@/functions/board/fetchBoardDefaultName": { getCachedBoardDefaultName: () => undefined },
     "@/functions/common/runtimeMemoryCleanup": { registerRuntimeMemoryCleanup: (key, run) => cleanups.set(key, run) },
     "@/functions/common/searchQuery": search,
+    "@/functions/thread/responseSearchMatcher": responseSearch,
     "@/functions/thread/postedResponseEndSession": posted,
     "@/functions/thread/scrollGestureLifecycle": gesture,
     "@/functions/thread/responseAliasStorage": { createResponseAliasMap: () => new Map() },
@@ -93,7 +95,7 @@ test("検索語・OR・正規表現の照合を同じ検索状態から導く", 
   r = f.render();
   assert.equal(r.rawSearchActive, true);
   assert.equal(r.normalizedSearchQuery, "alpha beta");
-  assert.equal(r.searchMatcher("alpha only"), true);
+  assert.equal(r.searchMatcher.matches({ body: "alpha only" }, new WeakMap()), true);
   assert.deepEqual(plain(r.searchTerms), ["alpha", "beta"]);
   r.setSearchRegexMode(true);
   r.setQuery("[");
@@ -204,7 +206,9 @@ test("開いたままの画面が保持する本文キャッシュを警告の�
   ];
   for (let round = 0; round < 2; round++) {
     for (const map of maps) map.set("hash", {});
+    runtime.searchTextCacheRef.current = { regexMode: false, texts: new WeakMap() };
     f.release();
+    assert.equal(runtime.searchTextCacheRef.current, null);
     for (const map of maps) assert.equal(map.size, 0);
   }
 });
@@ -233,4 +237,33 @@ test("ツリーと通常の選択を別スレッドと再起動後の画面で�
     assert.equal(screen.render({ url: "thread-b", interactionSettings: settings }).treeMode, threadTreeMode);
     assert.equal(fixture({ url: "thread-a", interactionSettings: settings }).render().treeMode, threadTreeMode);
   }
+});
+
+test("フィルターのみでも検索中として既読位置を保護し、別の画面には選択を持ち越さない", () => {
+  const f = fixture();
+  f.render().setSearchFilters(["リンク"]);
+  const selected = f.render();
+  assert.equal(selected.rawSearchActiveRef.current, true);
+  assert.equal(selected.renderedSearchActiveRef.current, true);
+  assert.deepEqual(plain(selected.searchTerms), []);
+  assert.deepEqual(plain(fixture().render().searchFilters), []);
+  selected.setSearchFilters([]);
+  const cleared = f.render();
+  assert.equal(cleared.rawSearchActiveRef.current, false);
+  assert.equal(cleared.renderedSearchActiveRef.current, false);
+});
+
+test("正規表現の空白は結果位置の識別と強調にも残し、空白だけの入力は解除する", () => {
+  const f = fixture();
+  const state = f.render();
+  state.setSearchRegexMode(true);
+  state.setQuery(" 猫 ");
+  const active = f.render();
+  assert.equal(active.activeSearchHighlightQuery, " 猫 ");
+  assert.deepEqual(plain(active.searchTerms), [" 猫 "]);
+  assert.equal(active.searchMatcher.matches({ body: "猫" }, new WeakMap()), false);
+  active.setQuery(" ");
+  const cleared = f.render();
+  assert.equal(cleared.renderedSearchActive, false);
+  assert.equal(cleared.activeSearchHighlightQuery, "");
 });

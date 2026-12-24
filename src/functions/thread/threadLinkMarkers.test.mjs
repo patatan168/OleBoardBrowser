@@ -31,6 +31,7 @@ const {
   createThreadLinkMarkerVisibility,
   getVisibleThreadLinkMarkers,
   hasSameThreadLinkMarkerRequest,
+  projectThreadLinkMarkers,
 } = loadTypeScriptModule(markerModuleUrl, markerDependencies, {
   performance,
   setTimeout,
@@ -381,4 +382,33 @@ test("リンクの表示判定はその世代のNGと個別の再表示だけを
   assert.equal(before({ index: 1 }), true);
   assert.equal(after({ index: 2 }), true);
   assert.equal(before({ index: 2 }), false);
+});
+
+test("分類済みの部分列はリンクのない行も含めて位置を付け替え、解除時に元の丸印を返す", async () => {
+  const items = [
+    { index: 1, body: "https://example.org/photo.jpg" },
+    { index: 3, body: "本文" },
+    { index: 4, body: "https://x.com/user/status/123" },
+    { index: 6, body: "https://example.org/test" },
+  ];
+  const request = createRequest(items);
+  const markers = await createThreadLinkMarkers(items, knownBoardUrls, request.isContentVisible);
+  const result = { request, markers };
+  for (const subset of [[], [items[1]], [items[2]], items.slice(1), [items[0], items[3]]]) {
+    const projected = projectThreadLinkMarkers(result, { ...request, items: subset });
+    assert.deepEqual(
+      Array.from(projected),
+      Array.from(await createThreadLinkMarkers(subset, knownBoardUrls, request.isContentVisible)),
+    );
+  }
+  assert.strictEqual(projectThreadLinkMarkers(result, { ...request }), markers);
+  assert.equal(projectThreadLinkMarkers({ ...result, partial: true }, request), undefined);
+  for (const change of [
+    { items: items.toReversed() },
+    { items: [{ ...items[0], body: "新着" }] },
+    { isContentVisible: () => false },
+    { knownBoardUrls: new Set() },
+    { threadUrl: `${threadUrl}2` },
+  ])
+    assert.equal(projectThreadLinkMarkers(result, { ...request, ...change }), undefined);
 });

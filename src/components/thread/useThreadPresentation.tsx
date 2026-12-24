@@ -1,16 +1,10 @@
 /** レスの表示モデルを、描画に必要な状態と操作から構成する。 */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
-import { filterArrayPreservingIdentity } from "@/functions/common/filterArrayPreservingIdentity";
 import { applyAnchorTargetLimit, type typeParseDat } from "@/functions/dat/parseDat";
-import { yieldDatNativeControl } from "@/functions/dat/yieldDatNativeControl";
 import { extractMediaLinks, type MediaLink } from "@/functions/media/mediaUrl";
 import { compileNgRules, createNgMatchesByIndex, filterNgResponses } from "@/functions/ng/ngRuleApplication";
-import {
-  getScrollbarResponseHighlightLevels,
-  resolveResponseHighlightLevel,
-} from "@/functions/settings/interactionSettings";
 import { getAsciiArtLayout } from "@/functions/thread/asciiArtLayout";
 import { createResponseTree, type TreeResponse } from "@/functions/thread/createResponseTree";
 import {
@@ -29,16 +23,7 @@ import {
   getResponseIdentityOccurrence,
   getResponseDisplayName as resolveResponseDisplayName,
 } from "@/functions/thread/responseIdentity";
-import { getOrCreateThreadActivityBins, type ThreadActivityBinsCache } from "@/functions/thread/threadActivity";
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
-import {
-  createThreadLinkMarkers,
-  createThreadLinkMarkerVisibility,
-  getVisibleThreadLinkMarkers,
-  hasSameThreadLinkMarkerRequest,
-  type ThreadLinkMarkerRequest,
-  type ThreadLinkMarkerResult,
-} from "@/functions/thread/threadLinkMarkers";
 import { getOrCreateThreadPresentationContentModels } from "@/functions/thread/threadPresentationContentModels";
 import { supportsNativeResponseSurfaceOcclusion } from "./NativeThreadScrollPlaceholder";
 import { ReadBoundaryMarker } from "./ReadBoundaryMarker";
@@ -46,7 +31,6 @@ import { ResponseItem, type ResponseItemProps } from "./ResponseItem";
 import { getResponseContentWidth, getResponseTreeIndent, READ_MARKER_ESTIMATED_HEIGHT } from "./responseCellLayout";
 import type { ResponseDisplay } from "./responseContentTypes";
 import { createResponseRenderTheme, type ResponseRenderTheme } from "./responseRenderTheme";
-import type { ThreadReferenceMarker } from "./ThreadActivityGraph";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
 import { applyRepostLayout, TreeRepost } from "./TreeRepost";
 import {
@@ -59,9 +43,9 @@ import type {
   ThreadPresentationCoreDependencies,
   ThreadPresentationRuntimeDependencies,
 } from "./threadScreenDependencies";
-import { useResponseSearchTexts } from "./useResponseSearchTexts";
 import { useThreadResponseLayout } from "./useThreadResponseLayout";
 import { useThreadSearchRestore } from "./useThreadSearchRestore";
+import { useThreadSearchResults } from "./useThreadSearchResults";
 import { useThreadTreeUpdates } from "./useThreadTreeUpdates";
 import type { ReadBoundaryAnchor } from "./visibleReadBoundary";
 
@@ -98,10 +82,7 @@ export function useThreadPresentation(
     boardDefaultName,
     setPopupHistory,
     searchOrMode,
-    searchRegexMode,
-    normalizedSearchQuery,
-    searchTerms,
-    searchMatcher,
+    renderedSearchActive,
     activeSearchHighlightQuery,
     activeSearchRegexMode,
     asciiArtOverrides,
@@ -122,7 +103,6 @@ export function useThreadPresentation(
     displayedDatRef,
     bodyTokenCacheRef,
     mediaLinkCacheRef,
-    searchTextCacheRef,
     readMarkerResponseNumberRef,
     readBoundaryResponseNumberRef,
     readBoundaryMarkerLayoutRef,
@@ -205,30 +185,20 @@ export function useThreadPresentation(
     });
   }, [readBoundaryResponseNumber, postedResponseEndSessionRef.current.session, postedResponseDispatchRef.current]);
   const readMarkerResponseNumber = useMemo(() => {
-    if (
-      readBoundaryResponseNumber === null ||
-      readBoundaryResponseNumber >= parsedDat.length ||
-      normalizedSearchQuery
-    ) {
+    if (readBoundaryResponseNumber === null || readBoundaryResponseNumber >= parsedDat.length || renderedSearchActive) {
       return null;
     }
     return ngFilteredDat.find((item) => item.index > readBoundaryResponseNumber)?.index ?? null;
-  }, [ngFilteredDat, normalizedSearchQuery, parsedDat.length, readBoundaryResponseNumber]);
+  }, [ngFilteredDat, renderedSearchActive, parsedDat.length, readBoundaryResponseNumber]);
   readMarkerResponseNumberRef.current = readMarkerResponseNumber;
   const showReadMarkerAtEnd = useMemo(
     () =>
       readBoundaryResponseNumber !== null &&
       parsedDat.length > 0 &&
-      !normalizedSearchQuery &&
+      !renderedSearchActive &&
       readMarkerResponseNumber === null &&
       !ngFilteredDat.some((item) => item.index > readBoundaryResponseNumber),
-    [ngFilteredDat, normalizedSearchQuery, parsedDat.length, readBoundaryResponseNumber, readMarkerResponseNumber],
-  );
-  const searchableTextByHash = useResponseSearchTexts(
-    ngFilteredDat,
-    searchTerms.length > 0,
-    searchRegexMode,
-    searchTextCacheRef,
+    [ngFilteredDat, renderedSearchActive, parsedDat.length, readBoundaryResponseNumber, readMarkerResponseNumber],
   );
   const ngContentDat = useMemo(
     () => filterNgResponses(ngFilteredDat, ngMatchesByIndex, "tap-to-reveal", revealedNgIndexes),
@@ -588,13 +558,7 @@ export function useThreadPresentation(
     [listRef, readBoundaryMarkerLayoutRef, readMarkerResponseNumber, responseBodyLayoutsRef, url],
   );
 
-  const filteredDat = useMemo(() => {
-    if (searchTerms.length === 0) return ngFilteredDat;
-    return filterArrayPreservingIdentity(ngFilteredDat, (item) => {
-      const searchableText = searchableTextByHash.get(item.hash);
-      return searchableText ? searchMatcher(searchableText) : false;
-    });
-  }, [ngFilteredDat, searchMatcher, searchTerms.length, searchableTextByHash]);
+  const filteredDat = useThreadSearchResults(ngFilteredDat, ownPostIndexes, replyToOwnPostIndexes, runtime);
 
   const orderedDat = useMemo(() => {
     const responseCache = displayedResponseCacheRef.current;
@@ -827,108 +791,15 @@ export function useThreadPresentation(
     getResponseDisplayName,
   });
 
-  const activityBinsCacheRef = useRef<ThreadActivityBinsCache>(new WeakMap());
-  const activityBins = useMemo(() => {
-    const startedAt = performance.now();
-    const bins = getOrCreateThreadActivityBins(activityBinsCacheRef.current, displayedDat);
-    traceThreadLayout("activity-bins-build", {
-      durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-      itemCount: displayedDat.length,
-    });
-    return bins;
-  }, [displayedDat]);
-  const scrollbarReferenceMarkers = useMemo<ThreadReferenceMarker[]>(() => {
-    const maximumIndex = Math.max(1, displayedDat.length - 1);
-    const scrollbarHighlightLevels = getScrollbarResponseHighlightLevels(interactionSettings.responseHighlightLevels);
-    const markers: ThreadReferenceMarker[] = [];
-    for (let index = 0; index < displayedDat.length; index += 1) {
-      const item = displayedDat[index];
-      if (!item) continue;
-      const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
-      const level = resolveResponseHighlightLevel(scrollbarHighlightLevels, referenceCount);
-      if (!level) continue;
-      markers.push({
-        responseNumber: item.index,
-        position: index / maximumIndex,
-        referenceCount,
-        color: level.color,
-      });
-    }
-    return markers;
-  }, [displayedDat, interactionSettings.responseHighlightLevels, responseReferenceCounts]);
-  const linkMarkerRequest = useMemo<ThreadLinkMarkerRequest | null>(() => {
-    if (
-      !initialRenderReady ||
-      loading ||
-      displayedDat.length === 0 ||
-      !interactionSettings.threadScrollbarEnabled ||
-      !interactionSettings.threadScrollbarLinkMarkersEnabled
-    ) {
-      return null;
-    }
-    return {
-      threadUrl: url,
-      items: displayedDat,
-      knownBoardUrls: knownBoardUrlSet,
-      isContentVisible: createThreadLinkMarkerVisibility(ngMatchesByIndex, revealedNgIndexes),
-    };
-  }, [
+  const scrollbarSource = {
     displayedDat,
-    initialRenderReady,
-    interactionSettings.threadScrollbarEnabled,
-    interactionSettings.threadScrollbarLinkMarkersEnabled,
+    responseReferenceCounts,
+    highlightLevels: interactionSettings.responseHighlightLevels,
     knownBoardUrlSet,
-    loading,
     ngMatchesByIndex,
     revealedNgIndexes,
-    url,
-  ]);
-  const runningLinkMarkers = useRef<{ request: ThreadLinkMarkerRequest; controller: AbortController } | null>(null);
-  const [linkMarkerResult, setLinkMarkerResult] = useState<ThreadLinkMarkerResult | null>(null);
-  const scrollbarLinkMarkers = useMemo(
-    () => getVisibleThreadLinkMarkers(linkMarkerResult, linkMarkerRequest),
-    [linkMarkerResult, linkMarkerRequest],
-  );
-  useEffect(() => {
-    const running = runningLinkMarkers.current;
-    if (hasSameThreadLinkMarkerRequest(running?.request ?? null, linkMarkerRequest)) return;
-    running?.controller.abort();
-    runningLinkMarkers.current = null;
-    if (!linkMarkerRequest) return;
-    const { items, knownBoardUrls, isContentVisible } = linkMarkerRequest;
-    const controller = new AbortController();
-    runningLinkMarkers.current = { request: linkMarkerRequest, controller };
-    const startedAt = performance.now();
-    /** 再分類が続く場合は、この一覧で確定した丸印を先に表示する。 */
-    const publishMarkers = (markers: ThreadLinkMarkerResult["markers"]) => {
-      if (!controller.signal.aborted) setLinkMarkerResult({ request: linkMarkerRequest, markers });
-    };
-    void createThreadLinkMarkers(
-      items,
-      knownBoardUrls,
-      isContentVisible,
-      controller.signal,
-      yieldDatNativeControl,
-      scrollbarLinkMarkers === undefined
-        ? undefined
-        : { reusableMarkers: scrollbarLinkMarkers, onPartial: publishMarkers },
-    ).then((markers) => {
-      if (!markers || controller.signal.aborted) return;
-      publishMarkers(markers);
-      traceThreadLayout("scrollbar-link-markers-ready", {
-        durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-        itemCount: items.length,
-        markerCount: markers.length,
-      });
-    });
-  }, [linkMarkerRequest, scrollbarLinkMarkers]);
-  useEffect(
-    () => () => {
-      runningLinkMarkers.current?.controller.abort();
-      runningLinkMarkers.current = null;
-    },
-    [],
-  );
+    classifyLinks: initialRenderReady && !loading && interactionSettings.threadScrollbarLinkMarkersEnabled,
+  };
 
   useEffect(() => {
     if (refreshingRef.current) return;
@@ -976,9 +847,7 @@ export function useThreadPresentation(
     handleSearchAnchorSettled,
     handleSearchAnchorInterrupted,
     ...responseLayout,
-    activityBins,
-    scrollbarLinkMarkers,
-    scrollbarReferenceMarkers,
+    scrollbarSource,
   };
 }
 

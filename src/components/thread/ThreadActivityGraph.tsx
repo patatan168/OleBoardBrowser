@@ -9,12 +9,15 @@ import {
   type ResponseHighlightColor,
   type ThreadScrollbarSide,
 } from "@/functions/settings/interactionSettings";
-import { groupActivityGraphPaths, groupReferenceGraphPaths } from "@/functions/thread/activityGraphPaths";
+import {
+  ACTIVITY_GRAPH_PADDING,
+  createActivityGraphPaths,
+  groupReferenceGraphPaths,
+} from "@/functions/thread/activityGraphPaths";
 import type { ThreadActivityBin } from "@/functions/thread/threadActivity";
 import type { ThreadLinkMarker } from "@/functions/thread/threadLinkMarkers";
 import { ThreadLinkMarkerPaths } from "./ThreadLinkMarkerPath";
 
-const ACTIVITY_GRAPH_PADDING = 4;
 const ACTIVITY_MEDIUM_INTENSITY = 0.46;
 const MIN_MARKER_SCROLL_RANGE = 4;
 const LINK_MARKER_CENTER_INSET = 2;
@@ -25,12 +28,6 @@ export type ThreadReferenceMarker = {
   position: number;
   referenceCount: number;
   color: ResponseHighlightColor;
-};
-
-type ActivityGraphPoint = {
-  intensity: number;
-  x: number;
-  y: number;
 };
 
 /** 数値を指定範囲内へ収める。 */
@@ -87,32 +84,12 @@ export const ThreadActivityGraph = memo(function ThreadActivityGraph({
 }) {
   const { customColorsEnabled, isDark, palette } = useAppTheme();
   const customLinkColor = customColorsEnabled ? palette.link : undefined;
-  const points = useMemo<ActivityGraphPoint[]>(() => {
-    if (activityBins.length === 0 || height <= 0 || width <= 0) return [];
-    const graphWidth = Math.max(1, width - ACTIVITY_GRAPH_PADDING * 2);
-    const graphHeight = Math.max(1, height - ACTIVITY_GRAPH_PADDING * 2);
-    return activityBins.map((bin, index, bins) => ({
-      intensity: bin.intensity,
-      x: ACTIVITY_GRAPH_PADDING + (side === "left" ? bin.intensity : 1 - bin.intensity) * graphWidth,
-      y: bins.length === 1 ? height / 2 : ACTIVITY_GRAPH_PADDING + (index / Math.max(1, bins.length - 1)) * graphHeight,
-    }));
-  }, [activityBins, height, side, width]);
-
   const linePaths = useMemo(
     () =>
-      groupActivityGraphPaths(
-        points.slice(1).map((point, index) => {
-          const previous = points[index];
-          return {
-            x1: previous.x,
-            y1: previous.y,
-            x2: point.x,
-            y2: point.y,
-            ...getActivityLineStyle(Math.max(previous.intensity, point.intensity), isDark),
-          };
-        }),
+      createActivityGraphPaths(activityBins, width, height, side, (intensity) =>
+        getActivityLineStyle(intensity, isDark),
       ),
-    [points, isDark],
+    [activityBins, height, isDark, side, width],
   );
 
   const markerStartX = side === "left" ? ACTIVITY_GRAPH_PADDING : width - ACTIVITY_GRAPH_PADDING;
@@ -149,36 +126,23 @@ export const ThreadActivityGraph = memo(function ThreadActivityGraph({
     }));
   }, [height, linkMarkers, markerInset, width]);
 
-  if (points.length === 0 && linkPoints.length === 0) return null;
-  const singlePoint = points.length === 1 ? points[0] : null;
-  const singlePointStyle = singlePoint ? getActivityLineStyle(singlePoint.intensity, isDark) : null;
+  if (!linePaths.length && !referencePaths.length && !linkPoints.length) return null;
 
   return (
     <>
       <Svg pointerEvents="none" width={width} height={height} style={styles.activityGraph}>
-        {singlePoint ? (
+        {linePaths.map((line) => (
           <Path
-            d={`M ${singlePoint.x} ${singlePoint.y} L ${width - ACTIVITY_GRAPH_PADDING} ${singlePoint.y}`}
+            key={line.key}
+            d={line.d}
             fill="none"
-            opacity={singlePointStyle?.opacity}
-            stroke={singlePointStyle?.color}
-            strokeWidth={singlePointStyle?.width}
+            opacity={line.opacity}
+            stroke={line.color}
+            strokeWidth={line.width}
             strokeLinecap="butt"
+            strokeLinejoin="miter"
           />
-        ) : (
-          linePaths.map((line) => (
-            <Path
-              key={line.key}
-              d={line.d}
-              fill="none"
-              opacity={line.opacity}
-              stroke={line.color}
-              strokeWidth={line.width}
-              strokeLinecap="butt"
-              strokeLinejoin="miter"
-            />
-          ))
-        )}
+        ))}
         {referencePaths.map(({ responseNumber, d, opacity, color, width }) => (
           <Path
             key={`reference-marker-${responseNumber}`}

@@ -46,7 +46,7 @@ type ScrollRuntimeDependencies = Pick<
   | "setPopupHistory"
   | "setSearchRestoreViewportReady"
   | "rawSearchActive"
-  | "searchTerms"
+  | "renderedSearchActive"
   | "searchVisible"
   | "setSearchVisible"
   | "refreshing"
@@ -104,7 +104,7 @@ type ScrollCoreDependencies = Pick<
   | "discardSearchReturnPosition"
   | "captureCurrentSearchPosition"
   | "prepareSearchRestoreViewport"
-  | "updateSearchQuery"
+  | "clearSearchConditions"
   | "cancelIdleReadPositionFlush"
   | "updateActivityScrollbarMetrics"
   | "interruptInitialEndRestoreAtCurrentPosition"
@@ -141,7 +141,7 @@ export function useThreadScrollController(
     setPopupHistory,
     setSearchRestoreViewportReady,
     rawSearchActive,
-    searchTerms,
+    renderedSearchActive,
     searchVisible,
     setSearchVisible,
     refreshing,
@@ -196,7 +196,7 @@ export function useThreadScrollController(
     discardSearchReturnPosition,
     captureCurrentSearchPosition,
     prepareSearchRestoreViewport,
-    updateSearchQuery,
+    clearSearchConditions,
     cancelIdleReadPositionFlush,
     updateActivityScrollbarMetrics,
     interruptInitialEndRestoreAtCurrentPosition,
@@ -257,7 +257,7 @@ export function useThreadScrollController(
       discardSearchReturnPosition();
       if (searchWasActive) {
         pendingResponseJumpRef.current = responseNumber;
-        updateSearchQuery("", false);
+        clearSearchConditions(false);
         return;
       }
       pendingResponseJumpRef.current = null;
@@ -267,7 +267,7 @@ export function useThreadScrollController(
       cancelPostedResponseEndIntent,
       discardSearchReturnPosition,
       scrollToResponse,
-      updateSearchQuery,
+      clearSearchConditions,
       rawSearchActiveRef.current,
       renderedSearchActiveRef.current,
       searchReturnPositionRef.current,
@@ -280,7 +280,7 @@ export function useThreadScrollController(
 
   useEffect(() => {
     const responseNumber = pendingResponseJumpRef.current;
-    if (responseNumber === null || rawSearchActive || searchTerms.length > 0 || refreshing) return;
+    if (responseNumber === null || rawSearchActive || renderedSearchActive || refreshing) return;
     const animationFrame = requestAnimationFrame(() => {
       if (scrollToResponse(responseNumber)) pendingResponseJumpRef.current = null;
     });
@@ -289,7 +289,7 @@ export function useThreadScrollController(
     rawSearchActive,
     refreshing,
     scrollToResponse,
-    searchTerms.length,
+    renderedSearchActive,
     pendingResponseJumpRef.current,
     pendingResponseJumpRef,
   ]);
@@ -952,7 +952,7 @@ export function useThreadScrollController(
     interruptInitialEndRestoreAtCurrentPosition();
     if (searchVisible) {
       prepareSearchRestoreViewport();
-      updateSearchQuery("");
+      clearSearchConditions();
       issueSearchAnchorRequest(true);
     } else {
       cancelSearchRestoreKeyboardTimer();
@@ -975,7 +975,7 @@ export function useThreadScrollController(
     interruptInitialEndRestoreAtCurrentPosition,
     prepareSearchRestoreViewport,
     searchVisible,
-    updateSearchQuery,
+    clearSearchConditions,
     searchReturnPositionRef.current,
     searchReturnPositionRef,
     setSearchVisible,

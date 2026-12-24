@@ -24,6 +24,8 @@ function fixture() {
     searchRegexMode: false,
     rawSearchActive: false,
     searchTerms: [],
+    searchFilters: [],
+    renderedSearchActive: false,
     searchVisible: false,
     refreshing: false,
     viewportWidth: 400,
@@ -144,6 +146,7 @@ test("アンマウント時に復帰待ちを解除し、結果先頭への移�
   assert.equal(f.timers.size, 0);
   const g = fixture();
   g.runtime.searchTerms = ["match"];
+  g.runtime.renderedSearchActive = true;
   g.runtime.rawSearchActive = true;
   g.runtime.searchResultStartPendingRef.current = true;
   g.render();
@@ -151,4 +154,14 @@ test("アンマウント時に復帰待ちを解除し、結果先頭への移�
   const calls = g.events.length;
   g.render();
   assert.equal(g.events.length, calls);
+});
+
+test("語句がなくても描画中のフィルターが解除されるまで復帰処理を待つ", () => {
+  const f = fixture();
+  f.runtime.renderedSearchActive = true;
+  f.runtime.searchFilters = ["リンク"];
+  assert.equal(f.render().searchListAnchorRequest, null);
+  f.runtime.renderedSearchActive = false;
+  f.runtime.searchFilters = [];
+  assert.equal(f.render().searchListAnchorRequest.itemKey, "20");
 });

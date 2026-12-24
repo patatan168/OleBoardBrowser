@@ -51,7 +51,7 @@ type ResponseLayoutRuntime = Pick<
   | "readBoundaryMarkerLayoutRef"
   | "responseAliasMap"
   | "revealedNgIndexes"
-  | "searchTerms"
+  | "renderedSearchActive"
   | "treeMode"
   | "url"
   | "viewportWidth"
@@ -89,7 +89,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     readBoundaryMarkerLayoutRef,
     responseAliasMap,
     revealedNgIndexes,
-    searchTerms,
+    renderedSearchActive,
     treeMode,
     url,
     viewportWidth,
@@ -412,12 +412,12 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       revealedNgIndexes,
     ],
   );
-  const layoutEstimateSnapshotEligible = !ephemeral && !treeMode && !rawSearchActive && searchTerms.length === 0;
+  const layoutEstimateSnapshotEligible = !ephemeral && !treeMode && !rawSearchActive && !renderedSearchActive;
   const normalLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
   const treeLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
   const normalKeyBuilderRef = useRef<typeof getResponseLayoutCacheKey | null>(null);
   // 検索中も更新後の通常一覧から照合キーを準備し、検索解除に全件計算を集中させない。
-  const layoutDat = treeMode ? (searchTerms.length ? null : displayedDat) : ngFilteredDat;
+  const layoutDat = treeMode ? (renderedSearchActive ? null : displayedDat) : ngFilteredDat;
   const sequenceRef = treeMode ? treeLayoutKeySequenceRef : normalLayoutKeySequenceRef;
   const layoutKeys = useMemo(() => {
     if (!layoutDat || layoutDat.length === 0) return undefined;
@@ -478,7 +478,15 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     revealedNgIndexes,
   ]);
   // 両モードで直近のキー列を再利用する。永続化する初期高は従来どおり通常表示だけ。
-  const itemLayoutCacheKeys = layoutDat === displayedDat ? layoutKeys : undefined;
+  const itemLayoutCacheKeys = useMemo(() => {
+    if (layoutDat === displayedDat) return layoutKeys;
+    if (treeMode || !layoutKeys || !layoutDat) return undefined;
+    // NG除外で連番が崩れた位置や元のレスと異なる行だけ個別に算出する。
+    return displayedDat.map((item) => {
+      const position = item.index - 1;
+      return layoutDat[position] === item ? layoutKeys[position] : getResponseLayoutCacheKey(item);
+    });
+  }, [displayedDat, getResponseLayoutCacheKey, layoutDat, layoutKeys, treeMode]);
   const snapshotKeys = layoutEstimateSnapshotEligible ? itemLayoutCacheKeys : undefined;
   /** 照合または保存時に、既読線を正規化した高さの識別子を求める。 */
   const buildLayoutEstimateSnapshotIdentity = useCallback(

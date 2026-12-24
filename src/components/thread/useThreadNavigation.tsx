@@ -78,7 +78,7 @@ export function useThreadNavigation(
     loading,
     setRefreshNotice,
     rawSearchActive,
-    searchTerms,
+    renderedSearchActive,
     searchVisible,
     refreshing,
     setRefreshing,
@@ -258,7 +258,7 @@ export function useThreadNavigation(
     const searchPanelBlocksJump = searchVisible && pendingOwner !== "latest-jump";
     if (
       rawSearchActive ||
-      searchTerms.length > 0 ||
+      renderedSearchActive ||
       searchPanelBlocksJump ||
       searchReturnPositionRef.current !== null ||
       searchRestorePendingRef.current ||
@@ -279,7 +279,7 @@ export function useThreadNavigation(
     rawSearchActive,
     refreshing,
     scrollToLatestResponse,
-    searchTerms.length,
+    renderedSearchActive,
     searchVisible,
     searchRestorePendingRef.current,
     searchReturnPositionRef.current,
@@ -289,7 +289,7 @@ export function useThreadNavigation(
   ]);
 
   useEffect(() => {
-    if (!pendingFirstJumpRef.current || rawSearchActive || searchTerms.length > 0 || refreshing) return;
+    if (!pendingFirstJumpRef.current || rawSearchActive || renderedSearchActive || refreshing) return;
     const animationFrame = requestAnimationFrame(() => {
       if (scrollToFirstResponse()) pendingFirstJumpRef.current = false;
     });
@@ -298,7 +298,7 @@ export function useThreadNavigation(
     rawSearchActive,
     refreshing,
     scrollToFirstResponse,
-    searchTerms.length,
+    renderedSearchActive,
     pendingFirstJumpRef.current,
     pendingFirstJumpRef,
   ]);

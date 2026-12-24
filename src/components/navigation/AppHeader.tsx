@@ -9,6 +9,7 @@ import { withColorOpacity } from "@/functions/settings/themeSettings";
 
 type Props = {
   title: string;
+  renderTitleContent?: (width: number) => React.ReactNode;
   /** スレッドタイトルの下端に余裕を持たせるため、文字だけをわずかに小さくする。 */
   reduceTitleFontSize?: boolean;
   /** 本文の再描画から独立したAndroidのレイヤーにヘッダーを保持する。 */
@@ -54,6 +55,7 @@ const ANDROID_TITLE_MEASUREMENT_SIZES = [...TITLE_MEASUREMENT_SIZES, "small"] as
  */
 export function AppHeader({
   title,
+  renderTitleContent,
   reduceTitleFontSize = false,
   cacheAndroidDrawing = false,
   onOpenMenu,
@@ -77,6 +79,7 @@ export function AppHeader({
   const landscapeButtonStyle = landscape && { height: landscapeButtonHeight };
   const { backgroundImageVisible, customColorsEnabled, isDark, palette } = useAppTheme();
   const applySurfaceTheme = customColorsEnabled || backgroundImageVisible;
+  const [titleWidth, setTitleWidth] = useState(0);
   const titleOpacity = useRef(new Animated.Value(0)).current;
   const [titleMeasurement, setTitleMeasurement] = useState<TitleMeasurement>({ title });
   const { base, compact, small } = titleMeasurement.title === title ? titleMeasurement : {};
@@ -212,6 +215,7 @@ export function AppHeader({
         </Pressable>
       )}
       <View
+        onLayout={renderTitleContent ? (event) => setTitleWidth(event.nativeEvent.layout.width) : undefined}
         style={[
           styles.titleArea,
           sortToggle && styles.fitTitle,
@@ -263,25 +267,27 @@ export function AppHeader({
             {title}
           </Text>
         ))}
-        <Animated.Text
-          ellipsizeMode="tail"
-          maxFontSizeMultiplier={1.2}
-          numberOfLines={titleLineLimit}
-          style={[
-            styles.title,
-            sortToggle && styles.fitTitleText,
-            useNaturalTitleLineHeight && styles.titleFontPadding,
-            {
-              fontSize: titleFontSizes[titleSize],
-              lineHeight: useNaturalTitleLineHeight ? undefined : TITLE_SIZES[titleSize].lineHeight,
-              opacity: titleMeasurementReady ? titleOpacity : 0,
-            },
-            isDark && styles.titleDark,
-            customColorsEnabled && { color: palette.text },
-          ]}
-        >
-          {title}
-        </Animated.Text>
+        {renderTitleContent?.(titleWidth) ?? (
+          <Animated.Text
+            ellipsizeMode="tail"
+            maxFontSizeMultiplier={1.2}
+            numberOfLines={titleLineLimit}
+            style={[
+              styles.title,
+              sortToggle && styles.fitTitleText,
+              useNaturalTitleLineHeight && styles.titleFontPadding,
+              {
+                fontSize: titleFontSizes[titleSize],
+                lineHeight: useNaturalTitleLineHeight ? undefined : TITLE_SIZES[titleSize].lineHeight,
+                opacity: titleMeasurementReady ? titleOpacity : 0,
+              },
+              isDark && styles.titleDark,
+              customColorsEnabled && { color: palette.text },
+            ]}
+          >
+            {title}
+          </Animated.Text>
+        )}
       </View>
       {sortToggle ? (
         <View style={styles.sortArea}>

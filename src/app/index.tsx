@@ -51,6 +51,7 @@ import type { BoardThreadBaseline } from "@/functions/board/boardUpdateSoundPoli
 import { isFavoriteBoard, saveFavoriteBoardsAsTop } from "@/functions/board/favoriteBoards";
 import type { Board, BoardCategory } from "@/functions/board/fetchBoards";
 import { loadBoardMenuCache } from "@/functions/common/navigationCache";
+import { threadTitleNgSeed } from "@/functions/ng/threadTitleNgSeed";
 import type { SettingsBackupSnapshot } from "@/functions/settings/settingsBackup";
 import type { BbsSource } from "@/functions/source/sourceStorage";
 import type { Thread } from "@/functions/thread/fetchThreads";
@@ -137,9 +138,7 @@ export default function HomeScreen() {
     managerInitialSection,
     setManagerInitialSection,
     ngManagerVisible,
-    setNgManagerVisible,
     ngRuleSeed,
-    setNgRuleSeed,
     aliasManagerVisible,
     responseAliasSeed,
     memoPadVisible,
@@ -163,7 +162,7 @@ export default function HomeScreen() {
     openBoardSettings,
     openNgSettings,
     openAliasSettings,
-    openNgSettingsForResponse,
+    openNgSettingsWithSeed,
     openAliasSettingsForResponse,
     closeNgSettings,
     closeAliasSettings,
@@ -399,7 +398,6 @@ export default function HomeScreen() {
     goForward,
     canGoForward,
     clearForwardHistory,
-    showBoardList,
     closeThread,
     handleThreadResponseCountChange,
     openArchivedThread,
@@ -474,19 +472,7 @@ export default function HomeScreen() {
     const targetBoardUrl = target?.boardUrl ?? board?.url;
     if (!target) return;
     setThreadActionTarget(null);
-    setNgRuleSeed({
-      index: 0,
-      name: "",
-      wacchoi: "",
-      id: "",
-      secondaryId: "",
-      body: "",
-      boardUrl: targetBoardUrl,
-      preferredField: "title",
-      preferredPattern: target.title,
-      sourceLabel: `スレッド「${target.title}」`,
-    });
-    setNgManagerVisible(true);
+    openNgSettingsWithSeed(threadTitleNgSeed(target.title, targetBoardUrl));
   };
 
   /** 一覧または閲覧履歴の長押し対象を引き継いで次スレ検索を開く。 */
@@ -708,14 +694,12 @@ export default function HomeScreen() {
             onPresentationReady={revealThreadOverlay}
             onBack={closeThread}
             onHistorySwipeForward={canGoForward ? goForward : undefined}
-            onSwitchBoard={thread.archivedContent ? closeThread : showBoardList}
+            rating={getThreadFavorite(favorites.ratings, thread.url)}
+            onRate={(level) => favorites.setRating(thread.url, level)}
             onOpenMenu={() => setMenuVisible(true)}
             onOpenBoardResponseSearch={() => setBoardResponseSearchVisible(true)}
-            onOpenBoardSettings={openBoardSettings}
-            onOpenBoardNgSettings={openNgSettings}
-            onOpenBoardAliasSettings={openAliasSettings}
             onOpenBoardUrl={openBulletinBoardUrl}
-            onOpenNgSettings={openNgSettingsForResponse}
+            onOpenNgSettings={openNgSettingsWithSeed}
             onOpenAliasSettings={openAliasSettingsForResponse}
             onSaveUploadSettings={updateUploadSettings}
             onResponseCountChange={handleThreadResponseCountChange}

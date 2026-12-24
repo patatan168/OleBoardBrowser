@@ -16,7 +16,7 @@ import { InitialThreadLoadingIndicator } from "@/components/thread/InitialThread
 import { LinkActionMenu } from "@/components/thread/LinkActionMenu";
 import { NextThreadSearchModal } from "@/components/thread/NextThreadSearchModal";
 import { ThreadActionMenu } from "@/components/thread/ThreadActionMenu";
-import { ThreadActivityScrollbar } from "@/components/thread/ThreadActivityScrollbar";
+import { ThreadResponseScrollbar } from "@/components/thread/ThreadResponseScrollbar";
 import { ThreadVirtualizedList } from "@/components/thread/ThreadVirtualizedList";
 import { TUTORIAL_INSTRUCTIONS } from "@/components/tutorial/tutorialFlow";
 import { extractNgIdentityPatternsFromBody } from "@/functions/ng/ngIdentityImport";
@@ -39,6 +39,7 @@ import {
 import { ThreadAutoScrollSpeedModal } from "./ThreadAutoScrollSpeedModal";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
+import { ThreadSearchFilters } from "./ThreadSearchFilters";
 import { ThreadSearchPanel } from "./ThreadSearchPanel";
 import { getThreadScrollDecelerationRate } from "./threadScrollDeceleration";
 import { useThreadActions } from "./useThreadActions";
@@ -52,7 +53,7 @@ import { useThreadScrollController } from "./useThreadScrollController";
 
 /**
  * datを取得し、レス一覧とアンカー先ポップアップを表示する。
- * @param props スレッド情報と戻る・掲示板切替処理。
+ * @param props スレッド情報と閲覧中の操作。
  * @returns スレッド閲覧画面。
  */
 export default function ThreadScreen(props: ThreadScreenProps) {
@@ -84,12 +85,8 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     interactionSettings,
     uploadSettings,
     onBack,
-    onSwitchBoard,
     onOpenMenu,
     onOpenBoardResponseSearch,
-    onOpenBoardSettings,
-    onOpenBoardNgSettings,
-    onOpenBoardAliasSettings,
     onOpenBoardUrl,
     onSaveUploadSettings,
     deferMediaPreviews,
@@ -102,6 +99,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     errorSummary,
     refreshNotice,
     query,
+    searchFilters,
     searchOrMode,
     setSearchOrMode,
     searchRegexMode,
@@ -155,6 +153,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   const core = useThreadScreenCore(runtime);
   const {
     updateSearchQuery,
+    toggleSearchFilter,
     changeSearchRegexMode,
     applyFavoriteSearch,
     finishUncapturedEdgeNavigationGesture,
@@ -223,9 +222,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     itemLayoutCacheKeys,
     initialEstimatedItemHeights,
     handleInitialEstimatedItemHeightsReady,
-    activityBins,
-    scrollbarLinkMarkers,
-    scrollbarReferenceMarkers,
+    scrollbarSource,
   } = presentation;
 
   const scrollController = useThreadScrollController(runtime, core, presentation);
@@ -565,6 +562,11 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     >
       <AppHeader
         title={title}
+        renderTitleContent={(width) =>
+          searchVisible ? (
+            <ThreadSearchFilters width={width} selected={searchFilters} onToggle={toggleSearchFilter} />
+          ) : null
+        }
         reduceTitleFontSize
         cacheAndroidDrawing={Platform.OS === "android"}
         onTitleLayoutReady={props.onPresentationReady}
@@ -694,7 +696,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                 </IgnoreHistorySwipeContext.Provider>
               </View>
               {interactionSettings.threadScrollbarEnabled ? (
-                <ThreadActivityScrollbar
+                <ThreadResponseScrollbar
                   ref={activityScrollbarRef}
                   width={interactionSettings.threadScrollbarWidth}
                   side={interactionSettings.threadScrollbarSide}
@@ -702,10 +704,8 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                   positionReady={initialScrollbarPositionReady}
                   trackTapEnabled={interactionSettings.threadScrollbarTrackTapEnabled}
                   stationaryTouchSlop={interactionSettings.threadScrollbarStationaryTouchSlop}
-                  activityBins={activityBins}
-                  linkMarkers={scrollbarLinkMarkers}
+                  source={scrollbarSource}
                   linkMarkerUpdateKey={parsedDat}
-                  referenceMarkers={scrollbarReferenceMarkers}
                   onInteractionStart={handleScrollbarInteractionStart}
                   onScrollToIndex={stopAutoScrollOnScrollbar}
                   onDragEnd={handleScrollbarDragEnd}
@@ -747,15 +747,14 @@ export default function ThreadScreen(props: ThreadScreenProps) {
         <ThreadActionMenu
           visible={threadActionMenuVisible}
           boardUrl={boardUrl}
-          boardName={boardName}
+          title={title}
+          rating={props.rating}
+          onRate={props.onRate}
+          onOpenNgSettings={props.onOpenNgSettings}
           nextThreadDisabled={parsedDat.length === 0}
           onCreateNextThread={handlePrepareNextThread}
           onSearchNextThread={() => setNextThreadSearchVisible(true)}
           onSearchBoardResponses={onOpenBoardResponseSearch}
-          onOpenBoardSettings={onOpenBoardSettings}
-          onOpenNgSettings={onOpenBoardNgSettings}
-          onOpenAliasSettings={onOpenBoardAliasSettings}
-          onSwitchBoard={onSwitchBoard}
           onClose={() => setThreadActionMenuVisible(false)}
         />
       ) : null}

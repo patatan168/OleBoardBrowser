@@ -4,10 +4,12 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 
 let buttonHeight = 48;
+const platform = { OS: "android" };
 const jsx = (type, props) => ({ type, props });
 const { FooterMenu } = loadTypeScriptModule(new URL("./FooterMenu.tsx", import.meta.url), {
   "react/jsx-runtime": { jsx, jsxs: jsx },
   "react-native": {
+    Platform: platform,
     View: "View",
     Pressable: "Pressable",
     ScrollView: "ScrollView",
@@ -90,5 +92,22 @@ test("左右フッターだけ設定したボタン高へ変え、下部配置�
     }
   } finally {
     buttonHeight = 48;
+  }
+});
+
+test("Webの下部操作は幅が足りない場合に2行まで中央揃えで表示し、Androidは1行で縮小する", () => {
+  const actions = ["レス更新", "ツリー表示", "末尾へ", "自動スクロール", "書き込む"].map((label) => ({
+    key: label,
+    label,
+    onPress() {},
+  }));
+  const label = () => FooterMenu({ actions }).props.children[3].props.children.props;
+  assert.equal(label().numberOfLines, 1);
+  try {
+    platform.OS = "web";
+    assert.equal(label().numberOfLines, 2);
+    assert.equal(flatten(label().style).textAlign, "center");
+  } finally {
+    platform.OS = "android";
   }
 });

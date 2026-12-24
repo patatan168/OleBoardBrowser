@@ -47,9 +47,7 @@ function getQueryMatcher(query: string, orMode: boolean, regexMode: boolean): Re
   cachedRegexMode = regexMode;
   cachedMatcher = null;
   splitPartsCache.clear();
-  const terms = regexMode
-    ? [query.trim()]
-    : getSearchQueryTerms(query).sort((left, right) => right.length - left.length);
+  const terms = regexMode ? [query] : getSearchQueryTerms(query).sort((left, right) => right.length - left.length);
   if (terms.length === 0 || !terms[0]) return null;
   try {
     cachedMatcher = new RegExp(

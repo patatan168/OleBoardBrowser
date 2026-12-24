@@ -36,6 +36,7 @@ type ClassifiedThreadLinkMarker = ThreadLinkMarker & { listIndex: number };
 /** 分類済みの丸印と、分類に使ったレス一覧。 */
 export type ThreadLinkMarkerResult = {
   request: ThreadLinkMarkerRequest;
+  partial?: boolean;
   markers: readonly ClassifiedThreadLinkMarker[];
 };
 
@@ -85,6 +86,48 @@ export function hasSameThreadLinkMarkerRequest(
       );
     })
   );
+}
+
+/**
+ * 分類済み一覧から順序を変えずに抽出した検索結果へ、丸印の位置だけを付け替える。
+ * 元のレスが見つからない場合や分類途中の場合は通常の分類へ戻す。
+ */
+export function projectThreadLinkMarkers(
+  result: ThreadLinkMarkerResult | null,
+  request: ThreadLinkMarkerRequest | null,
+): readonly ClassifiedThreadLinkMarker[] | undefined {
+  if (
+    !result ||
+    result.partial ||
+    !request ||
+    !hasSameThreadLinkMarkerScope(result.request, request) ||
+    result.request.isContentVisible !== request.isContentVisible
+  )
+    return undefined;
+  const source = result.request.items;
+  if (source === request.items) return result.markers;
+  if (source.length < request.items.length) return undefined;
+  const markers: ClassifiedThreadLinkMarker[] = [];
+  const maxIndex = Math.max(1, request.items.length - 1);
+  let cursor = 0;
+  let markerIndex = 0;
+  for (let index = 0; index < request.items.length; index++) {
+    const item = request.items[index];
+    while (cursor < source.length && source[cursor] !== item) cursor++;
+    if (cursor === source.length) return undefined;
+    while (markerIndex < result.markers.length && result.markers[markerIndex].listIndex < cursor) markerIndex++;
+    const marker = result.markers[markerIndex];
+    if (marker?.listIndex === cursor) {
+      markers.push({
+        responseKey: marker.responseKey,
+        kind: marker.kind,
+        listIndex: index,
+        position: index / maxIndex,
+      });
+    }
+    cursor++;
+  }
+  return markers;
 }
 
 /**

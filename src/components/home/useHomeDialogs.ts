@@ -60,7 +60,7 @@ export function useHomeDialogs() {
     setDisclaimerMenuVisible(true);
   };
 
-  /** NG設定を開く。メニューからは空、レスからはその内容を初期値にする。 */
+  /** NG設定を開く。メニューからは空、レスやスレッドからは選択内容を初期値にする。 */
   const openNgSettingsWithSeed = (seed: NgRuleSeed | null) => {
     setMenuVisible(false);
     setNgRuleSeed(seed);
@@ -74,7 +74,7 @@ export function useHomeDialogs() {
     setAliasManagerVisible(true);
   };
 
-  /** NG設定画面を閉じ、長押しレスの一時情報を破棄する。 */
+  /** NG設定画面を閉じ、入力の初期値を破棄する。 */
   const closeNgSettings = useCallback(() => {
     setNgManagerVisible(false);
     setNgRuleSeed(null);
@@ -98,9 +98,7 @@ export function useHomeDialogs() {
     managerInitialSection,
     setManagerInitialSection,
     ngManagerVisible,
-    setNgManagerVisible,
     ngRuleSeed,
-    setNgRuleSeed,
     aliasManagerVisible,
     responseAliasSeed,
     memoPadVisible,
@@ -131,7 +129,7 @@ export function useHomeDialogs() {
     openLicenses,
     openUserPolicy,
     openDisclaimer,
-    openNgSettingsForResponse: openNgSettingsWithSeed,
+    openNgSettingsWithSeed,
     openAliasSettingsForResponse: openAliasSettingsWithSeed,
     closeNgSettings,
     closeAliasSettings,

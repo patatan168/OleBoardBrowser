@@ -89,12 +89,10 @@ export function TutorialPractice({ saving, error, onDismiss, settingsBinding }: 
               responseAliases={[]}
               knownBoardUrls={[]}
               onBack={backToThreads}
-              onSwitchBoard={backToThreads}
+              rating={0}
+              onRate={noop}
               onOpenMenu={noop}
               onOpenBoardResponseSearch={noop}
-              onOpenBoardSettings={noop}
-              onOpenBoardNgSettings={noop}
-              onOpenBoardAliasSettings={noop}
               onOpenBoardUrl={noop}
               onOpenNgSettings={noop}
               onOpenAliasSettings={noop}

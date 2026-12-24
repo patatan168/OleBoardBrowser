@@ -1,3 +1,5 @@
+/** スレッド閲覧画面の入力と操作を定義する。 */
+
 import type { TutorialEvent, TutorialStep } from "@/components/tutorial/tutorialFlow";
 import type { DatUpdate } from "@/functions/dat/fetchDat";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
@@ -7,6 +9,7 @@ import type { InitialThreadDatRequest } from "@/functions/thread/initialThreadDa
 import type { BoardResponseAlias, ResponseAliasSeed } from "@/functions/thread/responseAliasStorage";
 import type { ResponsePostTest } from "@/functions/thread/responsePostTest";
 import type { BulletinBoardDestination } from "@/functions/thread/responseUrl";
+import type { FavoriteLevel } from "@/functions/thread/threadFavorites";
 import type { UploadSettings } from "@/functions/upload/uploadSettings";
 
 export type ThreadScreenProps = {
@@ -50,12 +53,10 @@ export type ThreadScreenProps = {
   onBack: () => void;
   /** 戻る操作で閉じた次の画面がある場合に再表示する。 */
   onHistorySwipeForward?: () => void;
-  onSwitchBoard: () => void;
+  rating: FavoriteLevel | 0;
+  onRate: (level: FavoriteLevel | 0) => void;
   onOpenMenu: () => void;
   onOpenBoardResponseSearch: () => void;
-  onOpenBoardSettings: () => void;
-  onOpenBoardNgSettings: () => void;
-  onOpenBoardAliasSettings: () => void;
   onOpenBoardUrl: (destination: BulletinBoardDestination) => void;
   onOpenNgSettings: (seed: NgRuleSeed) => void;
   onOpenAliasSettings: (seed: ResponseAliasSeed) => void;

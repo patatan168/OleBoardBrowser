@@ -9,12 +9,13 @@ type Props = {
   closeLabel: string;
   isDark: boolean;
   panelStyle?: StyleProp<ViewStyle>;
+  scrollEnabled?: boolean;
   children: ReactNode;
   onClose: () => void;
 };
 
 /** 操作ボタンを下部に表示し、横画面ではパネル全体をスクロールできるようにする。 */
-export function ActionMenuModal({ visible, closeLabel, isDark, panelStyle, children, onClose }: Props) {
+export function ActionMenuModal({ visible, closeLabel, isDark, panelStyle, scrollEnabled, children, onClose }: Props) {
   const layout = usePopupLayout();
   const Panel = layout.isLandscape ? ScrollView : View;
   return (
@@ -28,6 +29,7 @@ export function ActionMenuModal({ visible, closeLabel, isDark, panelStyle, child
             style={StyleSheet.absoluteFill}
           />
           <Panel
+            {...(layout.isLandscape ? { scrollEnabled } : {})}
             accessibilityViewIsModal
             style={[styles.panel, layout.panelStyle, isDark && styles.panelDark, panelStyle]}
           >

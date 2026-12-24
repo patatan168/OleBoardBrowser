@@ -5,7 +5,7 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 import * as searchQuery from "../../functions/common/searchQuery.ts";
 import * as searchPosition from "../../functions/thread/threadSearchPosition.ts";
 
-function fixture() {
+function fixture({ platform = "android", searchVisible = false } = {}) {
   const effects = [];
   const timers = new Map();
   let sequence = 0;
@@ -15,8 +15,9 @@ function fixture() {
   const input = {
     url: "thread",
     query: "",
+    searchFilters: [],
     searchRegexMode: false,
-    searchVisible: false,
+    searchVisible,
     getLastBodyVisibleResponseNumber: () => 14,
     invalidateScrollbarScroll() {},
   };
@@ -52,6 +53,7 @@ function fixture() {
   });
   for (const name of [
     "Query",
+    "SearchFilters",
     "SearchRestoreViewportReady",
     "SearchAnchorRequestId",
     "SearchOrMode",
@@ -86,7 +88,7 @@ function fixture() {
             };
           },
         },
-        Platform: { OS: "android" },
+        Platform: { OS: platform },
       },
       "@/functions/common/searchQuery": searchQuery,
       "@/functions/thread/threadSearchPosition": searchPosition,
@@ -97,7 +99,12 @@ function fixture() {
         SEARCH_RESTORE_VIEWPORT_SETTLE_DELAY: 120,
       },
     },
-    { setTimeout: setTimer, clearTimeout: (id) => timers.delete(id) },
+    {
+      setTimeout: setTimer,
+      clearTimeout: (id) => timers.delete(id),
+      requestAnimationFrame: setTimer,
+      cancelAnimationFrame: (id) => timers.delete(id),
+    },
   );
   const actions = executeHook(input, input.getLastBodyVisibleResponseNumber, input.invalidateScrollbarScroll);
   const cleanups = effects.map((effect) => effect());
@@ -198,4 +205,27 @@ test("復元不要の検索解除では保存位置を残さない", () => {
   assert.equal(input.searchReturnPositionRef.current, null);
   assert.equal(input.searchRestorePendingRef.current, false);
   cleanup();
+});
+
+test("語なしでフィルターを選ぶと検索を開始し、閉じると選択と検索位置を戻す", () => {
+  const { actions, input } = fixture();
+  actions.toggleSearchFilter("返信");
+  assert.deepEqual([...input.searchFilters], ["返信"]);
+  assert.equal(input.rawSearchActiveRef.current, true);
+  assert.equal(input.searchResultStartPendingRef.current, true);
+  actions.clearSearchConditions();
+  assert.equal(input.searchFilters.length, 0);
+  assert.equal(input.rawSearchActiveRef.current, false);
+  assert.equal(input.searchRestorePendingRef.current, true);
+});
+
+test("検索を開くとAndroidはネイティブの自動フォーカスに任せ、ほかの環境では次フレームに一度だけ要求する", () => {
+  for (const platform of ["android", "ios", "web"]) {
+    const { input, flushTimers, cleanup } = fixture({ platform, searchVisible: true });
+    let focused = 0;
+    input.searchInputRef.current.focus = () => focused++;
+    flushTimers();
+    assert.equal(focused, platform === "android" ? 0 : 1);
+    cleanup();
+  }
 });

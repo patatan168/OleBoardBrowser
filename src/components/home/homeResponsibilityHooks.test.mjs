@@ -806,7 +806,7 @@ test("ホームの設定は指定項目を開き、通常メニューから開�
     assert.equal(state.managerInitialSection, section);
   }
   const seed = { boardUrl: "https://example.test/board/" };
-  render().openNgSettingsForResponse(seed);
+  render().openNgSettingsWithSeed(seed);
   assert.equal(render().ngRuleSeed, seed);
   render().openNgSettings();
   assert.equal(render().ngRuleSeed, null);

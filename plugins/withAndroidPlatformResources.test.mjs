@@ -35,3 +35,16 @@ test("起動画面はAPI 33から動作を指定し、API 35のテーマだけ�
   assert.equal(app.item.length, 3);
   assert.deepEqual(result["values-v35"], { $: app.$, item: [color] });
 });
+
+test("Androidの全テーマでExpo標準の入力下線だけを外し、独自の背景は維持する", () => {
+  for (const [value, expected] of [
+    ["@drawable/rn_edit_text_material", "@drawable/ole_edit_text"],
+    ["@drawable/custom_input", "@drawable/custom_input"],
+  ]) {
+    const splash = { $: { name: "Theme.App.SplashScreen" }, item: [] };
+    const app = { $: { name: "AppTheme" }, item: [{ $: { name: "android:editTextBackground" }, _: value }] };
+    const result = resources.splitAndroidStyles([app, splash]);
+    assert.equal(app.item[0]._, expected);
+    assert.equal(result["values-v35"].item[0]._, expected);
+  }
+});

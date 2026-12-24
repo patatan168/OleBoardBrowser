@@ -119,6 +119,11 @@ function findExplicitHttpUrl(text: string, offset: number): RegExpExecArray | nu
   return null;
 }
 
+/** URLの有無だけが必要な場合、候補列の生成や末尾の整形を省く。 */
+export function containsHttpUrl(text: string) {
+  return findExplicitHttpUrl(text, 0) !== null || containsSchemeLessHttpUrl(text);
+}
+
 /**
  * 本文中のURLを、日本語・絵文字・周囲の括弧を含めず出現順に走査する。
  * @param text URLを含む本文。

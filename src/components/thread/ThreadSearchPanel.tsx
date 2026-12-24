@@ -1,6 +1,6 @@
 /** スレッド内検索の入力、モード切替、板別のお気に入りを表示する。 */
 import type { Ref } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Platform, Text, TextInput, View } from "react-native";
 import {
   FavoriteResponseSearchList,
   SearchBookmarkButton,
@@ -65,6 +65,7 @@ export function ThreadSearchPanel({
       <View style={styles.searchRow}>
         <TextInput
           ref={inputRef}
+          autoFocus={Platform.OS === "android"}
           autoCapitalize="none"
           autoCorrect={false}
           value={query}

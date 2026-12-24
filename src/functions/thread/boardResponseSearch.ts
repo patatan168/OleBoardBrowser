@@ -1,5 +1,6 @@
 /** 板内のDATを走査し、検索結果に必要なレス情報を返す。 */
 import {
+  areSearchTermsUncased,
   createSearchQueryMatcher,
   createSearchTermsMatcher,
   getSearchQueryTerms,
@@ -9,6 +10,7 @@ import { fetchDat } from "@/functions/dat/fetchDat";
 import { type DatResponseSearchFields, type DatSearchIdentity, searchDatResponses } from "@/functions/dat/parseDat";
 import type { Thread } from "@/functions/thread/fetchThreads";
 import { loadThreadCache } from "@/functions/thread/threadCache";
+import { createUncasedResponseMatcher } from "./responseSearchMatcher";
 
 export type BoardResponseSearchField = "all" | "body" | "name" | "id" | "wacchoi";
 
@@ -36,8 +38,6 @@ type SearchOptions = {
 };
 
 const SEARCH_CONCURRENCY = 4;
-// 小文字化で生成・変更されない文字だけの検索語は、本文をそのまま照合できる。
-const UNCASED_SEARCH_TERM = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー0-9 ]+$/u;
 /** 板内検索全体で表示するレス数の上限。 */
 export const MAX_BOARD_RESPONSE_SEARCH_RESULTS = 500;
 
@@ -98,7 +98,7 @@ function createBoardBodyMatcher(query: string, orMode: boolean, regexMode: boole
   const terms = getSearchQueryTerms(query);
   if (terms.length === 0) return () => false;
   const matches = createSearchTermsMatcher(terms, orMode);
-  if (terms.every((term) => UNCASED_SEARCH_TERM.test(term))) return matches;
+  if (areSearchTermsUncased(terms)) return matches;
   return (body: string) => matches(body.toLowerCase());
 }
 
@@ -164,22 +164,17 @@ export function createBoardResponseMatcher(
   }
   const terms = getSearchQueryTerms(query);
   if (terms.length === 0) return () => false;
-  const uncased = terms.every((term) => UNCASED_SEARCH_TERM.test(term));
+  const direct = createUncasedResponseMatcher(terms, orMode);
+  if (direct) return direct;
   // IDやURLの検索では、全語に必須の「:」がない長文を小文字化せずに除外できる。
   const requiresColon = terms.every((term) => term.includes(":"));
   return (response: DatResponseSearchFields) => {
-    const body = uncased
-      ? response.body
-      : requiresColon && !response.body.includes(":")
-        ? ""
-        : response.body.toLowerCase();
-    const name = uncased ? response.name : response.name.toLowerCase();
-    const donguri = uncased ? response.donguri : response.donguri.toLowerCase();
-    const wacchoi = uncased ? response.wacchoi : response.wacchoi.toLowerCase();
-    // 大小文字を持たない検索語は「ID:」の文字を含まないため、ID本体だけで照合できる。
-    const id = uncased || !response.id ? response.id : `ID:${response.id}`.toLowerCase();
-    const secondaryId =
-      uncased || !response.secondaryId ? response.secondaryId : `ID:${response.secondaryId}`.toLowerCase();
+    const body = requiresColon && !response.body.includes(":") ? "" : response.body.toLowerCase();
+    const name = response.name.toLowerCase();
+    const donguri = response.donguri.toLowerCase();
+    const wacchoi = response.wacchoi.toLowerCase();
+    const id = !response.id ? "" : `ID:${response.id}`.toLowerCase();
+    const secondaryId = !response.secondaryId ? "" : `ID:${response.secondaryId}`.toLowerCase();
     for (const term of terms) {
       const matched =
         body.includes(term) ||

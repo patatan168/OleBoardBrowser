@@ -39,6 +39,8 @@ function loadCallback(path, name, globals) {
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name)
       initializer = node.initializer.getText(source);
+    if (ts.isMethodDeclaration(node) && node.name.getText(source) === name)
+      initializer = `({${node.getText(source)}}).${name}`;
     if (ts.isFunctionExpression(node) && node.name?.text === name) initializer = node.getText(source);
     ts.forEachChild(node, visit);
   };
@@ -502,3 +504,29 @@ for (const change of ["none", "geometry", "revision", "request"]) {
     assert.deepEqual(offsets, change === "geometry" || change === "request" ? [1000] : [1000, 1000]);
   });
 }
+
+test("末尾追従のない検索切替では、確認済みのスクロール座標を失わない", () => {
+  const path = "./ThreadVirtualizedList.tsx";
+  let state = { status: "idle", requestId: null, nativeObservationFresh: false };
+  const nativeObservationFreshRef = { current: true };
+  const isContentEndNavigationActive = loadCallback(path, "isContentEndNavigationActive", {
+    getResponseEndState: () => state,
+  });
+  const notify = loadCallback(path, "onStateChange", {
+    isContentEndNavigationActive,
+    nativeObservationFreshRef,
+    onContentEndNavigationSnapshotChange: undefined,
+    isExplicitEndpointJumpOwner: () => false,
+  });
+  notify(state);
+  assert.equal(nativeObservationFreshRef.current, true);
+  state = { ...state, requestId: 1, status: "seeking" };
+  notify(state);
+  assert.equal(nativeObservationFreshRef.current, false);
+  state = { ...state, status: "settled", nativeObservationFresh: true };
+  notify(state);
+  assert.equal(nativeObservationFreshRef.current, true);
+  state = { ...state, status: "interrupted", nativeObservationFresh: false };
+  notify(state);
+  assert.equal(nativeObservationFreshRef.current, true);
+});

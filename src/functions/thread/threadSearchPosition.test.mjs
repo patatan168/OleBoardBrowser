@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   createThreadSearchResultIdentity,
   getThreadSearchQueryTransition,
-  resolveThreadRenderedSearchQuery,
   resolveThreadSearchAnchorInterruption,
   resolveThreadSearchRestoreOffset,
   resolveThreadSearchRestoreTarget,
@@ -18,13 +17,6 @@ const layouts = [
   { y: 80, height: 120 },
   { y: 200, height: 60 },
 ];
-
-test("検索解除は遅延中の検索語を待たず、通常一覧へ戻す", () => {
-  assert.equal(resolveThreadRenderedSearchQuery("", "old query", "old query", true), "");
-  assert.equal(resolveThreadRenderedSearchQuery("   ", "old query", "old query", true), "   ");
-  assert.equal(resolveThreadRenderedSearchQuery("new", "new", "old query", true), "old query");
-  assert.equal(resolveThreadRenderedSearchQuery("new", "new", "old query", false), "new");
-});
 
 test("検索結果の識別子は検索語とAND・OR条件が同じ場合だけ一致する", () => {
   assert.equal(createThreadSearchResultIdentity(false, []), null);
@@ -170,4 +162,10 @@ test("レイアウトが得られない場合は退避した絶対位置へ戻�
     ),
     144,
   );
+});
+
+test("検索語なしでもフィルター変更を検索結果の切り替えとして扱う", () => {
+  const media = createThreadSearchResultIdentity(false, [], false, ["メディア"]);
+  assert.notEqual(media, null);
+  assert.notEqual(media, createThreadSearchResultIdentity(false, [], false, ["返信"]));
 });

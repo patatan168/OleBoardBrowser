@@ -1,6 +1,9 @@
 /** スレッド一覧で利用できる板操作を定義する。 */
+
+import { useState } from "react";
+import { OperationsMenu } from "@/components/common/OperationsMenu";
 import type { Board } from "@/functions/board/fetchBoards";
-import { BoardOperationsMenu } from "./BoardOperationsMenu";
+import { BoardLocalRuleModal } from "./BoardLocalRuleModal";
 
 type Props = {
   visible: boolean;
@@ -30,27 +33,39 @@ export function BoardScreenActionMenu({
   onSwitchListView,
   onClose,
 }: Props) {
+  const [localRuleBoard, setLocalRuleBoard] = useState<Board | null>(null);
   return (
-    <BoardOperationsMenu
-      visible={visible}
-      title="掲示板操作"
-      closeLabel="板操作メニューを閉じる"
-      board={board}
-      leadingActions={[
-        {
-          title: listViewSwitchLabel,
-          description:
-            listViewSwitchLabel === "閲覧履歴"
-              ? "閲覧したスレッドの一覧へ切り替えます"
-              : "現在の板のスレッド一覧へ戻ります",
-          run: onSwitchListView,
-        },
-        { title: "板内レス検索", description: "本文・名前・ID・ワッチョイを横断します", run: onSearchBoardResponses },
-      ]}
-      onOpenBoardSettings={onOpenBoardSettings}
-      onOpenNgSettings={onOpenNgSettings}
-      onOpenAliasSettings={onOpenAliasSettings}
-      onClose={onClose}
-    />
+    <>
+      <OperationsMenu
+        visible={visible}
+        title="掲示板操作"
+        closeLabel="板操作メニューを閉じる"
+        onClose={onClose}
+        actions={[
+          {
+            title: listViewSwitchLabel,
+            description:
+              listViewSwitchLabel === "閲覧履歴"
+                ? "閲覧したスレッドの一覧へ切り替えます"
+                : "現在の板のスレッド一覧へ戻ります",
+            run: onSwitchListView,
+          },
+          { title: "板内レス検索", description: "本文・名前・ID・ワッチョイを横断します", run: onSearchBoardResponses },
+          {
+            title: "この板のローカルルール",
+            description: "掲示板が公開しているルールを確認します",
+            run: board ? () => setLocalRuleBoard(board) : undefined,
+          },
+          {
+            title: "板別設定",
+            description: "この掲示板の名前・メール・検索候補を設定します",
+            run: onOpenBoardSettings,
+          },
+          { title: "NG設定", description: "この掲示板を対象にNGルールを設定します", run: onOpenNgSettings },
+          { title: "名付け設定", description: "この掲示板の名前付けルールを設定します", run: onOpenAliasSettings },
+        ]}
+      />
+      <BoardLocalRuleModal board={localRuleBoard} onClose={() => setLocalRuleBoard(null)} />
+    </>
   );
 }

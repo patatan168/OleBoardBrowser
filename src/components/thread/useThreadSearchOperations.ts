@@ -2,7 +2,7 @@
 import { useCallback, useEffect } from "react";
 import { Keyboard, Platform } from "react-native";
 import type { FavoriteResponseSearch } from "@/functions/common/favoriteSearch";
-import { getSearchQueryTerms } from "@/functions/common/searchQuery";
+import { hasSearchQuery } from "@/functions/common/searchQuery";
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { getThreadSearchQueryTransition } from "@/functions/thread/threadSearchPosition";
 import type { StoredSearchReturnPosition } from "./threadReadRestore";
@@ -17,6 +17,8 @@ type SearchDependencies = Pick<
   ThreadScreenRuntime,
   | "query"
   | "setQuery"
+  | "searchFilters"
+  | "setSearchFilters"
   | "setSearchRestoreViewportReady"
   | "setSearchAnchorRequestId"
   | "setSearchOrMode"
@@ -55,6 +57,8 @@ type SearchDependencies = Pick<
 export function useThreadSearchOperations(
   {
     query,
+    searchFilters,
+    setSearchFilters,
     setQuery,
     setSearchRestoreViewportReady,
     setSearchAnchorRequestId,
@@ -216,10 +220,16 @@ export function useThreadSearchOperations(
    * @param nextQuery 次に表示する検索語。
    * @param restorePositionOnClear 空にした際に検索前位置へ戻すか。
    * @param nextRegexMode 次の入力を正規表現として扱うか。
+   * @param nextFilters 次に適用する一時フィルター。
    */
   const updateSearchQuery = useCallback(
-    (nextQuery: string, restorePositionOnClear = true, nextRegexMode = searchRegexMode) => {
-      const nextSearchActive = nextRegexMode ? nextQuery.trim().length > 0 : getSearchQueryTerms(nextQuery).length > 0;
+    (
+      nextQuery: string,
+      restorePositionOnClear = true,
+      nextRegexMode = searchRegexMode,
+      nextFilters = searchFilters,
+    ) => {
+      const nextSearchActive = nextFilters.length > 0 || hasSearchQuery(nextQuery, nextRegexMode);
       if (nextSearchActive) cancelSearchRestoreKeyboardTimer();
       const transition = getThreadSearchQueryTransition(
         nextSearchActive,
@@ -251,6 +261,7 @@ export function useThreadSearchOperations(
 
       invalidateScrollbarScroll();
       rawSearchActiveRef.current = nextSearchActive;
+      if (nextFilters !== searchFilters) setSearchFilters(nextFilters);
       setQuery(nextQuery);
     },
     [
@@ -269,7 +280,26 @@ export function useThreadSearchOperations(
       searchResultStartPendingRef,
       searchRestorePendingRef,
       setQuery,
+      searchFilters,
+      setSearchFilters,
     ],
+  );
+
+  /** フィルター単独でも通常の語句検索と同様に位置を退避・復元する。 */
+  const toggleSearchFilter = useCallback(
+    (filter: (typeof searchFilters)[number]) => {
+      const next = searchFilters.includes(filter)
+        ? searchFilters.filter((value) => value !== filter)
+        : [...searchFilters, filter];
+      updateSearchQuery(query, true, searchRegexMode, next);
+    },
+    [query, searchFilters, searchRegexMode, updateSearchQuery],
+  );
+
+  /** 検索終了とレスへのジャンプでは語句とフィルターを一緒に解除する。 */
+  const clearSearchConditions = useCallback(
+    (restore = true) => updateSearchQuery("", restore, searchRegexMode, []),
+    [searchRegexMode, updateSearchQuery],
   );
 
   /** 正規表現モードを切り替え、同じ入力を新しい条件として検索位置状態へ反映する。 */
@@ -293,7 +323,8 @@ export function useThreadSearchOperations(
   );
 
   useEffect(() => {
-    if (!searchVisible) return;
+    // Androidは入力欄のマウント時にautoFocusでIMEを要求し、次フレームを待たない。
+    if (!searchVisible || Platform.OS === "android") return;
     const animationFrame = requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => cancelAnimationFrame(animationFrame);
   }, [searchVisible, searchInputRef]);
@@ -326,5 +357,7 @@ export function useThreadSearchOperations(
     updateSearchQuery,
     changeSearchRegexMode,
     applyFavoriteSearch,
+    toggleSearchFilter,
+    clearSearchConditions,
   };
 }

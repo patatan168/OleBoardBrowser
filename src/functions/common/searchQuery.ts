@@ -1,3 +1,16 @@
+/** 引用符と空白だけの通常検索は無効。正規表現では引用符も検索対象にする。 */
+export function hasSearchQuery(query: string, regexMode: boolean) {
+  return regexMode ? /\S/.test(query) : /[^\s"]/.test(query);
+}
+
+// 小文字化で生成・変更されない文字だけの検索語は、本文をそのまま照合できる。
+const UNCASED_SEARCH_TERM = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー0-9 ]+$/u;
+
+/** 小文字化を省いても部分一致の結果が変わらない語だけか確認する。 */
+export function areSearchTermsUncased(terms: readonly string[]) {
+  return terms.every((term) => UNCASED_SEARCH_TERM.test(term));
+}
+
 /**
  * 検索入力を比較用の小文字語へ変換する。二重引用符内は空白を含む一語として扱う。
  * @param query 利用者の検索入力。
@@ -55,6 +68,10 @@ export function getSearchRegexError(query: string): string | null {
 /** 小文字化済みの検索語と対象文字列を、指定されたAND/OR条件で照合する。 */
 export function createSearchTermsMatcher(terms: readonly string[], orMode: boolean) {
   if (terms.length === 0) return () => true;
+  if (terms.length === 1) {
+    const term = terms[0];
+    return (text: string) => text.includes(term);
+  }
   return (normalizedText: string) => {
     for (const term of terms) {
       if (normalizedText.includes(term) === orMode) return orMode;

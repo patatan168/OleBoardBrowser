@@ -34,6 +34,8 @@ export function useThreadSearchRestore(
     searchRegexMode,
     rawSearchActive,
     searchTerms,
+    renderedSearchActive,
+    searchFilters,
     searchVisible,
     refreshing,
     viewportWidth,
@@ -68,8 +70,8 @@ export function useThreadSearchRestore(
     handleListScrollEnd,
   } = core;
   const searchResultIdentity = useMemo(
-    () => createThreadSearchResultIdentity(searchOrMode, searchTerms, searchRegexMode),
-    [searchOrMode, searchRegexMode, searchTerms],
+    () => createThreadSearchResultIdentity(searchOrMode, searchTerms, searchRegexMode, searchFilters),
+    [searchOrMode, searchRegexMode, searchTerms, searchFilters],
   );
 
   /** 通常一覧と同じrenderで、検索開始時のレス内位置を仮想リストへ渡す。 */
@@ -77,7 +79,7 @@ export function useThreadSearchRestore(
     if (
       searchAnchorRequestId === null ||
       rawSearchActive ||
-      searchTerms.length > 0 ||
+      renderedSearchActive ||
       refreshing ||
       pendingLatestJumpRef.current
     ) {
@@ -106,7 +108,7 @@ export function useThreadSearchRestore(
     refreshing,
     searchAnchorRequestId,
     searchRestoreViewportReady,
-    searchTerms.length,
+    renderedSearchActive,
     searchVisible,
     url,
     viewportHeight,
@@ -124,7 +126,7 @@ export function useThreadSearchRestore(
         requestId !== searchAnchorRequestIdRef.current ||
         searchVisible ||
         rawSearchActive ||
-        searchTerms.length > 0 ||
+        renderedSearchActive ||
         refreshingRef.current ||
         !searchRestoreViewportReady ||
         !searchRestorePendingRef.current
@@ -145,7 +147,7 @@ export function useThreadSearchRestore(
       handleListScrollEnd,
       rawSearchActive,
       searchRestoreViewportReady,
-      searchTerms.length,
+      renderedSearchActive,
       searchVisible,
       updateActivityScrollbarMetrics,
       url,
@@ -202,7 +204,7 @@ export function useThreadSearchRestore(
       searchAnchorRequestId === null ||
       searchVisible ||
       rawSearchActive ||
-      searchTerms.length > 0 ||
+      renderedSearchActive ||
       refreshing ||
       !searchRestoreViewportReady ||
       !searchRestorePendingRef.current
@@ -222,7 +224,7 @@ export function useThreadSearchRestore(
     refreshing,
     searchAnchorRequestId,
     searchRestoreViewportReady,
-    searchTerms.length,
+    renderedSearchActive,
     searchVisible,
     searchRestoreCompletionTimerRef,
     searchRestorePendingRef.current,
@@ -280,7 +282,7 @@ export function useThreadSearchRestore(
   /** 検索解除と同時に予約された明示的な末尾移動だけを、通常一覧へ適用する。 */
   useLayoutEffect(() => {
     if (
-      !shouldRestoreThreadSearchPosition(searchRestorePendingRef.current, rawSearchActive, searchTerms.length > 0) ||
+      !shouldRestoreThreadSearchPosition(searchRestorePendingRef.current, rawSearchActive, renderedSearchActive) ||
       refreshing ||
       initialListPosition?.url !== url
     ) {
@@ -328,7 +330,7 @@ export function useThreadSearchRestore(
     rawSearchActive,
     refreshing,
     searchRestoreViewportReady,
-    searchTerms.length,
+    renderedSearchActive,
     scrollToLatestResponse,
     url,
     pendingLatestJumpRef,
