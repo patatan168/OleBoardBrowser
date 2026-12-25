@@ -35,7 +35,7 @@ function simulate(density, fps, speed, os = "android", delayFrames = 0, jitter =
       offsets.push(offset);
     },
   };
-  runHook({ url: "thread", speed, treeMode: true, available: true, listRef: { current: list } });
+  runHook({ scope: "thread", speed, treeMode: true, available: true, listRef: { current: list } });
   for (let i = 0; i <= fps; i++) frame((1000 * i) / fps + jitter(i));
   return offsets;
 }
@@ -221,7 +221,7 @@ test("Androidの自走中はJSから重ねて移動せず、位置確認後に�
       offset = params.offset;
     },
   };
-  useThreadAutoScroll({ url: "thread", speed: 600, treeMode: true, available: true, listRef: { current: list } });
+  useThreadAutoScroll({ scope: "thread", speed: 600, treeMode: true, available: true, listRef: { current: list } });
   frame(0);
   frame(20);
   assert.equal(offset, 100);
@@ -240,4 +240,105 @@ test("Androidの自走中はJSから重ねて移動せず、位置確認後に�
   cleanup();
   assert.equal(stops, 2);
   assert.equal(frame, null);
+});
+
+test("検索変更で停止し、0件からの復帰や元の条件への変更では再開しない", () => {
+  let frame;
+  let offset = 900;
+  let activeScope = "画像";
+  let stops = 0;
+  const effects = [];
+  let cursor = 0;
+  const { useThreadAutoScroll: runHook } = loadProjectModule(
+    new URL("./useThreadAutoScroll.ts", import.meta.url),
+    {
+      react: {
+        useState: (value) =>
+          value === null
+            ? [
+                activeScope,
+                (next) => {
+                  activeScope = next;
+                },
+              ]
+            : [value, () => {}],
+        useEffectEvent: (run) => run,
+        useEffect(run, deps) {
+          const index = cursor++;
+          const last = effects[index];
+          if (last && deps.every((value, i) => value === last.deps[i])) return;
+          last?.cleanup?.();
+          effects[index] = { deps, cleanup: run() };
+        },
+      },
+      "react-native": {
+        AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+        Platform: { OS: "web" },
+        PixelRatio: { get: () => 1 },
+      },
+    },
+    {
+      requestAnimationFrame: (callback) => {
+        frame = callback;
+        return 1;
+      },
+      cancelAnimationFrame: () => {
+        frame = null;
+      },
+    },
+  );
+  const listRef = {
+    current: {
+      getAutoScrollPosition: () => ({ offset, endOffset: 2000 }),
+      scrollToOffset: (params) => {
+        offset = params.offset;
+      },
+      finishAutoScroll() {
+        stops++;
+      },
+    },
+  };
+  function render(scope, paused = false) {
+    cursor = 0;
+    return runHook({ scope, speed: 100, available: true, listRef, paused });
+  }
+  render("画像");
+  frame(0);
+  frame(20);
+  assert.equal(offset, 902);
+  assert.equal(render("画像", true).enabled, true);
+  assert.equal(render("画像").enabled, true);
+  frame(40);
+  frame(60);
+  assert.equal(offset, 904);
+  assert.equal(render("写真").enabled, false);
+  assert.equal(stops, 2);
+  assert.equal(frame, null);
+  assert.equal(render("画像").enabled, false);
+  assert.equal(render("該当なし", true).enabled, false);
+  const result = render("写真");
+  assert.equal(result.enabled, false);
+  assert.equal(frame, null);
+  result.setActiveScope("写真");
+  offset = 0;
+  assert.equal(render("写真").enabled, true);
+  frame(80);
+  frame(100);
+  assert.equal(offset, 2);
+  assert.equal(render("該当なし", true).enabled, false);
+  assert.equal(render("写真").enabled, false);
+  assert.equal(frame, null);
+});
+
+test("制御を切り替えた後の移動量は端数・平滑化・停止時間を引き継がない", async () => {
+  const { createAutoScrollMotion } = await import("../../functions/thread/autoScrollMotion.ts");
+  const motion = createAutoScrollMotion(true, 3);
+  motion.advance(0, 120);
+  motion.advance(18, 120);
+  motion.advance(52, 120);
+  motion.reset();
+  const initial = createAutoScrollMotion(true, 3);
+  for (const time of [5000, 5016, 5032, 5050]) {
+    assert.equal(motion.advance(time, 120), initial.advance(time, 120));
+  }
 });

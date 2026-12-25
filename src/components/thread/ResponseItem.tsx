@@ -113,9 +113,6 @@ export type ResponseItemProps = {
   onPress: (targets: readonly number[], sourceResponseNumber: number) => void;
   mediaSettings: MediaDisplaySettings;
   deferMediaPreviews: boolean;
-  suspendMediaPreviews: boolean;
-  /** 縦スクロールの先読み範囲から離れた場合、表示済みサムネイルも解放する。 */
-  releaseMediaPreviews?: boolean;
   displayBody: string;
   longResponseCollapsed?: boolean;
   onExpandLongResponse?: () => void;
@@ -127,8 +124,6 @@ export type ResponseItemProps = {
   bodyRenderKey?: string;
   /** 可視領域を最初のcommitで埋める本文ブロック数。先読みセルは1。 */
   initialBodyRenderCount?: number;
-  /** 高速通過中の未開始プレビューを待たせ、表示済みのものは保持する。 */
-  deferStartingMediaPreviews?: boolean;
   estimatedBodyHeight: number;
   mediaLinks: readonly MediaLink[];
   warningCount: number;
@@ -183,8 +178,6 @@ export const ResponseItem = memo(function ResponseItem({
   onPress,
   mediaSettings,
   deferMediaPreviews,
-  suspendMediaPreviews,
-  releaseMediaPreviews = false,
   displayBody,
   longResponseCollapsed,
   onExpandLongResponse,
@@ -192,7 +185,6 @@ export const ResponseItem = memo(function ResponseItem({
   bodyRenderActive = true,
   bodyRenderKey,
   initialBodyRenderCount,
-  deferStartingMediaPreviews,
   estimatedBodyHeight,
   mediaLinks,
   warningCount,
@@ -750,9 +742,6 @@ export const ResponseItem = memo(function ResponseItem({
               gestureTouchHandlers={mediaGestureTouchHandlers}
               deferPreviews={deferMediaPreviews}
               preserveReadyPreviewsWhenSuspended
-              suspendPreviews={suspendMediaPreviews}
-              releasePreviews={releaseMediaPreviews}
-              deferStartingPreviews={deferStartingMediaPreviews}
             />
           ) : null
         }

@@ -1,4 +1,4 @@
-/** 実リストのmemoを実行し、実測高の更新では全タイトルを再走査しないことを確認する。 */
+/** ホーム一覧の初期配置、先読み予算、実測更新時の推定高の再利用を検証する。 */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -15,8 +15,15 @@ const source = ts.createSourceFile(
 );
 const declarations = new Map();
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ["estimatedHeights", "layout"].includes(node.name.getText(source)))
+  if (
+    ts.isVariableDeclaration(node) &&
+    ["estimatedHeights", "layout", "scrollContent", "prepareSingleRow"].includes(node.name.getText(source))
+  )
     declarations.set(node.name.getText(source), node.initializer.getText(source));
+  if (ts.isCallExpression(node) && node.expression.getText(source) === "usePrioritizedMountRanges") {
+    const budget = node.arguments.find(ts.isObjectLiteralExpression);
+    declarations.set("budget", budget.getText(source));
+  }
   ts.forEachChild(node, visit);
 }
 visit(source);
@@ -60,4 +67,62 @@ test("実測更新100回で4000タイトルの推定を繰り返さず、幅と�
   updated[3000] = { ...items[3000], title: "changed long title" };
   assert.notEqual(run(updated, 800).heights[3000], run(items, 800).heights[3000]);
   assert.equal(estimates, 16000);
+});
+
+test("取得中にスクロール領域を先に置き、取得完了後に0件の場合だけ空表示に戻す", () => {
+  const { outputText } = ts.transpileModule(`(${declarations.get("scrollContent")})`, {
+    fileName: "list.tsx",
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  });
+  const render = (prepareScrollView, items) =>
+    vm.runInNewContext(outputText, {
+      React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+      View: "View",
+      Reanimated: { ScrollView: "ScrollView" },
+      Platform: { OS: "android" },
+      LaidOutScrollPlaceholder: "Placeholder",
+      coverageSource: {},
+      resolvePlaceholderCoverage: null,
+      nativeScrollOffset: {},
+      nativeRebase: {},
+      stopMomentumSequence: 0,
+      styles: {},
+      emptyComponent: "0件",
+      prepareScrollView,
+      items,
+      scrollRef: {},
+      nativeScrollHandler: null,
+      onRefresh: undefined,
+      SCROLL_EVENT_THROTTLE: 16,
+      historySwipeEnabled: false,
+      viewportHeight: 600,
+      layout: { totalHeight: 0 },
+      correctionDebt: 0,
+      renderRanges: [],
+    });
+  assert.equal(render(true, []).children.at(-1).type, "ScrollView");
+  assert.equal(render(false, [{}]).children.at(-1).type, "ScrollView");
+  assert.equal(render(false, []).children.at(-1), "0件");
+});
+
+test("画面外の追加を1行に絞るのは先頭で静止中のスレッド一覧だけ", () => {
+  const run = new vm.Script(
+    `const prepareSingleRow = ${declarations.get("prepareSingleRow")}; (${declarations.get("budget")})`,
+  );
+  const limit = (options) => {
+    const budget = run.runInNewContext({
+      viewportHeight: 600,
+      stabilizeItemHeight: true,
+      renderOffset: 0,
+      scrollActiveRef: { current: false },
+      scrollbarBusy: false,
+      ...options,
+    });
+    return budget.cost / budget.getCost(0);
+  };
+  assert.equal(limit({}), 1);
+  assert.equal(limit({ stabilizeItemHeight: false }), 16);
+  assert.equal(limit({ renderOffset: 180 }), 16);
+  assert.equal(limit({ scrollActiveRef: { current: true } }), 16);
+  assert.equal(limit({ scrollbarBusy: true }), 16);
 });

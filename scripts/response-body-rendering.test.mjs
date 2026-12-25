@@ -588,6 +588,8 @@ test("メディアのないレスは内部部品を作らず、存在する場�
   vm.runInNewContext(code, {
     exports,
     memo: (component) => component,
+    MediaPreviewPriorityContext: {},
+    useContext: () => null,
     InteractiveMediaThumbnailList: "InteractiveMediaThumbnailList",
     element: (type, props) => ({ type, props }),
   });

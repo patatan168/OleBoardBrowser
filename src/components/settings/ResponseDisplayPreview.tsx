@@ -111,7 +111,6 @@ export function ResponseDisplayPreview({ settings }: { settings: InteractionSett
                 mediaSettings={DEFAULT_MEDIA_DISPLAY_SETTINGS}
                 mediaLinks={[]}
                 deferMediaPreviews={false}
-                suspendMediaPreviews={false}
                 revealedWarningMediaUrls={EMPTY_SET}
                 warningCount={0}
                 referenceCount={0}

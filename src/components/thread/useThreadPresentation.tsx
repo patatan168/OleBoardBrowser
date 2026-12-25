@@ -604,19 +604,15 @@ export function useThreadPresentation(
       item,
       contentActive,
       bodyRenderKey,
-      mediaActive,
       onContentReady,
       initialBodyRenderHeight = 0,
-      deferStartingMediaPreviews = false,
     }: {
       item: TreeResponse;
       index: number;
       contentActive: boolean;
       bodyRenderKey?: string;
-      mediaActive: boolean;
       onContentReady: () => void;
       initialBodyRenderHeight?: number;
-      deferStartingMediaPreviews?: boolean;
     }) => {
       /** 引用元も通常レスと同じ本文・ヘッダー・メディア・操作を使う。 */
       function renderResponse(item: TreeResponse, onBodyLayout: ResponseItemProps["onBodyLayout"], quoted = false) {
@@ -636,9 +632,8 @@ export function useThreadPresentation(
           longResponseCollapsed,
         } = getResponseRenderModel(item, responseBodyWidth);
         const responseAnchorTargets = responseAnchorTargetIndexes.get(item.index);
-        // 本文1ブロック・メディア無しのレスは範囲境界を跨いでも表示制御のpropを変えない。
+        // 本文が1ブロックなら範囲境界を跨いでも表示制御のpropを変えない。
         const bodyRenderActive = bodyTokenChunks.length === 1 || contentActive;
-        const mediaRenderActive = mediaLinks.length === 0 || mediaActive;
         const tapTargets = responseAnchorTargets ?? (referenceCount > 0 ? item.index : null);
         return (
           <ResponseItem
@@ -653,9 +648,6 @@ export function useThreadPresentation(
             onPress={handlePress}
             mediaSettings={mediaSettings}
             deferMediaPreviews={deferMediaPreviews}
-            suspendMediaPreviews={!mediaRenderActive}
-            releaseMediaPreviews={!mediaRenderActive}
-            deferStartingMediaPreviews={mediaLinks.length > 0 && deferStartingMediaPreviews}
             displayBody={displayBody}
             longResponseCollapsed={longResponseCollapsed}
             onExpandLongResponse={longResponseCollapsed ? () => expandLongResponse(item.hash) : undefined}

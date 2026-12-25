@@ -266,6 +266,8 @@ test("板一覧の仮表示は現在commitした行範囲だけを実表示済�
 
 test("スレッド一覧はタイトルの表示幅から初期行高を見積もる", () => {
   assert.equal(estimateThreadListRowHeight("短いタイトル", 360), 62);
+  assert.equal(estimateThreadListRowHeight("😀".repeat(22), 360), 82);
+  assert.equal(estimateThreadListRowHeight("\t".repeat(38), 360), 62);
   assert.equal(estimateThreadListRowHeight("あ".repeat(22), 360), 82);
   assert.equal(estimateThreadListRowHeight("a".repeat(38), 360), 62);
 });

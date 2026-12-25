@@ -1,7 +1,7 @@
 /** ホームで並行する掲示板・板・履歴取得の寿命を管理する。 */
 import { useCallback, useEffect, useState } from "react";
 
-type CatalogRequest = {
+export type CatalogRequest = {
   signal: AbortSignal;
   isCurrent: () => boolean;
   finish: () => void;

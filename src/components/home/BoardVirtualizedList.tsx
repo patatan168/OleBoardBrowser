@@ -92,6 +92,8 @@ type Props<Item extends HomeVirtualizedItem> = {
   preservePositionKey?: string;
   /** タイトルが複数行になる一覧で、自然高と確定済み外寸を同期する。 */
   stabilizeItemHeight?: boolean;
+  /** 一覧の取得中にスクロール領域を先に配置し、初回の行生成と分ける。 */
+  prepareScrollView?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
   refreshColors?: readonly string[];
@@ -133,6 +135,7 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   scrollToStartKey,
   preservePositionKey,
   stabilizeItemHeight = false,
+  prepareScrollView = false,
   refreshing = false,
   onRefresh,
   refreshColors,
@@ -166,7 +169,10 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const rangeRequestIdRef = useRef(0);
   const [measuredHeights, setMeasuredHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [viewportWidth, setViewportWidth] = useState(windowWidth);
+  // 取得が初回レイアウトより早いときも、バーを除いた幅でタイトル高を推定する。
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    Math.max(1, windowWidth - (scrollbarSettings.threadScrollbarEnabled ? scrollbarSettings.threadScrollbarWidth : 0)),
+  );
   const [correctionDebt, setCorrectionDebt] = useState(0);
   const [stopMomentumSequence, setStopMomentumSequence] = useState(0);
   /** バーが始まった時だけ、旧フリックの軌道を終了する命令を送る。 */
@@ -420,6 +426,8 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
           viewportHeight,
         )
       : null;
+  // 先頭で静止中は画面外の行を1件ずつ追加し、低優先度の再描画を待たずに次のフレームで進める。
+  const prepareSingleRow = stabilizeItemHeight && renderOffset === 0 && !scrollActiveRef.current && !scrollbarBusy;
   const requestedRenderRanges = usePrioritizedMountRanges(
     normalRenderRanges.filter(({ start, end }) => end > start).map(({ start, end }) => ({ start, end: end - 1 })),
     normalScroll || deferScrollbarPreparation
@@ -434,12 +442,12 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     adaptiveDistance.direction,
     {
       height: Math.max(1, viewportHeight),
-      cost: 8,
+      cost: prepareSingleRow ? 1 : 16,
       getHeight: (index) => layout.heights[index] ?? 1,
-      getCost: () => 0.5,
+      getCost: () => 1,
     },
     immediateRange ? { start: immediateRange.start, end: immediateRange.end - 1 } : undefined,
-    urgentPreparation,
+    urgentPreparation || prepareSingleRow,
   );
   // 保持中の実表示は先読み予算に入れない。行高・補正の変化で下端に増えた行も即時に残す。
   const physicalVisibleRange = getBoardVirtualizedRange(layout, resetOffset ?? currentOffset, viewportHeight, 0);
@@ -961,8 +969,10 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   }));
 
   const scrollContent =
-    items.length === 0 ? (
-      <View style={styles.emptyContent}>{emptyComponent}</View>
+    items.length === 0 && !prepareScrollView ? (
+      <View onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)} style={styles.emptyContent}>
+        {emptyComponent}
+      </View>
     ) : (
       <View onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)} style={styles.scroller}>
         {Platform.OS === "android" ? (

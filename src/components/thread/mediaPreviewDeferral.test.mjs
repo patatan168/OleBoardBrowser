@@ -33,6 +33,10 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
   const render = vm.runInNewContext(code, {
+    useContext: () => null,
+    MediaPreviewPriorityContext: {},
+    setTimeout,
+    clearTimeout,
     memo: (fn) => fn,
     useCallback: (fn) => fn,
     useRef: (current) => (slots[cursor++] ??= { current }),
@@ -134,7 +138,7 @@ test("キャッシュ確認中と取得待ちの可視変更を再描画なし�
       hasMediaPreviewCache: () => false,
       checkMediaPreviewCache: async () => false,
       mediaPreviewLoadQueue: queue,
-      useState: () => [null, (url) => started.push(url)],
+      useState: () => [null, ({ url }) => started.push(url)],
     });
     render(String(index));
   };
@@ -146,6 +150,7 @@ test("キャッシュ確認中と取得待ちの可視変更を再描画なし�
   priorities.update({ start: 2, end: 4 });
   unsubscribe();
   priorities.update({ start: 5, end: 6 });
+  await Promise.resolve();
   active.finish();
   assert.deepEqual(started, ["5"]);
   assert.deepEqual(notifications, [false, true]);
@@ -158,7 +163,7 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
     useMediaPreviewCacheReady: () => true,
     nativeAdaptiveThumbnailFit: "adaptive",
     shouldStopMediaAutoRetry,
-    hasMediaPreviewCache: () => true,
+    useMediaPreviewLoadPermit: () => ({ permitted: true, cached: true }),
     isAnimatedImageUrl: () => false,
     getMediaPreviewImageSource: (url) => ({ uri: url }),
     rememberMediaPreviewCache: (url) => notified.push(url),
@@ -182,9 +187,113 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
   for (const disabled of [
     { useMediaPreviewCacheReady: () => false },
     { nativeAdaptiveThumbnailFit: undefined },
-    { hasMediaPreviewCache: () => false },
+    { useMediaPreviewLoadPermit: () => ({ permitted: true, cached: false }) },
     { isAnimatedImageUrl: () => true },
   ]) {
     assert.equal(createRenderer("AdaptiveCachedMediaThumbnail", { ...options, ...disabled })(props).type, "Loading");
   }
+});
+
+test("ディスクにだけ保存済みの画像も取得枠を使わずAndroidの静止画表示へ渡す", async () => {
+  const render = createRenderer("useMediaPreviewLoadPermit", {
+    useEffect: (run) => run(),
+    hasMediaPreviewCache: () => false,
+    checkMediaPreviewCache: async () => true,
+    mediaPreviewLoadQueue: { request: assert.fail },
+  });
+  assert.equal(render("cached.png").permitted, false);
+  await Promise.resolve();
+  const permit = render("cached.png");
+  assert.equal(permit.permitted, true);
+  assert.equal(permit.cached, true);
+  assert.equal(render("other.png").permitted, false);
+});
+
+test("先読み範囲を離れた画像列は解放し、高速通過中は新しい取得だけ保留する", () => {
+  const cell = { active: false, deferred: false };
+  const render = createRenderer("MediaThumbnailList", { useContext: () => cell });
+  const mediaLinks = [{ url: "image" }];
+  assert.equal(render({ mediaLinks }).props.releasePreviews, true);
+  cell.active = true;
+  cell.deferred = true;
+  const active = render({ mediaLinks }).props;
+  assert.ok(!active.releasePreviews);
+  assert.equal(active.deferStartingPreviews, true);
+});
+
+test("Androidの先読みで通過した画像はディスク照会せず、画面内への移動で待ち時間を解除する", async () => {
+  const priorities = new MediaPreviewPriorities();
+  const pending = new Set();
+  const checks = [];
+  const permits = [];
+  const mount = (index) => {
+    const cleanups = [];
+    const render = createRenderer("useMediaPreviewLoadPermit", {
+      useContext: () => ({ priorities, index }),
+      useLayoutEffect: (effect) => cleanups.push(effect()),
+      useEffect: (effect) => cleanups.push(effect()),
+      hasMediaPreviewCache: () => false,
+      checkMediaPreviewCache: async (url) => {
+        checks.push(url);
+        return true;
+      },
+      setTimeout: (run) => {
+        pending.add(run);
+        return run;
+      },
+      clearTimeout: (run) => pending.delete(run),
+      useState: () => [null, ({ url }) => permits.push(url)],
+    });
+    render(String(index));
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  };
+  const cancel = mount(0);
+  mount(1);
+  mount(2);
+  cancel();
+  assert.deepEqual(checks, []);
+  priorities.update({ start: 1, end: 1 });
+  assert.deepEqual(checks, ["1"]);
+  assert.equal(pending.size, 1);
+  for (const run of pending) run();
+  await Promise.resolve();
+  assert.deepEqual(permits, ["1", "2"]);
+});
+
+test("旧画像の遅れた完了通知で次の画像の読み込み枠を解放しない", async () => {
+  const finished = [];
+  let cleanup;
+  let previous;
+  let index = 0;
+  const render = createRenderer("useMediaPreviewLoadPermit", {
+    useEffect(run, [url]) {
+      if (previous === url) return;
+      cleanup?.();
+      previous = url;
+      cleanup = run();
+    },
+    hasMediaPreviewCache: () => false,
+    checkMediaPreviewCache: async () => false,
+    mediaPreviewLoadQueue: {
+      request(start) {
+        const id = ++index;
+        start();
+        return { cancel() {}, setPriority() {}, finish: () => finished.push(id) };
+      },
+    },
+  });
+  render("a.png");
+  await Promise.resolve();
+  const first = render("a.png");
+  render("b.png");
+  await Promise.resolve();
+  const second = render("b.png");
+  first.settle();
+  assert.deepEqual(finished, []);
+  second.settle();
+  second.settle();
+  assert.deepEqual(finished, [2]);
+  cleanup();
 });

@@ -10,6 +10,7 @@ const { homeStyles: styles } = loadTypeScriptModule(new URL("./HomeBoardLists.ts
   "react/jsx-runtime": {},
   "react-native": { StyleSheet: { create: (styles) => styles, hairlineWidth: 0.5 } },
   "@/components/common/SearchHighlightedText": {},
+  "@/components/common/useWindowDimensions": {},
   "@/components/home/BoardVirtualizedList": {},
   "@/components/theme/AppThemeProvider": {},
   "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
@@ -90,4 +91,19 @@ test("Androidのマーカーと区切り線を重ねても折り返し幅と行�
   assert.equal(styles.androidThreadRow.paddingBottom, styles.row.borderBottomWidth);
   assert.equal(styles.androidThreadMarker.width, styles.row.borderLeftWidth);
   assert.equal(styles.androidRowSeparator.height, styles.row.borderBottomWidth);
+});
+
+test("Androidの小数密度でタイトルと補足の行高を物理pxに切り上げ、行の外寸を丸める", () => {
+  const density = 2.625;
+  const separator = 1 / density;
+  for (const [lines, pixels] of [
+    [1, 162],
+    [2, 215],
+    [3, 268],
+    [4, 321],
+  ]) {
+    const title = "あ".repeat((lines - 1) * 20 + 1);
+    assert.equal(layoutModule.estimateThreadListRowHeight(title, 346, separator, density), pixels / density);
+    assert.equal(layoutModule.estimateThreadListRowHeight(title, 346, 0.5, 2), 41.5 + lines * 20);
+  }
 });

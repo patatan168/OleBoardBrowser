@@ -58,8 +58,25 @@ export function usePreparedHomeHeights<Item extends { key: string }>({
     setPrepared(pending);
   }, []);
   useLayoutEffect(flush);
+  const heights = useMemo(() => {
+    if (!prepared || prepared.width !== width || prepared.fontScale !== fontScale) return null;
+    if (prepared.items === items && prepared.modelId === modelId) return prepared.heights;
+    if (!getHeightIdentity) return null;
+    // 新しい計測を待つ間も、同じ題名の行は確定済みの高さで置き換える。
+    const previousIdentities = new Map(prepared.items.map((item) => [item.key, getHeightIdentity(item)]));
+    const reusable = new Map<string, number>();
+    for (const item of items) {
+      const height = prepared.heights.get(item.key);
+      if (height !== undefined && previousIdentities.get(item.key) === getHeightIdentity(item)) {
+        reusable.set(item.key, height);
+      }
+    }
+    return reusable;
+  }, [fontScale, getHeightIdentity, items, modelId, prepared, width]);
+  // レス数や順序だけが変わったときは、全行をAndroidへ送り直さない。
+  const fullyMeasured = heights?.size === items.length;
   useEffect(() => {
-    if (!ready || !prepare || width <= 0) return;
+    if (fullyMeasured || !ready || !prepare || width <= 0) return;
     let active = true;
     const started = performance.now();
     void prepare(width)
@@ -81,21 +98,6 @@ export function usePreparedHomeHeights<Item extends { key: string }>({
       active = false;
       pendingRef.current = null;
     };
-  }, [flush, fontScale, items, modelId, prepare, ready, width]);
-  const heights = useMemo(() => {
-    if (!prepared || prepared.width !== width || prepared.fontScale !== fontScale) return null;
-    if (prepared.items === items && prepared.modelId === modelId) return prepared.heights;
-    if (!getHeightIdentity) return null;
-    // 新しい計測を待つ間も、同じ題名の行は確定済みの高さで置き換える。
-    const previousIdentities = new Map(prepared.items.map((item) => [item.key, getHeightIdentity(item)]));
-    const reusable = new Map<string, number>();
-    for (const item of items) {
-      const height = prepared.heights.get(item.key);
-      if (height !== undefined && previousIdentities.get(item.key) === getHeightIdentity(item)) {
-        reusable.set(item.key, height);
-      }
-    }
-    return reusable;
-  }, [fontScale, getHeightIdentity, items, modelId, prepared, width]);
+  }, [flush, fullyMeasured, fontScale, items, modelId, prepare, ready, width]);
   return { heights, flush };
 }

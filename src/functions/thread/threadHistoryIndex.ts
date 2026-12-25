@@ -19,6 +19,23 @@ export type ThreadHistoryInput = Pick<ThreadHistoryEntry, "url" | "title" | "boa
   ended?: boolean;
 };
 
+/** 現在の履歴順を保ち、終了状態が変わった項目だけを置き換える。 */
+export function applyThreadEndStates(
+  current: ThreadHistoryEntry[],
+  states: readonly { url: string; ended: boolean }[],
+) {
+  if (!states.length || !current.length) return current;
+  const byUrl = new Map(states.map(({ url, ended }) => [url, ended]));
+  let next = current;
+  for (const [index, entry] of current.entries()) {
+    const ended = byUrl.get(entry.url);
+    if (ended === undefined || ended === entry.ended) continue;
+    if (next === current) next = current.slice();
+    next[index] = { ...entry, ended };
+  }
+  return next;
+}
+
 /** 不正な保存値を除外して履歴一覧へ変換する。 */
 export function normalizeHistory(value: unknown[]): ThreadHistoryEntry[] {
   return value.flatMap((item) => {

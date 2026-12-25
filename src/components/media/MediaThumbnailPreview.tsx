@@ -60,53 +60,76 @@ type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
 /** キャッシュ済み画像を優先し、未キャッシュ画像だけ共有キューから読み込み枠を取得する。 */
 function useMediaPreviewLoadPermit(url: string) {
   const priority = useContext(MediaPreviewPriorityContext);
-  const [permittedUrl, setPermittedUrl] = useState<string | null>(() =>
-    hasMediaPreviewCache(url) || hasMediaPreviewFailure(url) ? url : null,
-  );
+  const [permitState, setPermitState] = useState<{ url: string; cached: boolean; settle?: () => void } | null>(() => {
+    const cached = hasMediaPreviewCache(url);
+    return cached || hasMediaPreviewFailure(url) ? { url, cached } : null;
+  });
   const ticketRef = useRef<MediaPreviewLoadTicket | null>(null);
   const priorityRef = useRef(true);
-  const permitted = permittedUrl === url;
+  const startPendingCheck = useRef<(() => void) | null>(null);
+  const permitted = permitState?.url === url;
+  const cachedPermit = permitted && permitState.cached;
   useLayoutEffect(() => {
     if (permitted) return;
     const update = (visible: boolean) => {
       priorityRef.current = visible;
       ticketRef.current?.setPriority(visible);
+      if (visible) startPendingCheck.current?.();
     };
     if (priority) return priority.priorities.subscribe(priority.index, update);
     update(true);
   }, [permitted, priority]);
 
   useEffect(() => {
+    if (cachedPermit) return;
     let active = true;
     let ticket: MediaPreviewLoadTicket | null = null;
-    const permit = () => {
-      if (active) setPermittedUrl(url);
+    // 前の画像から遅れて届いた完了通知で、次の画像の枠を解放しない。
+    const settle = () => {
+      if (!active || !ticket) return;
+      ticket.finish();
+      if (ticketRef.current === ticket) ticketRef.current = null;
+      ticket = null;
     };
-    if (hasMediaPreviewCache(url) || hasMediaPreviewFailure(url)) {
-      permit();
-    } else {
+    const permit = (cached: boolean) => {
+      if (active) setPermitState({ url, cached, settle: cached ? undefined : settle });
+    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      if (timer !== null) clearTimeout(timer);
+      startPendingCheck.current = null;
+      const known = hasMediaPreviewCache(url);
+      if (known || hasMediaPreviewFailure(url)) {
+        permit(known);
+        return;
+      }
       void checkMediaPreviewCache(url).then((cached) => {
         if (!active) return;
         if (cached) {
-          permit();
+          permit(true);
           return;
         }
-        ticket = mediaPreviewLoadQueue.request(permit, priorityRef.current);
+        ticket = mediaPreviewLoadQueue.request(() => permit(false), priorityRef.current);
         ticketRef.current = ticket;
       });
+    };
+    // Androidの先読み境界が測定中に揺れるため、画面外だけディスク照会・取得を少し待つ。
+    if (Platform.OS === "android" && !priorityRef.current) {
+      startPendingCheck.current = check;
+      timer = setTimeout(check, 120);
+    } else {
+      check();
     }
     return () => {
       active = false;
+      if (timer !== null) clearTimeout(timer);
+      startPendingCheck.current = null;
       ticket?.cancel();
       if (ticketRef.current === ticket) ticketRef.current = null;
     };
-  }, [url]);
+  }, [url, cachedPermit]);
 
-  const settle = useCallback(() => {
-    ticketRef.current?.finish();
-    ticketRef.current = null;
-  }, []);
-  return { permitted, settle };
+  return { permitted, cached: cachedPermit, settle: permitState?.settle };
 }
 
 type LoadedImageDimensions = {
@@ -151,19 +174,35 @@ function rememberLoadedImageDimensions(url: string, width: number, height: numbe
 function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
   const cacheReady = useMediaPreviewCacheReady();
   const displayedUrl = useRef<string | null>(null);
-  const [cachedUrl, setCachedUrl] = useState(() =>
-    nativeAdaptiveThumbnailFit && cacheReady && !isAnimatedImageUrl(props.url) && hasMediaPreviewCache(props.url)
+  const { permitted, cached, settle } = useMediaPreviewLoadPermit(props.url);
+  const [failedUrl, setFailedUrl] = useState<string | null>(() => null);
+  const cachedUrl =
+    nativeAdaptiveThumbnailFit &&
+    cacheReady &&
+    cached &&
+    !props.youtube &&
+    failedUrl !== props.url &&
+    !isAnimatedImageUrl(props.url)
       ? props.url
-      : null,
-  );
+      : null;
   const activeUrl = useRef<string | null>(null);
   useLayoutEffect(() => {
-    activeUrl.current = cachedUrl === props.url ? cachedUrl : null;
+    activeUrl.current = cachedUrl;
     return () => {
       activeUrl.current = null;
     };
-  }, [cachedUrl, props.url]);
-  if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url) return <LoadingMediaThumbnail {...props} />;
+  }, [cachedUrl]);
+  if (!permitted) {
+    const { width, height, dark } = props;
+    return (
+      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+        <Text style={[styles.previewLoadingText, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
+      </View>
+    );
+  }
+
+  if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url)
+    return <LoadingMediaThumbnail {...props} settle={settle} cachedPreview={cached} />;
   /** Androidが先に通知した表示または読込成功を一度だけ列へ伝える。 */
   const markDisplayed = () => {
     if (activeUrl.current !== props.url || displayedUrl.current === props.url) return;
@@ -186,7 +225,7 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
         if (activeUrl.current !== props.url) return;
         if (shouldStopMediaAutoRetry(event)) rememberMediaPreviewFailure(props.url, true);
         activeUrl.current = null;
-        setCachedUrl(null);
+        setFailedUrl(props.url);
       }}
       priority="low"
       recyclingKey={props.url}
@@ -199,6 +238,8 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
 
 /** 元画像と枠の縦横比に応じ、表示倍率50%を下限として画像だけを引いたサムネイルを表示する。 */
 function LoadingMediaThumbnail({
+  cachedPreview,
+  settle,
   blurred,
   dark,
   fullScale: explicitFullScale,
@@ -209,7 +250,7 @@ function LoadingMediaThumbnail({
   transition,
   url,
   width,
-}: AdaptiveCachedMediaThumbnailProps) {
+}: AdaptiveCachedMediaThumbnailProps & { cachedPreview: boolean; settle?: () => void }) {
   const [loadedDimensions, setLoadedDimensions] = useState<LoadedImageDimensions | null>(
     () => loadedImageDimensionsCache.get(url) ?? null,
   );
@@ -221,8 +262,7 @@ function LoadingMediaThumbnail({
     measuresImageDimensions && currentDimensions
       ? getAdaptiveThumbnailZoom(currentDimensions.width, currentDimensions.height, width, height)
       : 1;
-  const cachedPreview = hasMediaPreviewCache(url);
-  const { permitted, settle } = useMediaPreviewLoadPermit(url);
+
   const contentFit = fullScale ? "cover" : (nativeAdaptiveThumbnailFit ?? "contain");
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {
@@ -232,14 +272,6 @@ function LoadingMediaThumbnail({
     },
     [url],
   );
-
-  if (!permitted) {
-    return (
-      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
-        <Text style={[styles.previewLoadingText, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
-      </View>
-    );
-  }
 
   return (
     <CachedMediaImage
@@ -257,6 +289,7 @@ function LoadingMediaThumbnail({
         zoom > 1 && getThumbnailZoomLayout(width, height, zoom),
       ]}
       imageSizePolicy={imageSizePolicy}
+      previewCacheChecked
       priority="low"
       onLoad={measuresImageDimensions ? handleLoad : undefined}
       onPreviewReady={onReady}
@@ -426,9 +459,8 @@ export const MediaPreview = memo(function MediaPreview({
   }
   // キャッシュ済みの代替画像も通常の取得時と同じ寸法判定を通す。
   const youtube = media.type === "video" && isYouTubeThumbnailUrl(media.previewUrl);
-  const Thumbnail = youtube ? LoadingMediaThumbnail : AdaptiveCachedMediaThumbnail;
   const thumbnail = (
-    <Thumbnail
+    <AdaptiveCachedMediaThumbnail
       youtube={youtube}
       url={media.previewUrl}
       width={width}

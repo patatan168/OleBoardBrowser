@@ -30,6 +30,9 @@ export class MediaPreviewPriorities {
 }
 
 /** 一覧外のプレビューは常に優先する。 */
-export const MediaPreviewPriorityContext = createContext<{ priorities: MediaPreviewPriorities; index: number } | null>(
-  null,
-);
+export const MediaPreviewPriorityContext = createContext<{
+  priorities: MediaPreviewPriorities;
+  index: number;
+  active: boolean;
+  deferred: boolean;
+} | null>(null);

@@ -54,6 +54,8 @@ type Props = Omit<ImageProps, "source"> & {
   imageSizePolicy?: MediaImageSizePolicy;
   onPreviewReady?: () => void;
   onPreviewSettled?: () => void;
+  /** 一覧の取得枠を待つ前にディスクを照会済み。待機中の取得完了は同期確認する。 */
+  previewCacheChecked?: boolean;
   preserveDisplayOnSourceChange?: boolean;
   /** URLごとにマウントする一覧プレビューで、初回の画像エラーから一度だけ即時再取得する。 */
   retryImgurPreview?: boolean;
@@ -144,6 +146,7 @@ export function CachedMediaImage({
   cachePolicy = "disk",
   imageStyle,
   imageSizePolicy = UNLIMITED_IMAGE_SIZE_POLICY,
+  previewCacheChecked = false,
   preserveDisplayOnSourceChange = false,
   retryImgurPreview = false,
   showLoadingProgress = false,
@@ -222,7 +225,7 @@ export function CachedMediaImage({
         ? current
         : { key: sizeGateKey, decision: null, pending: "cache" },
     );
-    void checkMediaPreviewCache(url)
+    void (previewCacheChecked ? Promise.resolve(false) : checkMediaPreviewCache(url))
       .then(async (cached) => {
         if (!active) return;
         if (cached) {
@@ -242,7 +245,7 @@ export function CachedMediaImage({
       active = false;
       controller.abort();
     };
-  }, [allowUnknownSize, failPreview, maximumBytes, sizeGateKey, sizeLimitOverridden, url]);
+  }, [allowUnknownSize, failPreview, maximumBytes, previewCacheChecked, sizeGateKey, sizeLimitOverridden, url]);
 
   useEffect(() => {
     if (!currentSizeDecision?.allowed || !sourceResolver || hasMediaPreviewFailure(url)) return;

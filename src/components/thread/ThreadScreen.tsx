@@ -292,10 +292,14 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       historySwipe.enabled ? Gesture.Simultaneous(edgeNavigationGesture, historySwipe.gesture) : edgeNavigationGesture,
     [edgeNavigationGesture, historySwipe],
   );
-  const autoScrollAvailable =
-    interactionSettings.threadFooterActions.includes("autoScroll") && !props.tutorial && !searchVisible;
+  const autoScrollAvailable = interactionSettings.threadFooterActions.includes("autoScroll") && !props.tutorial;
+  // 一覧の検索結果には反映待ちがあるため、入力欄の値で開始時の条件を識別する。
+  const autoScrollScope = useMemo(
+    () => JSON.stringify([url, searchVisible, query, searchFilters, searchOrMode, searchRegexMode]),
+    [url, searchVisible, query, searchFilters, searchOrMode, searchRegexMode],
+  );
   const autoScroll = useThreadAutoScroll({
-    url,
+    scope: autoScrollScope,
     listRef,
     speed: interactionSettings.autoScrollSpeed,
     treeMode,
@@ -306,6 +310,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       threadActionMenuVisible ||
       nextThreadSearchVisible ||
       autoScrollSpeedVisible ||
+      Boolean(searchListAnchorRequest) ||
       showInitialRenderOverlay ||
       loading ||
       refreshing ||
@@ -313,29 +318,35 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     canRefresh: !offline || Boolean(props.layoutTestRefreshDat),
     refresh: () => refreshResponses("stay", undefined, true),
   });
-  const setAutoScrollUrl = autoScroll.setActiveUrl;
+  // 空の検索欄では位置固定だけを解除し、検索終了時の復帰位置を残す。
+  useEffect(() => {
+    if (autoScroll.enabled && searchVisible && searchListAnchorRequest) {
+      handleSearchAnchorInterrupted(searchListAnchorRequest.id, "user");
+    }
+  }, [autoScroll.enabled, searchVisible, searchListAnchorRequest, handleSearchAnchorInterrupted]);
+  const setAutoScrollScope = autoScroll.setActiveScope;
   const stopAutoScrollOnDrag = useCallback<typeof handleThreadScrollBegin>(
     (event) => {
-      setAutoScrollUrl(null);
+      setAutoScrollScope(null);
       handleThreadScrollBegin(event);
     },
-    [handleThreadScrollBegin, setAutoScrollUrl],
+    [handleThreadScrollBegin, setAutoScrollScope],
   );
   const stopAutoScrollOnWebScroll = useCallback(() => {
-    setAutoScrollUrl(null);
+    setAutoScrollScope(null);
     handleWebThreadScroll();
-  }, [handleWebThreadScroll, setAutoScrollUrl]);
+  }, [handleWebThreadScroll, setAutoScrollScope]);
   /** 慣性とスクロール終了待ちを打ち切り、つまみへ操作を引き継ぐ。 */
   const handleScrollbarInteractionStart = useCallback(() => {
-    setAutoScrollUrl(null);
+    setAutoScrollScope(null);
     if (listRef.current?.stopScrollbarMomentum()) core.cancelActiveScrollGesture();
-  }, [core.cancelActiveScrollGesture, listRef, setAutoScrollUrl]);
+  }, [core.cancelActiveScrollGesture, listRef, setAutoScrollScope]);
   const stopAutoScrollOnScrollbar = useCallback<typeof handleScrollbarScroll>(
     (...args) => {
-      setAutoScrollUrl(null);
+      setAutoScrollScope(null);
       handleScrollbarScroll(...args);
     },
-    [handleScrollbarScroll, setAutoScrollUrl],
+    [handleScrollbarScroll, setAutoScrollScope],
   );
   const footerActions = createFooterActions(
     interactionSettings.threadFooterActions,
@@ -371,7 +382,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
             label: "先頭へ",
             icon: "first",
             onPress: () => {
-              setAutoScrollUrl(null);
+              setAutoScrollScope(null);
               handleJumpToFirst();
             },
             disabled: loading || displayedDat.length === 0,
@@ -381,7 +392,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
             label: "末尾へ",
             icon: "latest",
             onPress: () => {
-              setAutoScrollUrl(null);
+              setAutoScrollScope(null);
               handleJumpToLatest();
             },
             disabled: loading || displayedDat.length === 0,
@@ -399,7 +410,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
             active: autoScroll.enabled,
             disabled:
               !autoScroll.enabled && (!autoScrollAvailable || showInitialRenderOverlay || displayedDat.length === 0),
-            onPress: () => setAutoScrollUrl(autoScroll.enabled ? null : url),
+            onPress: () => setAutoScrollScope(autoScroll.enabled ? null : autoScrollScope),
             onLongPress: () => setAutoScrollSpeedVisible(true),
           };
         case "compose":

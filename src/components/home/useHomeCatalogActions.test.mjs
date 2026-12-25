@@ -5,6 +5,8 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 import * as soundPolicy from "../../functions/board/boardUpdateSoundPolicy.ts";
 import * as boardUrlPolicy from "../../functions/board/boardUrl.ts";
 import * as endDetection from "../../functions/thread/threadEndDetection.ts";
+import * as historyIndex from "../../functions/thread/threadHistoryIndex.ts";
+import { resolveCatalogRequest } from "./resolveCatalogRequest.ts";
 
 function deferred() {
   let resolve, reject;
@@ -77,6 +79,8 @@ function fixture({
     new URL("./useHomeCatalogActions.ts", import.meta.url),
     {
       react: { useCallback: (callback) => callback },
+      "./resolveCatalogRequest": { resolveCatalogRequest },
+      "@/functions/thread/threadHistoryIndex": historyIndex,
       "@/functions/board/boardUrl": boardUrlPolicy,
       "@/functions/board/boardUpdateSound": { notifyNewBoardThreads: async () => {} },
       "@/functions/board/boardUpdateSoundPolicy": soundPolicy,
@@ -185,6 +189,74 @@ test("板Aの遅い応答は、後から選択した板Bの表示や保存結果
   assert.equal(saves[0][0], "B");
   assert.deepEqual(errors, []);
   assert.equal(state.loading, false);
+});
+
+test("板一覧は通信成功時にすぐ表示し、後着のキャッシュで上書きしない", async () => {
+  const cache = deferred();
+  const f = fixture({ cached: cache.promise });
+  const opened = f.actions.openSource({ id: "A", menuUrl: "A" });
+  const latest = [{ name: "最新", boards: [] }];
+  f.requests[0].resolve(latest);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state.categories, latest);
+  assert.equal(f.state.loading, false);
+  cache.resolve({ data: [] });
+  await opened;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state.categories, latest);
+});
+
+test("通信が先に完了したらキャッシュを待たずに一覧を開き、遅れた旧一覧を無視する", async () => {
+  const cache = deferred();
+  const f = fixture({ cached: cache.promise });
+  const opened = f.actions.openBoard({ name: "A", url: "A" });
+  const latest = [{ title: "最新" }];
+  f.requests[0].resolve(latest);
+  await opened;
+  assert.equal(f.state.loading, false);
+  assert.equal(f.state.threads, latest);
+  cache.resolve({ data: [{ title: "古い一覧" }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state.threads, latest);
+  assert.equal(f.input.boardThreadBaselineRef.current.threads, latest);
+});
+
+test("保存済みの一覧と同じ順序・内容なら配列を保ち、レス数や順序の変更は反映する", async () => {
+  const data = [
+    { key: "1", title: "一", responseCount: 10, url: "a" },
+    { key: "2", title: "二", responseCount: 20, url: "b" },
+  ];
+  for (const [next, reuse] of [
+    [data.map((item) => ({ ...item })), true],
+    [[data[1], data[0]], false],
+    [[{ ...data[0], responseCount: 11 }, data[1]], false],
+    [[{ ...data[0], title: "変更" }, data[1]], false],
+    [[{ ...data[0], url: "c" }, data[1]], false],
+  ]) {
+    const f = fixture({ cached: { data } });
+    const opened = f.actions.openBoard({ name: "A", url: "A" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(f.state.threads, data);
+    assert.equal(f.state.loading, false);
+    f.requests[0].resolve(next);
+    await opened;
+    assert.equal(f.state.threads, reuse ? data : next);
+  }
+});
+
+test("通信失敗後もキャッシュの読み込みを待ち、別の板へ移動したらエラーごと破棄する", async () => {
+  const cache = deferred();
+  const f = fixture({ cached: cache.promise });
+  const first = f.actions.openBoard({ name: "A", url: "A" });
+  f.requests[0].reject(new Error("offline"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.state.loading, true);
+  const second = f.actions.openBoard({ name: "B", url: "B" });
+  f.requests[1].resolve([{ title: "B" }]);
+  cache.resolve({ data: [{ title: "保存済み" }] });
+  await Promise.all([first, second]);
+  assert.equal(f.state.threads[0].title, "B");
+  assert.deepEqual(f.errors, []);
 });
 
 test("取得失敗時は保存済み一覧を保ち、オフライン表示の理由を通知する", async () => {
@@ -305,5 +377,20 @@ test("HTTP板を開くとHTTPSを先に試し、成功した板URLを画面と�
     assert.equal(f.state.board.url, request.url);
     assert.equal(f.saves[0][0], request.url);
     assert.equal(f.requests.length, secure ? 1 : 2);
+  }
+});
+
+test("手動更新でも一覧が同じなら再利用し、レス数が変われば新着判定の基準と一緒に更新する", async () => {
+  const f = fixture({ board: { name: "A", url: "A" } });
+  const original = [{ key: "1", title: "一", responseCount: 10, url: "a" }];
+  f.input.setThreads(original);
+  for (const responseCount of [10, 11]) {
+    const threads = [{ ...original[0], responseCount }];
+    const refresh = f.actions.refreshThreads();
+    f.requests.at(-1).resolve({ threads, responseLimit: null });
+    await refresh;
+    assert.equal(f.state.threads, responseCount === 10 ? original : threads);
+    assert.equal(f.input.boardThreadBaselineRef.current.threads, threads);
+    assert.deepEqual(f.errors, []);
   }
 });

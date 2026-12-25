@@ -131,9 +131,6 @@ export type ThreadVirtualizedRenderItemInfo<T> = {
   bodyRenderKey?: string;
   /** 可視部分を埋める本文描画高。画面外の準備では0。 */
   initialBodyRenderHeight?: number;
-  /** 高速通過中は未開始のプレビューだけを待たせる。 */
-  deferStartingMediaPreviews?: boolean;
-  mediaActive: boolean;
   /** 初回viewport内の本文と遅延要素が表示可能になったことを一覧へ通知する。 */
   onContentReady: () => void;
 };

@@ -80,6 +80,7 @@ test("許可済みサイズ判定を同値更新せず、URL変更時は旧判�
   const effect = loadEffect("maximumBytes === null", {
     failPreview: assert.fail,
     maximumBytes: null,
+    previewCacheChecked: false,
     allowUnknownSize: true,
     sizeLimitOverridden: false,
     hasMediaPreviewCache: () => false,
@@ -555,4 +556,21 @@ test("YouTubeの通常のサムネイルと一般の120×90画像は成功扱い
     assert.deepEqual(fixture.settled, [url]);
     if (youtube) assert.ok(render().includes(videoPoster.badge));
   }
+});
+
+test("一覧で未保存を確認した画像はディスク再照会を省き、容量上限の確認は行う", async () => {
+  const calls = [];
+  const fixture = createImageFixture("new", false, true, "android", {
+    check: async () => calls.push("disk"),
+    probe: async () => {
+      calls.push("probe");
+      return { allowed: false, reason: "too-large", byteLength: 200 };
+    },
+  });
+  const options = { previewCacheChecked: true, imageSizePolicy: { maximumBytes: 100, allowUnknownSize: false } };
+  fixture.renderContainer(options);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ["probe"]);
+  assert.deepEqual(fixture.settled, ["new"]);
+  assert.ok(!fixture.renderContainer(options).props.children.some((child) => child?.type === "Image"));
 });

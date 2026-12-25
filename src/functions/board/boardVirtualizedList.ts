@@ -1,6 +1,6 @@
 /** 板一覧の可変高仮想スクロールで使う配置とつまみ位置を計算する。 */
 
-import { estimateResponseCodePointUnits } from "../common/responseTextMetrics.ts";
+import { estimateResponseTextUnits } from "../common/responseTextMetrics.ts";
 import { canKeepVirtualizedWindow } from "../common/virtualizedWindow.ts";
 
 /** バーと本文操作を切り替える時、両側に確保する画面数。 */
@@ -35,26 +35,37 @@ export const THREAD_LIST_ROW_LAYOUT = {
   contentPaddingVertical: 8,
   contentGap: 1,
 } as const;
-const THREAD_ROW_SINGLE_LINE_HEIGHT =
-  THREAD_ROW_LINE_HEIGHT +
-  THREAD_LIST_ROW_LAYOUT.metaLineHeight +
+const THREAD_ROW_SPACING =
   THREAD_LIST_ROW_LAYOUT.metaPaddingVertical * 2 +
   THREAD_LIST_ROW_LAYOUT.contentPaddingVertical * 2 +
   THREAD_LIST_ROW_LAYOUT.contentGap;
 
-/** スレッド名の全角・半角幅から、初回表示に使う一覧行高を概算する。 */
-export function estimateThreadListRowHeight(title: string, viewportWidth: number, separatorHeight = 1) {
+/**
+ * スレッド名の全角・半角幅から初回行高を概算する。
+ * @param androidDensity Androidの標準文字倍率で使う物理ピクセル密度。省略時はdp単位で計算する。
+ */
+export function estimateThreadListRowHeight(
+  title: string,
+  viewportWidth: number,
+  separatorHeight = 1,
+  androidDensity?: number,
+) {
   const contentWidth = Math.max(1, viewportWidth - THREAD_ROW_HORIZONTAL_CHROME);
+  let lines = 1;
   // 全て全角と見積もっても収まるタイトルは、文字ごとの幅判定を省ける。
-  if (title.length * THREAD_ROW_FONT_SIZE <= contentWidth) return THREAD_ROW_SINGLE_LINE_HEIGHT + separatorHeight;
-  let widthUnits = 0;
-  for (const character of title) {
-    const codePoint = character.codePointAt(0) ?? 0;
-    // タイトルのタブは行内の半角空白として描画する。
-    widthUnits += estimateResponseCodePointUnits(codePoint === 9 ? 32 : codePoint);
+  if (title.length * THREAD_ROW_FONT_SIZE > contentWidth) {
+    // タイトルのタブは本文と異なり、行内の半角空白として描画する。
+    const widthUnits = estimateResponseTextUnits(title.includes("\t") ? title.replaceAll("\t", " ") : title);
+    lines = Math.max(1, Math.ceil((widthUnits * THREAD_ROW_FONT_SIZE) / 100 / contentWidth));
   }
-  const lines = Math.max(1, Math.ceil((widthUnits * THREAD_ROW_FONT_SIZE) / 100 / contentWidth));
-  return THREAD_ROW_SINGLE_LINE_HEIGHT + separatorHeight + (lines - 1) * THREAD_ROW_LINE_HEIGHT;
+  const spacing = THREAD_ROW_SPACING + separatorHeight;
+  if (androidDensity && androidDensity > 0) {
+    // AndroidのTextは各行の高さを物理pxへ切り上げる。余白を含む外寸は最後に丸める。
+    const titlePixels = Math.ceil(THREAD_ROW_LINE_HEIGHT * androidDensity) * lines;
+    const metaPixels = Math.ceil(THREAD_LIST_ROW_LAYOUT.metaLineHeight * androidDensity);
+    return Math.round(spacing * androidDensity + titlePixels + metaPixels) / androidDensity;
+  }
+  return spacing + THREAD_LIST_ROW_LAYOUT.metaLineHeight + lines * THREAD_ROW_LINE_HEIGHT;
 }
 
 /** 画面より完全に上にある行だけ補正し、途中まで見えている行は開始位置を保つ。 */

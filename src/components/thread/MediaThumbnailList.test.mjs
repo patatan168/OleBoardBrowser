@@ -110,6 +110,7 @@ function fixture(props, refreshHook, requests = null) {
     "@/functions/media/mediaThumbnailLayout": mediaThumbnailLayout,
     "@/functions/media/mediaViewerActivity": { useMediaViewerActive: () => false },
     "@/components/media/MediaPreviewCacheProvider": { useCachedMediaPreviewUrls: () => props.cached ?? new Set() },
+    "@/components/media/MediaPreviewPriorityContext": { MediaPreviewPriorityContext: "priority" },
     "@/components/media/MediaPreviewPressable": { MediaPreviewPressable: "Pressable" },
     "@/components/media/MediaThumbnailPreview": { MediaPreview, FailedMediaPreview: "FailedMediaPreview" },
     "@/components/media/useMediaBatchDownload": { useMediaBatchDownload: () => ({}) },

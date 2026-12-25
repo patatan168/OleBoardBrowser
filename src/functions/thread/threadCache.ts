@@ -8,6 +8,7 @@ import type { typeParseDat } from "@/functions/dat/parseDat";
 import { clearResponseLayoutCacheKeys } from "@/functions/thread/responseLayoutCacheKey";
 import { createThreadCacheReadTracker } from "@/functions/thread/threadCacheReadTracker";
 import {
+  applyThreadEndStates,
   normalizeHistory,
   type ThreadHistoryEntry,
   type ThreadHistoryInput,
@@ -163,15 +164,8 @@ export function setThreadHistoryEndStates(states: readonly { url: string; ended:
   if (states.length === 0) return Promise.resolve();
   return enqueueHistoryOperation(async () => {
     const current = await loadThreadHistoryRaw();
-    const stateByUrl = new Map(states.map((state) => [state.url, state.ended]));
-    let changed = false;
-    const entries = current.map((entry) => {
-      const ended = stateByUrl.get(entry.url);
-      if (ended === undefined || ended === entry.ended) return entry;
-      changed = true;
-      return { ...entry, ended };
-    });
-    if (changed) await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries));
+    const entries = applyThreadEndStates(current, states);
+    if (entries !== current) await AsyncStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries));
   });
 }
 

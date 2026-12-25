@@ -12,6 +12,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { renderSearchHighlightedText } from "@/components/common/SearchHighlightedText";
+import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { HomeVirtualizedList } from "@/components/home/BoardVirtualizedList";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
@@ -92,11 +93,6 @@ function estimateBoardItemHeight(item: BoardListItem) {
   return item.type === "category" ? 34 : 52;
 }
 
-/** 題名と幅だけからスレッド行高を推定する。 */
-function estimateThreadItemHeight(item: Thread, viewportWidth: number) {
-  return estimateThreadListRowHeight(item.title, viewportWidth, StyleSheet.hairlineWidth);
-}
-
 /** レス数の更新では変わらない、事前計測で使う題名を返す。 */
 function getThreadHeightIdentity(item: Thread) {
   return item.title;
@@ -134,6 +130,13 @@ export const HomeBoardLists = memo(function HomeBoardLists({
 }: Props) {
   const { backgroundImageVisible, customColorsEnabled, isDark, palette } = useAppTheme();
   const { visitedSurfaceOpacity } = useAppThemeSurfaceSettings();
+  const { scale, fontScale } = useWindowDimensions();
+  const androidDensity = Platform.OS === "android" && fontScale === 1 ? scale : undefined;
+  const estimateThreadItemHeight = useCallback(
+    (item: Thread, width: number) =>
+      estimateThreadListRowHeight(item.title, width, StyleSheet.hairlineWidth, androidDensity),
+    [androidDensity],
+  );
   /** データか行幅が変わった時だけ、表示と同じ文字計測で未観測行を準備する。 */
   const prepareThreadHeights = useCallback(
     (width: number) => prepareNativeThreadHeights(filteredThreads, width),
@@ -375,6 +378,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
             scrollToStartKey={listSearchIdentity}
             preservePositionKey={`${threadSortMode}:${threadSortDirection}`}
             stabilizeItemHeight
+            prepareScrollView={Platform.OS === "android" && loading}
             prepareItemHeights={prepareThreadHeights}
             getPreparedHeightIdentity={getThreadHeightIdentity}
             items={filteredThreads}

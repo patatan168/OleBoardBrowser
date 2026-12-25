@@ -20,6 +20,7 @@ import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { MediaBatchDownloadModal } from "@/components/media/MediaBatchDownloadModal";
 import { useCachedMediaPreviewUrls } from "@/components/media/MediaPreviewCacheProvider";
 import { MediaPreviewPressable } from "@/components/media/MediaPreviewPressable";
+import { MediaPreviewPriorityContext } from "@/components/media/MediaPreviewPriorityContext";
 import {
   FailedMediaPreview,
   invalidateLoadedImageDimensions,
@@ -635,8 +636,18 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
 
 /** 操作可能なメディアプレビューを表示する。 */
 export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props) {
+  // 先読み境界を跨いでもレス本文と引用は作り直さず、画像列だけを切り替える。
+  const cell = useContext(MediaPreviewPriorityContext);
   if (props.mediaLinks.length === 0) return null;
-  return <InteractiveMediaThumbnailList {...props} />;
+  if (!cell) return <InteractiveMediaThumbnailList {...props} />;
+  return (
+    <InteractiveMediaThumbnailList
+      {...props}
+      suspendPreviews={!cell.active || props.suspendPreviews}
+      releasePreviews={!cell.active || props.releasePreviews}
+      deferStartingPreviews={cell.deferred || props.deferStartingPreviews}
+    />
+  );
 });
 
 const styles = StyleSheet.create({
@@ -676,7 +687,13 @@ const styles = StyleSheet.create({
   batchButtonDisabled: { opacity: 0.5 },
   batchMessage: { color: "#475569", fontSize: 11 },
   batchMessageDark: { color: "#a8b3c4" },
-  card: { position: "relative", overflow: "hidden", borderRadius: 9, backgroundColor: "#cbd5e1" },
+  // 画像と各待機表示が枠全体を塗るため、Androidでは下に同じ大きさの角丸背景を重ねない。
+  card: {
+    position: "relative",
+    overflow: "hidden",
+    borderRadius: 9,
+    backgroundColor: Platform.OS === "android" ? "transparent" : "#cbd5e1",
+  },
   placeholderDark: { borderColor: "#475569", backgroundColor: "#202631" },
   placeholderTextDark: { color: "#cbd5e1" },
   refreshingOverlay: {

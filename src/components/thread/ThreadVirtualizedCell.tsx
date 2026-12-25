@@ -40,8 +40,11 @@ function ThreadVirtualizedCellImpl<T>({
   ...containerProps
 }: Props<T>) {
   const priority = useMemo(
-    () => (mediaPriorities ? { priorities: mediaPriorities, index } : null),
-    [mediaPriorities, index],
+    () =>
+      mediaPriorities
+        ? { priorities: mediaPriorities, index, active: mediaActive, deferred: deferStartingMediaPreviews }
+        : null,
+    [mediaPriorities, index, mediaActive, deferStartingMediaPreviews],
   );
   const onContentReady = useCallback(() => {
     onItemContentReady(itemKey, layoutCacheKey);
@@ -52,23 +55,11 @@ function ThreadVirtualizedCellImpl<T>({
         item,
         index,
         contentActive,
-        mediaActive,
         onContentReady,
         bodyRenderKey: itemKey,
         initialBodyRenderHeight,
-        deferStartingMediaPreviews,
       }),
-    [
-      renderItem,
-      item,
-      index,
-      contentActive,
-      mediaActive,
-      onContentReady,
-      itemKey,
-      initialBodyRenderHeight,
-      deferStartingMediaPreviews,
-    ],
+    [renderItem, item, index, contentActive, onContentReady, itemKey, initialBodyRenderHeight],
   );
   const onLayout = useCallback(
     (event: ItemLayoutMeasurement) => {

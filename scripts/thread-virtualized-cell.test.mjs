@@ -86,7 +86,7 @@ test("他セルの配置通知と座標補正では本文を再生成せず、�
   assert.equal(shifted.props.onLayout, first.props.onLayout);
   props = { ...props, mediaActive: false };
   Cell(props);
-  assert.equal(rendered.at(-1).mediaActive, false);
+  assert.equal(rendered.length, 1);
   props = { ...props, contentActive: false };
   Cell(props);
   assert.equal(rendered.at(-1).contentActive, false);
@@ -126,7 +126,12 @@ test("セルの位置を補正しても画像の購読先と長文を維持し�
   assert.equal(first.type, "priority");
   assert.equal(first.props.value.priorities, mediaPriorities);
   assert.equal(first.props.value.index, 3);
-  assert.equal(Cell({ ...props, top: 100 }).props.children.props.value, first.props.value);
+  const inactive = Cell({ ...props, mediaActive: false, deferStartingMediaPreviews: true }).props.children;
+  assert.equal(inactive.props.value.active, false);
+  assert.equal(inactive.props.value.deferred, true);
+  assert.equal(renders, 1);
+  const restored = Cell(props).props.children;
+  assert.equal(Cell({ ...props, top: 100 }).props.children.props.value, restored.props.value);
   assert.equal(renders, 1);
   assert.equal(Cell({ ...props, index: 5 }).props.children.props.value.index, 5);
 });

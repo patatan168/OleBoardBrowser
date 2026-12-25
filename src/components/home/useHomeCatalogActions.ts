@@ -16,9 +16,27 @@ import type { BbsSource } from "@/functions/source/sourceStorage";
 import { fetchThreadCatalog, fetchThreads, type Thread } from "@/functions/thread/fetchThreads";
 import { loadThreadHistory, setThreadHistoryEndStates, type ThreadHistoryEntry } from "@/functions/thread/threadCache";
 import { createThreadEndStateUpdates } from "@/functions/thread/threadEndDetection";
+import { applyThreadEndStates } from "@/functions/thread/threadHistoryIndex";
 import { fetchThreadHistoryResponseCounts } from "@/functions/thread/threadHistoryRefresh";
 
+import { resolveCatalogRequest } from "./resolveCatalogRequest";
 import type { CatalogRequestScope } from "./useHomeCatalogRequests";
+
+/** 表示順と一覧行の内容が同じ場合だけ既存の配列を再利用する。 */
+function sameThreadList(current: readonly Thread[], next: readonly Thread[]) {
+  return (
+    current.length === next.length &&
+    current.every((item, index) => {
+      const other = next[index];
+      return (
+        item.key === other.key &&
+        item.title === other.title &&
+        item.responseCount === other.responseCount &&
+        item.url === other.url
+      );
+    })
+  );
+}
 
 type CatalogDependencies = {
   board: Board | null;
@@ -102,10 +120,7 @@ export function useHomeCatalogActions({
       requireCurrentRequest();
       await setThreadHistoryEndStates(result.endStates);
       requireCurrentRequest();
-      const endedByUrl = new Map(result.endStates.map((state) => [state.url, state.ended]));
-      setThreadHistory((current) =>
-        current.map((entry) => ({ ...entry, ended: endedByUrl.get(entry.url) ?? entry.ended })),
-      );
+      setThreadHistory((current) => applyThreadEndStates(current, result.endStates));
       setThreadHistoryLatestResponseCounts(result.latestResponseCounts);
       if (result.requestedBoardCount > 0 && result.failedBoardCount === result.requestedBoardCount) {
         throw new Error("閲覧履歴を更新できませんでした");
@@ -120,7 +135,7 @@ export function useHomeCatalogActions({
   const openSource = useCallback(
     async (source: BbsSource) => {
       boardRequest.cancel();
-      const { signal, isCurrent: isCurrentRequest, finish } = sourceRequest.start();
+      const request = sourceRequest.start();
       setBoardListView("source");
       setActiveSource(source);
       setBoard(null);
@@ -131,30 +146,24 @@ export function useHomeCatalogActions({
       setLoading(true);
       setRefreshing(false);
       dismissError();
-      const categoriesRequest = fetchBoards(source.menuUrl, signal);
-      void categoriesRequest.catch(() => undefined);
-      const cached = await loadBoardMenuCache(source.menuUrl).catch(() => null);
-      if (!isCurrentRequest()) return;
-      if (cached) {
-        setCategories(cached.data);
-        setLoading(false);
-      }
-      try {
-        const nextCategories = await categoriesRequest;
-        if (!isCurrentRequest()) return;
-        publishBoardMenu(source.menuUrl, nextCategories);
-      } catch (reason) {
-        if (!isCurrentRequest()) return;
-        if (!cached) setCategories([]);
-        const message = reason instanceof Error ? reason.message : "板一覧を取得できませんでした";
-        reportError(
-          cached ? "掲示板に接続できませんでした。\n保存済みの板一覧を表示しています" : "掲示板に接続できませんでした",
-          cached ? `保存済みの板一覧を表示しています。${message}` : message,
-        );
-      } finally {
-        if (isCurrentRequest()) setLoading(false);
-        finish();
-      }
+      return resolveCatalogRequest({
+        request,
+        fresh: fetchBoards(source.menuUrl, request.signal),
+        cache: loadBoardMenuCache(source.menuUrl),
+        setLoading,
+        showCache: setCategories,
+        showFresh: (categories) => publishBoardMenu(source.menuUrl, categories),
+        reportFailure: (reason, cached) => {
+          if (!cached) setCategories([]);
+          const message = reason instanceof Error ? reason.message : "板一覧を取得できませんでした";
+          reportError(
+            cached
+              ? "掲示板に接続できませんでした。\n保存済みの板一覧を表示しています"
+              : "掲示板に接続できませんでした",
+            cached ? `保存済みの板一覧を表示しています。${message}` : message,
+          );
+        },
+      });
     },
     [
       dismissError,
@@ -175,10 +184,35 @@ export function useHomeCatalogActions({
     ],
   );
 
+  /** 板の取得と並行して履歴を読み、移動済みなら反映しない。 */
+  const loadBoardHistory = useCallback(
+    (isCurrent: () => boolean) => {
+      const history = loadThreadHistory();
+      void history
+        .then((entries) => {
+          if (isCurrent()) setThreadHistory(entries);
+        })
+        .catch(() => undefined);
+      return history;
+    },
+    [setThreadHistory],
+  );
+
+  /** 同一の一覧は行高計測・検索結果を再利用し、新着判定の基準も同期する。 */
+  const publishThreads = useCallback(
+    (boardUrl: string, threads: Thread[]) => {
+      setThreads((current) => (sameThreadList(current, threads) ? current : threads));
+      boardThreadBaselineRef.current = { boardUrl, threads };
+      setThreadMomentumNow(Date.now());
+    },
+    [boardThreadBaselineRef, setThreads, setThreadMomentumNow],
+  );
+
+  /** 板を開き、保存済み一覧と最新の一覧を取得する。 */
   const openBoard = useCallback(
     async (nextBoard: Board) => {
       sourceRequest.cancel();
-      const { signal, isCurrent: isCurrentRequest, finish } = boardRequest.start();
+      const request = boardRequest.start();
       setBoard(nextBoard);
       setThreads([]);
       boardThreadBaselineRef.current = null;
@@ -186,41 +220,27 @@ export function useHomeCatalogActions({
       setLoading(true);
       setRefreshing(false);
       dismissError();
-      const threadsRequest = readPreferredBoardUrl(nextBoard.url, fetchThreads, signal);
-      void threadsRequest.catch(() => undefined);
-      const historyLoad = loadThreadHistory();
-      void historyLoad
-        .then((nextHistory) => {
-          if (isCurrentRequest()) setThreadHistory(nextHistory);
-        })
-        .catch(() => undefined);
-      const cached = await loadThreadListCache(nextBoard.url).catch(() => null);
-      if (!isCurrentRequest()) return;
-      if (cached) {
-        setThreads(cached.data);
-        boardThreadBaselineRef.current = { boardUrl: nextBoard.url, threads: cached.data };
-        setThreadMomentumNow(Date.now());
-        setLoading(false);
-      }
-      try {
-        const { value: nextThreads, url } = await threadsRequest;
-        if (!isCurrentRequest()) return;
-        if (url !== nextBoard.url) setBoard({ ...nextBoard, url });
-        setThreads(nextThreads);
-        boardThreadBaselineRef.current = { boardUrl: url, threads: nextThreads };
-        void saveThreadListCache(url, nextThreads).catch(() => undefined);
-        setThreadMomentumNow(Date.now());
-      } catch (reason) {
-        if (!isCurrentRequest()) return;
-        const message = reason instanceof Error ? reason.message : "スレッド一覧を取得できませんでした";
-        reportError(
-          cached ? "板に接続できませんでした。\n保存済みの一覧を表示しています" : "板に接続できませんでした",
-          cached ? `保存済みのスレッド一覧を表示しています。${message}` : message,
-        );
-      } finally {
-        if (isCurrentRequest()) setLoading(false);
-        finish();
-      }
+      const fresh = readPreferredBoardUrl(nextBoard.url, fetchThreads, request.signal);
+      void loadBoardHistory(request.isCurrent);
+      return resolveCatalogRequest({
+        request,
+        fresh,
+        cache: loadThreadListCache(nextBoard.url),
+        setLoading,
+        showCache: (threads) => publishThreads(nextBoard.url, threads),
+        showFresh: ({ value, url }) => {
+          if (url !== nextBoard.url) setBoard({ ...nextBoard, url });
+          publishThreads(url, value);
+          void saveThreadListCache(url, value).catch(() => undefined);
+        },
+        reportFailure: (reason, cached) => {
+          const message = reason instanceof Error ? reason.message : "スレッド一覧を取得できませんでした";
+          reportError(
+            cached ? "板に接続できませんでした。\n保存済みの一覧を表示しています" : "板に接続できませんでした",
+            cached ? `保存済みのスレッド一覧を表示しています。${message}` : message,
+          );
+        },
+      });
     },
     [
       dismissError,
@@ -232,8 +252,8 @@ export function useHomeCatalogActions({
       setThreads,
       setLoading,
       setRefreshing,
-      setThreadHistory,
-      setThreadMomentumNow,
+      loadBoardHistory,
+      publishThreads,
       setQuery,
     ],
   );
@@ -245,12 +265,7 @@ export function useHomeCatalogActions({
     const { signal, isCurrent: isCurrentRequest, finish } = boardRequest.start();
     setRefreshing(true);
     dismissError();
-    const historyLoad = loadThreadHistory();
-    void historyLoad
-      .then((nextHistory) => {
-        if (isCurrentRequest()) setThreadHistory(nextHistory);
-      })
-      .catch(() => undefined);
+    const historyLoad = loadBoardHistory(isCurrentRequest);
     try {
       const catalog = await fetchThreadCatalog(board.url, signal);
       if (!isCurrentRequest()) return;
@@ -261,18 +276,13 @@ export function useHomeCatalogActions({
         (entry) => entry.boardUrl.replace(/\/+$/u, "") === board.url.replace(/\/+$/u, ""),
       );
       const endStates = createThreadEndStateUpdates(boardHistory, catalog);
-      const endedByUrl = new Map(endStates.map((state) => [state.url, state.ended]));
-      setThreadHistory((current) =>
-        current.map((entry) => ({ ...entry, ended: endedByUrl.get(entry.url) ?? entry.ended })),
-      );
-      setThreads(nextThreads);
-      boardThreadBaselineRef.current = { boardUrl: board.url, threads: nextThreads };
+      setThreadHistory((current) => applyThreadEndStates(current, endStates));
+      publishThreads(board.url, nextThreads);
       if (hasNewBoardThreads(previousCatalog, board.url, nextThreads)) {
         void notifyNewBoardThreads(isCurrentRequest).catch(() => undefined);
       }
       void setThreadHistoryEndStates(endStates).catch(() => undefined);
       void saveThreadListCache(board.url, nextThreads).catch(() => undefined);
-      setThreadMomentumNow(Date.now());
     } catch (reason) {
       if (!isCurrentRequest()) return;
       reportError(
@@ -295,8 +305,8 @@ export function useHomeCatalogActions({
     dismissError,
     setThreadHistory,
     threadHistory,
-    setThreads,
-    setThreadMomentumNow,
+    loadBoardHistory,
+    publishThreads,
     reportError,
   ]);
 

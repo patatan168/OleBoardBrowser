@@ -169,6 +169,30 @@ test("スレッドの一覧更新中は同じ題名の準備済み行高を保�
   assert.equal(t.render().heights, null);
 });
 
+test("レス数と表示順だけの変更では全タイトルを再計測せず、改題時は計測する", async () => {
+  const t = setup();
+  t.options.getHeightIdentity = (item) => item.title;
+  const a = { key: "a", title: "先頭", responseCount: 5 };
+  const b = { key: "b", title: "次", responseCount: 6 };
+  t.options.items = [a, b];
+  t.render();
+  t.jobs[0].resolve(
+    new Map([
+      ["a", 60],
+      ["b", 80],
+    ]),
+  );
+  await Promise.resolve();
+  t.render();
+  t.options.items = [b, { ...a, responseCount: 10 }];
+  t.options.modelId++;
+  assert.equal(t.render().heights.get("a"), 60);
+  assert.equal(t.jobs.length, 1);
+  t.options.items = [b, { ...a, title: "別の題名" }];
+  assert.equal(t.render().heights.has("a"), false);
+  assert.equal(t.jobs.length, 2);
+});
+
 test("操作中の計測完了では高さを切り替えず、終了後に保存済み結果を1回だけ反映する", async () => {
   const t = setup();
   t.busy(true);
