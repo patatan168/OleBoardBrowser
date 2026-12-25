@@ -11,7 +11,6 @@ import {
   resolveVisibleReadBoundary,
 } from "../src/components/thread/visibleReadBoundary.ts";
 import { calculateAsciiArtLayout } from "../src/functions/thread/asciiArtLayoutCore.ts";
-import { getOrCreateLayoutEstimate } from "../src/functions/thread/layoutEstimateCache.ts";
 import {
   prepareVirtualizedScrollTarget,
   refineVisibleItemEstimates,
@@ -23,7 +22,7 @@ import {
 } from "../src/functions/thread/responseLayoutTestData.ts";
 import { getTextarAdvanceRatio } from "../src/functions/thread/textarAdvance.ts";
 import { getThreadScrollbarDragDistance } from "../src/functions/thread/threadScrollbar.ts";
-import * as virtualizedRenderRange from "../src/functions/thread/virtualizedRenderRange.ts";
+import { loadProjectModule } from "./helpers/loadProjectModule.mjs";
 
 const listSource = await readFile(
   new URL("../src/components/thread/ThreadVirtualizedList.tsx", import.meta.url),
@@ -57,6 +56,7 @@ function loadItemLayoutCallback(context, callbackName = "handleItemLayout", sour
     Platform: { OS: "web" },
     isThreadLayoutTraceEnabled: () => false,
     contentReadyCacheKeysRef: { current: { has: () => true } },
+    scheduleInitialReadiness() {},
     getVisibleReadBoundary: () => null,
     pendingBoundaryLayoutsRef: { current: new Map() },
     matchesReadBoundary,
@@ -636,28 +636,15 @@ test("補正不要または明示移動で補正を中断してもヘッダー�
   assert.equal(runtime.debt.current, 0);
 });
 
-async function loadHeightIndex() {
-  const text = await readFile(
+/** 各テストで実測キャッシュを分離し、実際の依存を含む高さモデルを読み込む。 */
+function loadHeightIndex() {
+  return loadProjectModule(
     new URL("../src/components/thread/virtualized/threadVirtualizedHeightIndex.ts", import.meta.url),
-    "utf8",
   );
-  const source = ts.createSourceFile("heights.ts", text, ts.ScriptTarget.Latest, true);
-  const code = source.statements
-    .filter((node) => !ts.isImportDeclaration(node))
-    .map((node) => node.getText(source))
-    .join("\n");
-  const exports = {};
-  vm.runInNewContext(
-    ts.transpileModule(code, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText,
-    { exports, registerRuntimeMemoryCleanup: () => {}, getOrCreateLayoutEstimate, ...virtualizedRenderRange },
-  );
-  return exports;
 }
 
-test("表示前のAA推定が縮むと同じviewportに入る後続セルも準備し、実測済み扱いにはしない", async () => {
-  const { HeightIndex } = await loadHeightIndex();
+test("表示前のAA推定が縮むと同じviewportに入る後続セルも準備し、実測済み扱いにはしない", () => {
+  const { HeightIndex } = loadHeightIndex();
   const rows = Array.from({ length: 4000 }, (_, index) => `prepared-${index}`);
   const model = new HeightIndex(
     rows,
@@ -689,8 +676,8 @@ test("表示前のAA推定が縮むと同じviewportに入る後続セルも準�
   assert.equal(model.totalHeight, total);
 });
 
-test("小数indexの中心移動は、途中に入るAAも座標計算前に準備し、現在の読書位置は変更しない", async () => {
-  const { HeightIndex } = await loadHeightIndex();
+test("小数indexの中心移動は、途中に入るAAも座標計算前に準備し、現在の読書位置は変更しない", () => {
+  const { HeightIndex } = loadHeightIndex();
   const rows = Array.from({ length: 4000 }, (_, index) => `center-${index}`);
   const model = new HeightIndex(
     rows,
@@ -721,8 +708,8 @@ test("小数indexの中心移動は、途中に入るAAも座標計算前に準�
   assert.equal(model.heights[0], head);
 });
 
-test("小数dpの実測差を累積高と再マウント用の高さへ反映する", async () => {
-  const { HeightIndex } = await loadHeightIndex();
+test("小数dpの実測差を累積高と再マウント用の高さへ反映する", () => {
+  const { HeightIndex } = loadHeightIndex();
   const rows = Array.from({ length: 400 }, (_, index) => String(index));
   const model = new HeightIndex(
     rows,
@@ -743,8 +730,8 @@ test("小数dpの実測差を累積高と再マウント用の高さへ反映す
   assert.equal(model.indexAtOffset(399 * nativeHeight + 0.01), 399);
 });
 
-test("初回実測は微小差でも推定高を置き換え、実際の1px変化は再計測でも反映する", async () => {
-  const { HeightIndex } = await loadHeightIndex();
+test("初回実測は微小差でも推定高を置き換え、実際の1px変化は再計測でも反映する", () => {
+  const { HeightIndex } = loadHeightIndex();
   const model = new HeightIndex(
     ["1"],
     (item) => item,
@@ -758,8 +745,8 @@ test("初回実測は微小差でも推定高を置き換え、実際の1px変�
   assert.equal(model.totalHeight, next);
 });
 
-test("表示アンカーのヘッダー縮小では過去の高さキャッシュを先行適用しない", async () => {
-  const { HeightIndex, rememberMeasuredHeight } = await loadHeightIndex();
+test("表示アンカーのヘッダー縮小では過去の高さキャッシュを先行適用しない", () => {
+  const { HeightIndex, rememberMeasuredHeight } = loadHeightIndex();
   const getKey = (item) => item.key;
   const getItemKey = (item) => item.id;
   const previous = new HeightIndex(
@@ -1388,4 +1375,22 @@ test("分割AAは親が用意した寸法を使い、自身の全文計算を省
   const tree = render({ body, enabled: true, contentWidth: 342, preparedLayout });
   assert.equal(tree.props.children.props.style.at(-1).fontSize, preparedLayout.fontSize);
   assert.equal(tree.props.children.props.style.at(-1).lineHeight, preparedLayout.lineHeight);
+});
+
+test("表示設定を繰り返し変えても現行モデルにある本文の準備通知だけを保持する", () => {
+  const { HeightIndex } = loadHeightIndex();
+  let ready = new Set(["shared"]);
+  for (let i = 0; i < 10; i++) {
+    const rows = Array.from({ length: 2000 }, (_, index) => `${i}-${index}`);
+    const model = new HeightIndex(
+      [...rows, "shared", "waiting"],
+      (key) => key,
+      () => 100,
+      (key) => key,
+    );
+    for (const key of rows) ready.add(key);
+    ready = model.retainReadyKeys(ready);
+    assert.equal(ready.size, 2001);
+    assert.ok(ready.has("shared") && ready.has(rows[0]) && !ready.has("waiting"));
+  }
 });

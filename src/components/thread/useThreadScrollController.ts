@@ -338,7 +338,7 @@ export function useThreadScrollController(
         ? pullUpMetrics.baselineOffset + layoutMeasurement.height
         : contentSize.height;
       listViewportHeightRef.current = layoutMeasurement.height;
-      updateActivityScrollbarMetrics();
+      updateActivityScrollbarMetrics(true);
     },
     [
       cancelIdleReadPositionFlush,

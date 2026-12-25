@@ -1,6 +1,8 @@
 /** 板設定の再取得中も、再表示の最初から確定済み名無し名を使えることを検証する。 */
+
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import { getBoardUrlKey } from "./boardDisplay.ts";
 import { parseBoardSettingValue } from "./boardSetting.ts";
@@ -8,7 +10,7 @@ import { normalizeHttpBoardUrl } from "./boardUrl.ts";
 
 /** HTTPとReactの境界を差し替え、取得・キャッシュと画面の初期状態を実行する。 */
 function fixture(fetchText = async () => "BBS_NONAME_NAME=名無しさん") {
-  const api = loadTypeScriptModule(
+  const api = loadProjectModule(
     new URL("./fetchBoardDefaultName.ts", import.meta.url),
     {
       "@/functions/board/boardDisplay": { getBoardUrlKey },
@@ -99,4 +101,23 @@ test("多数の板を開いても保持する名無し名は64板まで", async 
   assert.equal(open("https://example.test/0/").boardDefaultName, undefined);
   assert.equal(open("https://example.test/1/").boardDefaultName, "名無しさん");
   assert.equal(open("https://example.test/64/").boardDefaultName, "名無しさん");
+});
+
+test("同じ板への遅い応答は新しく確定した名無し名や設定なしを上書きしない", async () => {
+  for (const name of ["新しい名無し", null]) {
+    let resolveOld;
+    const { api } = fixture(() =>
+      resolveOld
+        ? Promise.resolve(name ? `BBS_NONAME_NAME=${name}` : "BBS_TITLE=板")
+        : new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+    );
+    const board = "https://example.test/board/";
+    const old = api.fetchBoardDefaultName(board);
+    await api.fetchBoardDefaultName(board);
+    resolveOld("BBS_NONAME_NAME=古い名無し");
+    assert.equal(await old, "古い名無し");
+    assert.equal(api.getCachedBoardDefaultName(board), name);
+  }
 });

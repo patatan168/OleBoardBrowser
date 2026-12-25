@@ -239,9 +239,12 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
   const readActivityScrollbarMetrics = useCallback(() => listRef.current?.getScrollbarMetrics(), [listRef]);
 
   /** 同じフレームで重複する一覧通知を、カスタムスクロールバーの1回の計算へまとめる。 */
-  const updateActivityScrollbarMetrics = useCallback(() => {
-    activityScrollbarRef.current?.updateResponseMetrics(readActivityScrollbarMetrics);
-  }, [activityScrollbarRef, readActivityScrollbarMetrics]);
+  const updateActivityScrollbarMetrics = useCallback(
+    (fromScroll = false) => {
+      activityScrollbarRef.current?.updateResponseMetrics(readActivityScrollbarMetrics, fromScroll);
+    },
+    [activityScrollbarRef, readActivityScrollbarMetrics],
+  );
 
   /** ユーザーの別操作を優先し、初期末尾追従を現在位置で終了する。 */
   const interruptInitialEndRestoreAtCurrentPosition = useCallback(() => {

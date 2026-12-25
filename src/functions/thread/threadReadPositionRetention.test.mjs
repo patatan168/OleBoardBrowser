@@ -1,9 +1,7 @@
 /** 多数の閲覧位置更新後に、不要なURL管理情報が残らないことを検証する。 */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
-import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
-import { findResponseRestoreIndex } from "./responsePosition.ts";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 
 const position = {
   responseNumber: 1,
@@ -25,11 +23,9 @@ function fixture(storage = {}) {
       maps.push(this);
     }
   }
-  const module = loadTypeScriptModule(
+  const module = loadProjectModule(
     new URL("./threadReadPosition.ts", import.meta.url),
     {
-      "../common/serialTaskQueue.ts": { createSerialTaskQueue },
-      "./responsePosition.ts": { findResponseRestoreIndex },
       "@react-native-async-storage/async-storage": {
         __esModule: true,
         default: {

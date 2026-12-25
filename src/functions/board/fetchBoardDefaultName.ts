@@ -1,29 +1,28 @@
 /** 板の名無し名を取得し、スレッド再表示時のヘッダーを確定済みの状態から描画できるよう保持する。 */
+
 import { getBoardUrlKey } from "@/functions/board/boardDisplay";
 import { parseBoardSettingValue } from "@/functions/board/boardSetting";
 import { normalizeHttpBoardUrl } from "@/functions/board/boardUrl";
 import { getShitarabaBoardLocation, getShitarabaSettingUrl } from "@/functions/board/shitaraba";
 import { decodeHtmlEntities } from "@/functions/common/decodeHtmlEntities";
 import { fetchText } from "@/functions/common/fetchText";
+import { setRecentEntry } from "../common/setRecentEntry.ts";
 
 const BOARD_DEFAULT_NAME_CACHE_LIMIT = 64;
-const boardDefaultNameCache = new Map<string, string | null>();
+const boardDefaultNameCache = new Map<string, { name: string | null; request: number }>();
+let requestSequence = 0;
 
 /** 取得済みの名無し名を同期参照する。設定なしはnull、未取得はundefinedで区別する。 */
 export function getCachedBoardDefaultName(boardUrl: string): string | null | undefined {
-  return boardDefaultNameCache.get(getBoardUrlKey(normalizeHttpBoardUrl(boardUrl)));
+  return boardDefaultNameCache.get(getBoardUrlKey(normalizeHttpBoardUrl(boardUrl)))?.name;
 }
 
 /** 成功した取得結果だけを直近64板分保持し、通信失敗で確定値を失わないようにする。 */
-function rememberBoardDefaultName(boardUrl: string, value: string | null): void {
-  const key = getBoardUrlKey(normalizeHttpBoardUrl(boardUrl));
-  boardDefaultNameCache.delete(key);
-  boardDefaultNameCache.set(key, value);
-  while (boardDefaultNameCache.size > BOARD_DEFAULT_NAME_CACHE_LIMIT) {
-    const oldestKey = boardDefaultNameCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    boardDefaultNameCache.delete(oldestKey);
-  }
+function rememberBoardDefaultName(key: string, name: string | null, request: number): void {
+  // 先に開始した取得が後から完了しても、より新しい成功結果を上書きしない。
+  const cached = boardDefaultNameCache.get(key);
+  if (cached && cached.request > request) return;
+  setRecentEntry(boardDefaultNameCache, key, { name, request }, BOARD_DEFAULT_NAME_CACHE_LIMIT);
 }
 
 /**
@@ -35,6 +34,7 @@ function rememberBoardDefaultName(boardUrl: string, value: string | null): void 
  * @throws URL不正、通信失敗、HTTPエラーが発生した場合。
  */
 export async function fetchBoardDefaultName(boardUrl: string, signal?: AbortSignal): Promise<string | null> {
+  const request = ++requestSequence;
   const normalizedBoardUrl = normalizeHttpBoardUrl(boardUrl);
   const shitarabaLocation = getShitarabaBoardLocation(normalizedBoardUrl);
   const directoryUrl = new URL(shitarabaLocation?.boardUrl ?? normalizedBoardUrl);
@@ -56,6 +56,6 @@ export async function fetchBoardDefaultName(boardUrl: string, signal?: AbortSign
   }
   const value = parseBoardSettingValue(settingText, "BBS_NONAME_NAME");
   const defaultName = value ? decodeHtmlEntities(value.replace(/<[^>]*>/g, "")).trim() || null : null;
-  if (!signal?.aborted) rememberBoardDefaultName(normalizedBoardUrl, defaultName);
+  if (!signal?.aborted) rememberBoardDefaultName(getBoardUrlKey(normalizedBoardUrl), defaultName, request);
   return defaultName;
 }

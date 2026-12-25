@@ -265,6 +265,7 @@ const ThreadVirtualizedListInner = <T,>(
     contentReadyCacheKeysRef,
     loadedRef: initialLoadNotifiedRef,
     setRequiredRange: setInitialRequiredRange,
+    scheduleReadiness: scheduleInitialReadiness,
     transitionsReady: initialPositionTransitionsReady,
     transitionsReadyRef: initialPositionTransitionsReadyRef,
   } = useThreadInitialLoad(initialDataReady, onLoad);
@@ -1650,6 +1651,7 @@ const ThreadVirtualizedListInner = <T,>(
       if (layoutCommitFrameRef.current !== null) return;
       layoutCommitFrameRef.current = requestAnimationFrame(() => {
         layoutCommitFrameRef.current = null;
+        scheduleInitialReadiness();
         const boundaryLayouts = [...pendingBoundaryLayoutsRef.current.entries()];
         pendingBoundaryLayoutsRef.current.clear();
         const refreshOffsetBefore = getRefreshViewportOffset();
@@ -1738,6 +1740,7 @@ const ThreadVirtualizedListInner = <T,>(
       isContentEndNavigationActive,
       onContentSizeChange,
       onResponseContentSizeChange,
+      scheduleInitialReadiness,
       scheduleVisualCorrectionDebt,
       updateVisibleRange,
       updateResponseEndNavigationLayout,
@@ -1793,6 +1796,7 @@ const ThreadVirtualizedListInner = <T,>(
           ? pendingAnchorIndex
           : currentModel.indexAtOffset(getLogicalOffset() + 1);
       const delta = currentModel.update(currentIndex, measuredHeight);
+      if (!wasLayoutObserved) scheduleInitialReadiness();
       if (contentReadyCacheKeysRef.current.has(measuredCacheKey)) onItemLayoutMeasured?.(currentIndex);
       if (traceEnabled) {
         traceThreadLayout("item-layout", {
@@ -1843,6 +1847,7 @@ const ThreadVirtualizedListInner = <T,>(
       invalidateResponseEndGeometry,
       isContentEndNavigationActive,
       onItemLayoutMeasured,
+      scheduleInitialReadiness,
       scheduleMeasuredLayoutCommit,
       scheduleVisualCorrectionDebt,
       updateResponseEndNavigationLayout,
@@ -1857,6 +1862,7 @@ const ThreadVirtualizedListInner = <T,>(
   const handleItemContentReady = useCallback(
     (itemKey: string, contentKey: string) => {
       contentReadyCacheKeysRef.current.add(contentKey);
+      scheduleInitialReadiness();
       const currentModel = modelRef.current;
       const currentIndex = currentModel.indexForItemKey(itemKey);
       if (
@@ -1867,7 +1873,7 @@ const ThreadVirtualizedListInner = <T,>(
         onItemLayoutMeasured?.(currentIndex);
       }
     },
-    [contentReadyCacheKeysRef, onItemLayoutMeasured],
+    [contentReadyCacheKeysRef, onItemLayoutMeasured, scheduleInitialReadiness],
   );
 
   /**
@@ -2010,6 +2016,10 @@ const ThreadVirtualizedListInner = <T,>(
       });
       invalidateResponseEndGeometry();
     }
+    if (modelChanged && contentReadyCacheKeysRef.current.size > 0) {
+      // 子のlayout effectで届いた新しい通知も含め、現在の表示条件に合うキーだけを引き継ぐ。
+      contentReadyCacheKeysRef.current = model.retainReadyKeys(contentReadyCacheKeysRef.current);
+    }
     modelRef.current = model;
     if (currentReadBoundary !== measuredReadBoundaryRef.current) measuredReadBoundaryRef.current = undefined;
     readBoundaryAnchorRef.current = currentReadBoundary;
@@ -2071,6 +2081,7 @@ const ThreadVirtualizedListInner = <T,>(
     anchorRequest,
     cancelEndpointJumpRender,
     checkAnchorSettlement,
+    contentReadyCacheKeysRef,
     dispatchResponseEndEvent,
     getLogicalOffset,
     getResponseEndState,

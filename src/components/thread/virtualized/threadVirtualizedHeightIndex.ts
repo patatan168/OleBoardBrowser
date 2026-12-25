@@ -1,5 +1,7 @@
 /** レスごとの推定高と実測高を保持し、一覧内の位置と項目インデックスの相互変換に使う。 */
+
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
+import { setRecentEntry } from "@/functions/common/setRecentEntry";
 import { getOrCreateLayoutEstimate } from "@/functions/thread/layoutEstimateCache";
 import {
   getMountLayoutMinimumHeight,
@@ -21,13 +23,7 @@ registerRuntimeMemoryCleanup("thread-virtualized-heights", clearThreadVirtualize
 
 /** 新しく実測した高さから順に残し、スレッドを開き直した場合も初期座標へ反映する。 */
 export function rememberMeasuredHeight(key: string, height: number) {
-  measuredHeightCache.delete(key);
-  measuredHeightCache.set(key, height);
-  while (measuredHeightCache.size > LAYOUT_CACHE_LIMIT) {
-    const oldestKey = measuredHeightCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    measuredHeightCache.delete(oldestKey);
-  }
+  setRecentEntry(measuredHeightCache, key, height, LAYOUT_CACHE_LIMIT);
 }
 
 /** 可変高レスの累積高を対数時間で検索・更新するFenwick木。 */
@@ -159,6 +155,15 @@ export class HeightIndex<T> {
 
   getCacheKey(index: number) {
     return this.cacheKeys[index];
+  }
+
+  /** 一覧の入れ替え時に、削除されたレスや旧レイアウトの本文準備済みキーを解放する。 */
+  retainReadyKeys(previous: ReadonlySet<string>) {
+    const retained = new Set<string>();
+    for (const key of this.cacheKeys) {
+      if (previous.has(key)) retained.add(key);
+    }
+    return retained;
   }
 
   indexForItemKey(key: string) {

@@ -1,6 +1,7 @@
 /** 本文・メディアの派生キャッシュを保持し、解析条件の変更時だけ再生成する。 */
 
 import type { ResponseBodyToken } from "@/functions/thread/responseBodyTokens";
+import { setRecentEntry } from "../../functions/common/setRecentEntry.ts";
 import type { MediaLink } from "../../functions/media/mediaUrl.ts";
 import { getConfiguredThreadMemoryCacheLimit } from "../../functions/thread/threadMemoryCacheBudget.ts";
 import type { BodyTokenCache, MediaLinkCache, ResponseDisplay } from "./responseContentTypes";
@@ -58,36 +59,18 @@ export function clearThreadPresentationLazyCaches(): void {
 /** 直近スレッドの遅延生成済み本文モデルを返し、再表示時の再計算を省く。 */
 export function getThreadPresentationLazyCache(threadUrl: string): ThreadPresentationLazyCache {
   const cached = lazyCacheByUrl.get(threadUrl);
-  if (cached) {
-    lazyCacheByUrl.delete(threadUrl);
-    lazyCacheByUrl.set(threadUrl, cached);
-    return cached;
-  }
-  const created: ThreadPresentationLazyCache = {
+  const entry: ThreadPresentationLazyCache = cached ?? {
     bodyTokens: { knownBoardUrls: null, knownWacchois: null, entries: new Map() },
     mediaLinks: new Map(),
     responseDisplays: new Map(),
     responseRenderModels: new Map(),
   };
-  lazyCacheByUrl.set(threadUrl, created);
-  while (lazyCacheByUrl.size > getConfiguredThreadMemoryCacheLimit()) {
-    const oldestUrl = lazyCacheByUrl.keys().next().value;
-    if (oldestUrl === undefined) break;
-    lazyCacheByUrl.delete(oldestUrl);
-  }
-  return created;
+  return setRecentEntry(lazyCacheByUrl, threadUrl, entry, getConfiguredThreadMemoryCacheLimit());
 }
 
 /** 使用したレスをLRU末尾へ移し、スレッドごとの保持件数を制限する。 */
 export function rememberThreadLazyCacheEntry<T>(cache: Map<string, T>, key: string, value: T): T {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > THREAD_LAZY_CACHE_ENTRY_LIMIT) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    cache.delete(oldestKey);
-  }
-  return value;
+  return setRecentEntry(cache, key, value, THREAD_LAZY_CACHE_ENTRY_LIMIT);
 }
 
 /** 文字列集合が別オブジェクトでも、内容が同じなら再利用可能と判定する。 */

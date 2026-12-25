@@ -23,6 +23,7 @@ for (const index of [2, 5, 8]) {
       Platform: { OS: "android" },
       PixelRatio: { roundToNearestPixel: (x) => x },
       contentReadyCacheKeysRef: { current: { has: () => true } },
+      scheduleInitialReadiness() {},
       rememberMeasuredHeight: noop,
       modelRef: {
         current: {

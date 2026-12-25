@@ -530,3 +530,33 @@ test("途中位置とnative補正がないときは実測commitで静止待ち�
     assert.equal(f.pendingFrames, 1);
   }
 });
+
+test("初回準備が長引く間は監視を止め、遅れた通知から一度だけ再開する", () => {
+  for (const missing of ["content", "data", "measurement", "correction"]) {
+    const f = listFixture();
+    f.commit(missing !== "data");
+    f.layout.observed = missing !== "measurement";
+    f.layout.correctionPending = missing === "correction";
+    f.load.contentReadyCacheKeysRef.current.add("a");
+    if (missing !== "content") f.load.contentReadyCacheKeysRef.current.add("b");
+    f.schedule();
+    for (let i = 0; i < 100; i++) f.frame();
+    assert.equal(f.notifications, 0);
+    assert.equal(f.pendingFrames, 0);
+    if (missing === "data") f.commit(true);
+    else {
+      f.load.contentReadyCacheKeysRef.current.add("b");
+      f.layout.observed = true;
+      f.layout.correctionPending = false;
+      f.load.scheduleReadiness();
+      f.load.scheduleReadiness();
+    }
+    assert.equal(f.pendingFrames, 1);
+    f.frame();
+    assert.equal(f.notifications, 0);
+    f.frame();
+    assert.equal(f.notifications, 1);
+    f.unmount();
+    assert.equal(f.pendingFrames, 0);
+  }
+});

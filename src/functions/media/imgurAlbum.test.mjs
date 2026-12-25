@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as httpFailure from "./mediaHttpFailure.ts";
 import * as memory from "./mediaPreviewFailureMemory.ts";
@@ -17,7 +18,7 @@ const load = (
   },
   os = "android",
 ) =>
-  loadTypeScriptModule(
+  loadProjectModule(
     new URL("./imgurAlbum.ts", import.meta.url),
     {
       "@/functions/media/mediaHttpFailure": httpFailure,

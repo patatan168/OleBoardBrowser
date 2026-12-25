@@ -24,8 +24,13 @@ function hashUrl(url: string) {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+/** 索引検証と保存時に同じ種類別の接頭辞を使う。 */
+function cacheKeyPrefix(kind: CacheKind) {
+  return `${CACHE_KEY_PREFIX}${kind}:`;
+}
+
 function createCacheKey(kind: CacheKind, url: string) {
-  return `${CACHE_KEY_PREFIX}${kind}:${hashUrl(url)}`;
+  return cacheKeyPrefix(kind) + hashUrl(url);
 }
 
 function isBoardCategories(value: unknown): value is BoardCategory[] {
@@ -77,23 +82,47 @@ async function loadCache<T>(kind: CacheKind, url: string, validate: (value: unkn
   }
 }
 
+/** 破損した索引から別の保存領域を削除しないよう、生成可能なキーだけを認める。 */
+function isCacheIndexEntry(entry: unknown): entry is CacheIndexEntry {
+  if (!entry || typeof entry !== "object") return false;
+  const { key, kind, updatedAt } = entry as Partial<CacheIndexEntry>;
+  if (typeof key !== "string" || (kind !== "boards" && kind !== "threads") || !Number.isFinite(updatedAt)) return false;
+  const prefix = cacheKeyPrefix(kind);
+  return key.startsWith(prefix) && /^[0-9a-f]{8}$/.test(key.slice(prefix.length));
+}
+
+/** 新しい順の索引を読み込み、同じキーが保持と削除の両方に入るのを防ぐ。 */
 async function loadIndex() {
   const value = await AsyncStorage.getItem(CACHE_INDEX_KEY);
   if (!value) return [];
   try {
     const parsed = JSON.parse(value) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is CacheIndexEntry =>
-        entry &&
-        typeof entry === "object" &&
-        typeof entry.key === "string" &&
-        (entry.kind === "boards" || entry.kind === "threads") &&
-        typeof entry.updatedAt === "number",
-    );
+    const seen = new Set<string>();
+    return parsed.filter((entry): entry is CacheIndexEntry => {
+      if (!isCacheIndexEntry(entry) || seen.has(entry.key)) return false;
+      seen.add(entry.key);
+      return true;
+    });
   } catch {
     return [];
   }
+}
+
+/** 新しい順に並んだ索引を、種類別の保持対象と削除対象に分ける。 */
+function partitionIndex(entries: CacheIndexEntry[]) {
+  const kept: CacheIndexEntry[] = [];
+  const removed: string[] = [];
+  const remaining: Record<CacheKind, number> = { boards: MAX_BOARD_MENU_CACHES, threads: MAX_THREAD_LIST_CACHES };
+  for (const entry of entries) {
+    if (remaining[entry.kind] > 0) {
+      remaining[entry.kind]--;
+      kept.push(entry);
+    } else {
+      removed.push(entry.key);
+    }
+  }
+  return { kept, removed };
 }
 
 /** 保存件数を種類別に制限し、長期間の利用でもナビゲーションキャッシュを増やし続けない。 */
@@ -101,23 +130,19 @@ async function saveCache<T>(kind: CacheKind, url: string, data: T) {
   return enqueueSave(async () => {
     const updatedAt = Date.now();
     const key = createCacheKey(kind, url);
-    await AsyncStorage.setItem(key, JSON.stringify({ url, updatedAt, data } satisfies NavigationCache<T>));
-
-    const current = (await loadIndex()).filter((entry) => entry.key !== key);
-    const next = [{ key, kind, updatedAt }, ...current];
-    const kept: CacheIndexEntry[] = [];
-    const removed: CacheIndexEntry[] = [];
-    const counts: Record<CacheKind, number> = { boards: 0, threads: 0 };
-    for (const entry of next) {
-      const limit = entry.kind === "boards" ? MAX_BOARD_MENU_CACHES : MAX_THREAD_LIST_CACHES;
-      if (counts[entry.kind] < limit) {
-        counts[entry.kind] += 1;
-        kept.push(entry);
-      } else {
-        removed.push(entry);
-      }
-    }
-    if (removed.length > 0) await AsyncStorage.multiRemove(removed.map((entry) => entry.key));
+    const value = JSON.stringify({ url, updatedAt, data } satisfies NavigationCache<T>);
+    const current = partitionIndex((await loadIndex()).filter((entry) => entry.key !== key));
+    // 前回の削除が失敗し続ける間は、新しい項目を積み増さない。
+    if (current.removed.length) await AsyncStorage.multiRemove(current.removed);
+    const next = [{ key, kind, updatedAt }, ...current.kept];
+    const { kept, removed } = partitionIndex(next);
+    // 削除に失敗しても、次回の保存で再び整理できるよう削除対象を索引に残しておく。
+    await AsyncStorage.multiSet([
+      [key, value],
+      [CACHE_INDEX_KEY, JSON.stringify(next)],
+    ]);
+    if (!removed.length) return;
+    await AsyncStorage.multiRemove(removed);
     await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(kept));
   });
 }

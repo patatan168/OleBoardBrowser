@@ -26,7 +26,7 @@ test("長い区間が未配置なら120ms分に制限し、60ms分進むまで�
   assert.equal(commands.length, 4);
 });
 
-test("位置通知が止まればJSへ譲り、自走を終了するまで再開しない", () => {
+test("位置通知が止まればJSへ譲り、自走を終了すると再試行の待ち時間を解除する", () => {
   const commands = [];
   const driver = createNativeAutoScroll(
     (...args) => commands.push(args),
@@ -79,4 +79,49 @@ test("配置済みならJSの150msの遅れを吸収し、配置が変われば�
   placed = 695;
   assert.equal(advance(232, 640), false);
   assert.deepEqual(commands.at(-1), [8, 0, 0]);
+});
+
+test("ダイアログ後の初回命令が無効でも同じ区間を再送し、通知が戻れば通常周期に戻る", () => {
+  const commands = [];
+  const driver = createNativeAutoScroll(
+    (...args) => commands.push(args),
+    () => 4,
+  );
+  const advance = (time, offset) => driver.advance(120, time, offset, 2000, 10, () => true);
+  assert.equal(advance(0, 110), true);
+  driver.finish();
+  assert.equal(advance(5000, 110), true);
+  assert.equal(advance(5064, 110), true);
+  assert.equal(commands.length, 3);
+  assert.equal(advance(5080, 110), true);
+  assert.deepEqual(commands[3], [4, 120, 128.8]);
+  assert.equal(advance(5096, 110), true);
+  assert.equal(advance(5120, 112), true);
+  assert.equal(advance(5160, 116), true);
+  assert.equal(commands.length, 4);
+  assert.equal(advance(5180, 119), true);
+  assert.deepEqual(commands[4], [4, 120, 137.8]);
+});
+
+test("再送しても停止したらJSで進み、配置済みの現在位置から再試行する。連続失敗時は間隔を延ばす", () => {
+  const commands = [];
+  const driver = createNativeAutoScroll(
+    (...args) => commands.push(args),
+    () => 7,
+  );
+  const advance = (time, offset, ready = true) => driver.advance(600, time, offset, 8000, 0, () => ready);
+  for (const time of [0, 80, 160, 240]) assert.equal(advance(time, 0), true);
+  assert.equal(advance(250, 0), false);
+  driver.stop();
+  assert.equal(advance(1249, 590), false);
+  assert.equal(advance(1250, 600, false), false);
+  assert.equal(advance(1266, 610), true);
+  assert.deepEqual(commands.at(-1), [7, 600, 754]);
+  assert.equal(advance(1516, 610), false);
+  assert.equal(advance(2516, 1210), false);
+  assert.equal(advance(3516, 1810), true);
+  assert.equal(advance(3532, 1820), true);
+  assert.equal(advance(3782, 1820), false);
+  assert.equal(advance(4782, 2420), true);
+  assert.deepEqual(commands.at(-1), [7, 600, 2564]);
 });

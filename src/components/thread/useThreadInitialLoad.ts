@@ -13,6 +13,7 @@ type InitialLayout = {
 };
 
 type ReadLayout = (range: VirtualizedRenderRange) => InitialLayout;
+const INITIAL_POLL_MS = 500;
 const supportsCommittedStart = Platform.OS === "android" && supportsNativeScrollCorrection;
 
 /** 可視レスの準備を待って初回表示を通知し、その2フレーム後にセルの位置補間を許可する。 */
@@ -22,6 +23,7 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
   const requiredRef = useRef({ range: { start: 0, end: -1 }, keys: new Set<string>() });
   const inputRef = useRef({ initialDataReady, onLoad });
   const readLayoutRef = useRef<ReadLayout | null>(null);
+  const firstFrameAtRef = useRef<number | null>(null);
   const readyFrameRef = useRef<number | null>(null);
   const transitionFrameRef = useRef<number | null>(null);
   const transitionsReadyRef = useRef(false);
@@ -88,18 +90,21 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     if (!readLayout || loadedRef.current || readyFrameRef.current !== null) return;
     let observedRevision = readLayout(requiredRef.current.range).revision;
     let stableFrames = 0;
-    let startedAt: number | null = null;
+
     const check = (timestamp: number) => {
       readyFrameRef.current = null;
       if (loadedRef.current) return;
-      startedAt ??= timestamp;
+      firstFrameAtRef.current ??= timestamp;
+      const elapsed = timestamp - firstFrameAtRef.current;
       const { range } = requiredRef.current;
       const layout = readLayout(range);
       const remountFloorMayBeActive =
-        Platform.OS === "android" &&
-        !supportsNativeScrollCorrection &&
-        timestamp - startedAt < REMOUNT_LAYOUT_STABILIZATION_MS;
-      const stable = !remountFloorMayBeActive && layout.revision === observedRevision && isReady(layout);
+        Platform.OS === "android" && !supportsNativeScrollCorrection && elapsed < REMOUNT_LAYOUT_STABILIZATION_MS;
+      // 本文や実測の通知が遅れたら、以降は通知やcommitを起点に静止確認を再開する。
+      // 未準備のまま時間だけで初回マスクを解除しない。
+      const ready = isReady(layout);
+      if (!ready && elapsed >= INITIAL_POLL_MS) return;
+      const stable = !remountFloorMayBeActive && layout.revision === observedRevision && ready;
       observedRevision = layout.revision;
       stableFrames = stable ? stableFrames + 1 : 0;
       // 先頭固定のAndroidでは、可視範囲が実測済みで前フレームから配置が変わらなければ表示できる。
@@ -113,6 +118,11 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     readyFrameRef.current = requestAnimationFrame(check);
   }, [finish, isReady]);
 
+  // 入力データの確定や表示範囲の変更だけで待機条件が揃うこともある。
+  useLayoutEffect(() => {
+    scheduleReadiness();
+  });
+
   /** 初回の位置をScrollViewへ指示した後に、表示完了の監視を開始する。 */
   const begin = useCallback(
     (readLayout: ReadLayout) => {
@@ -125,14 +135,14 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
   useLayoutEffect(() => {
     // 開発時にeffectだけ再作成された場合も、開始済みの監視を継続する。
     if (loadedRef.current) scheduleTransitions();
-    else scheduleReadiness();
+
     return () => {
       if (readyFrameRef.current !== null) cancelAnimationFrame(readyFrameRef.current);
       if (transitionFrameRef.current !== null) cancelAnimationFrame(transitionFrameRef.current);
       readyFrameRef.current = null;
       transitionFrameRef.current = null;
     };
-  }, [scheduleReadiness, scheduleTransitions]);
+  }, [scheduleTransitions]);
 
   return {
     begin,
@@ -140,6 +150,7 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     contentReadyCacheKeysRef,
     loadedRef,
     setRequiredRange,
+    scheduleReadiness,
     transitionsReady,
     transitionsReadyRef,
   };

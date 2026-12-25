@@ -1,10 +1,12 @@
 /** 画像・動画の容量設定と一括削除が、既存の再生を壊さず共通処理から呼ばれることを確認する。 */
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
 import { createSharedInitialization } from "../common/sharedInitialization.ts";
+import { createMediaPreviewCacheState } from "./mediaPreviewCacheState.ts";
 
 const policy = JSON.parse(readFileSync(new URL("../../constants/mediaCachePolicy.json", import.meta.url), "utf8"));
 const defaults = Object.fromEntries(Object.entries(policy.caches).map(([key, spec]) => [key, spec.defaultMb]));
@@ -44,9 +46,7 @@ function fixture({
       },
     },
     "react-native": { Platform: { OS: platform } },
-    "@/functions/media/mediaPreviewCacheState": loadTypeScriptModule(
-      new URL("./mediaPreviewCacheState.ts", import.meta.url),
-    ),
+    "@/functions/media/mediaPreviewCacheState": { createMediaPreviewCacheState },
     "@/functions/media/mediaCacheOperations": loadTypeScriptModule(
       new URL("./mediaCacheOperations.ts", import.meta.url),
     ),

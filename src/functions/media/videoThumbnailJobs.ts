@@ -6,8 +6,9 @@ import { hasMediaPreviewFailure, rememberMediaPreviewFailure } from "@/functions
 import { readVideoThumbnailDiskCache } from "@/functions/media/videoThumbnailDiskCache";
 import { generateVideoThumbnail, type VideoSourceWait } from "@/functions/media/videoThumbnailFrame";
 import {
+  beginVideoThumbnailGeneration,
+  finishVideoThumbnailGeneration,
   getVideoThumbnailCacheKey,
-  getVideoThumbnailMemoryGeneration,
   hasVideoThumbnailMemoryCache,
   isVideoThumbnailMemoryGenerationCurrent,
   persistVideoThumbnail,
@@ -17,7 +18,7 @@ import {
 let androidThumbnailQueue: Promise<void> = Promise.resolve();
 type VideoThumbnailJob = VideoSourceWait & {
   consumers: number;
-  generation: ReturnType<typeof getVideoThumbnailMemoryGeneration>;
+  generation: ReturnType<typeof beginVideoThumbnailGeneration>;
   promise: Promise<void>;
 };
 const videoThumbnailJobs = new Map<string, VideoThumbnailJob>();
@@ -44,7 +45,7 @@ export function subscribeVideoThumbnail(url: string) {
 
   // 再取得で無効になった世代の応答待ちは、新しい取得をブロックさせない。
   existingJob?.cancelWait?.();
-  const generation = getVideoThumbnailMemoryGeneration(cacheKey);
+  const generation = beginVideoThumbnailGeneration(cacheKey);
   const job: VideoThumbnailJob = { consumers: 0, generation, promise: Promise.resolve() };
   const startedAt = performance.now();
   const canGenerate = () => job.consumers > 0 && isVideoThumbnailMemoryGenerationCurrent(cacheKey, generation);
@@ -89,6 +90,7 @@ export function subscribeVideoThumbnail(url: string) {
     if (canGenerate()) await enqueueAndroidThumbnail(generate);
   };
   job.promise = load().finally(() => {
+    finishVideoThumbnailGeneration(cacheKey, generation);
     if (videoThumbnailJobs.get(cacheKey) === job) videoThumbnailJobs.delete(cacheKey);
   });
   videoThumbnailJobs.set(cacheKey, job);

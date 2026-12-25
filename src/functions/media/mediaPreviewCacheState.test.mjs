@@ -1,9 +1,7 @@
 /** 修復候補の確定、保存対象、非同期処理の順序とキャッシュ解放の境界を確認する。 */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
-
-const { createMediaPreviewCacheState } = loadTypeScriptModule(new URL("./mediaPreviewCacheState.ts", import.meta.url));
+import { createMediaPreviewCacheState } from "./mediaPreviewCacheState.ts";
 
 test("表示に成功した修復だけを永続化し、別画像の未確定候補を保存しない", () => {
   const state = createMediaPreviewCacheState();
@@ -75,4 +73,23 @@ test("保存済み対応表の不正値と件数超過を取り除く", () => {
     ["b", "b-fixed"],
     ["c", "c-fixed"],
   ]);
+});
+
+test("未確定候補は更新順で上限まで残し、除外後は確定済みの画像へ戻る", () => {
+  const state = createMediaPreviewCacheState({ repairLimit: 2 });
+  const stage = (key, value) => {
+    const token = state.beginRepair(key);
+    state.stageRepair(token, value);
+    state.finishRepair(token);
+  };
+  stage("a", "saved");
+  state.confirmImage("a");
+  stage("b", "old");
+  stage("a", "pending");
+  stage("b", "latest");
+  stage("c", "new");
+  assert.equal(state.getEffectiveKey("a"), "saved");
+  assert.equal(state.getEffectiveKey("b"), "latest");
+  assert.equal(state.getEffectiveKey("c"), "new");
+  assert.deepEqual(JSON.parse(state.serializeMappings()), [["a", "saved"]]);
 });

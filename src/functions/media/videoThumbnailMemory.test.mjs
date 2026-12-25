@@ -26,7 +26,9 @@ function fixture(disk = {}) {
       },
     };
     images.push(image);
-    assert.equal(memory.rememberVideoThumbnail(key, image, memory.getVideoThumbnailMemoryGeneration(key)), true);
+    const generation = memory.beginVideoThumbnailGeneration(key);
+    assert.equal(memory.rememberVideoThumbnail(key, image, generation), true);
+    memory.finishVideoThumbnailGeneration(key, generation);
     return image;
   };
   return { memory, images, remember };
@@ -83,8 +85,8 @@ test("同じURLの置換は使用中の旧画像を利用終了まで残し、�
 });
 test("明示削除前の生成結果を再登録せず、URLごとの無効化は別動画へ波及しない", () => {
   const { memory } = fixture();
-  const a = memory.getVideoThumbnailMemoryGeneration("https://example.invalid/a.mp4");
-  const b = memory.getVideoThumbnailMemoryGeneration("https://example.invalid/b.mp4");
+  const a = memory.beginVideoThumbnailGeneration("https://example.invalid/a.mp4");
+  const b = memory.beginVideoThumbnailGeneration("https://example.invalid/b.mp4");
   memory.invalidateVideoThumbnail("https://example.invalid/a.mp4?ole_preview_reload=1");
   const image = { release() {} };
   assert.equal(memory.rememberVideoThumbnail("https://example.invalid/a.mp4", image, a), false);
@@ -112,3 +114,16 @@ for (const fail of [false, true]) {
     assert.equal(image.releases, 1);
   });
 }
+
+test("無効化前の生成が遅れて終了しても次の生成を失効させず、終了後は再利用しない", () => {
+  const { memory } = fixture();
+  const key = "https://example.invalid/video.mp4";
+  const old = memory.beginVideoThumbnailGeneration(key);
+  memory.invalidateVideoThumbnail(key);
+  assert.equal(memory.isVideoThumbnailMemoryGenerationCurrent(key, old), false);
+  const next = memory.beginVideoThumbnailGeneration(key);
+  memory.finishVideoThumbnailGeneration(key, old);
+  assert.equal(memory.isVideoThumbnailMemoryGenerationCurrent(key, next), true);
+  memory.finishVideoThumbnailGeneration(key, next);
+  assert.equal(memory.isVideoThumbnailMemoryGenerationCurrent(key, next), false);
+});

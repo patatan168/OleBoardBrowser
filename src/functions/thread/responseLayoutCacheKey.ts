@@ -1,6 +1,7 @@
 import type { NgMatch } from "@/functions/ng/ngRules";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
 import type { ResponseIdentityIndex, ResponseIdentityOccurrence } from "@/functions/thread/responseIdentity";
+import { setRecentEntry } from "../common/setRecentEntry.ts";
 
 const RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT = 4;
 const RESPONSE_LAYOUT_ITEM_CACHE_LIMIT = 12_000;
@@ -157,12 +158,7 @@ function getContextCache(contextKey: string): ResponseLayoutContextCache {
   const cached = responseLayoutKeyCache.get(contextKey);
   if (cached) return cached;
   const created: ResponseLayoutContextCache = { entries: new Map() };
-  responseLayoutKeyCache.set(contextKey, created);
-  while (responseLayoutKeyCache.size > RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT) {
-    const oldestContextKey = responseLayoutKeyCache.keys().next().value;
-    if (oldestContextKey === undefined) break;
-    responseLayoutKeyCache.delete(oldestContextKey);
-  }
+  setRecentEntry(responseLayoutKeyCache, contextKey, created, RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT);
   return created;
 }
 

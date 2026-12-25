@@ -66,9 +66,11 @@ export function NumericStepper({
 
   useEffect(
     () => () => {
-      const shouldCommit = saveTimerRef.current !== null || longPressRef.current;
-      if (repeatTimerRef.current) clearInterval(repeatTimerRef.current);
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      const shouldCommit = saveTimerRef.current !== null || repeatTimerRef.current !== null;
+      if (repeatTimerRef.current !== null) clearInterval(repeatTimerRef.current);
+      if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
+      repeatTimerRef.current = null;
+      saveTimerRef.current = null;
       if (shouldCommit) onCommitRef.current(currentValueRef.current);
     },
     [],
@@ -85,7 +87,7 @@ export function NumericStepper({
 
   /** 連打を1回の保存へまとめるため、最終値の保存を少し遅延する。 */
   const scheduleCommit = (nextValue: number) => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
       onCommitRef.current(nextValue);
@@ -103,9 +105,10 @@ export function NumericStepper({
 
   /** 長押し開始後、離すまで一定間隔で値を変更する。 */
   const handleLongPress = (direction: -1 | 1) => {
+    if (repeatTimerRef.current !== null) return;
     longPressRef.current = true;
     setLongPressActive(true);
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
@@ -115,15 +118,13 @@ export function NumericStepper({
 
   /** 長押しを終了し、連続変更した最終値だけを保存する。 */
   const handlePressOut = () => {
-    if (repeatTimerRef.current) {
-      clearInterval(repeatTimerRef.current);
-      repeatTimerRef.current = null;
-    }
-    if (!longPressRef.current) return;
+    if (repeatTimerRef.current === null) return;
+    clearInterval(repeatTimerRef.current);
+    repeatTimerRef.current = null;
     onCommitRef.current(currentValueRef.current);
     setLongPressActive(false);
     setTimeout(() => {
-      longPressRef.current = false;
+      if (repeatTimerRef.current === null) longPressRef.current = false;
     }, 0);
   };
 

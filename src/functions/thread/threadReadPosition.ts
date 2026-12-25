@@ -1,7 +1,8 @@
 /** 既読位置の永続化と、表示条件に合わせた復帰位置の決定を行う。 */
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
+import { setRecentEntry } from "../common/setRecentEntry.ts";
 import { findResponseRestoreIndex } from "./responsePosition.ts";
 
 const STORAGE_KEY_PREFIX = "thread-read-position-v2:";
@@ -36,13 +37,7 @@ export type ThreadReadRestoreTarget = {
 
 /** 直近の閲覧位置をLRU順で保持し、再表示時のネイティブストレージ待ちを避ける。 */
 function rememberThreadReadPosition(threadUrl: string, entry: CachedReadPosition) {
-  readPositionMemoryCache.delete(threadUrl);
-  readPositionMemoryCache.set(threadUrl, entry);
-  while (readPositionMemoryCache.size > READ_POSITION_MEMORY_CACHE_LIMIT) {
-    const oldestUrl = readPositionMemoryCache.keys().next().value;
-    if (oldestUrl === undefined) break;
-    readPositionMemoryCache.delete(oldestUrl);
-  }
+  setRecentEntry(readPositionMemoryCache, threadUrl, entry, READ_POSITION_MEMORY_CACHE_LIMIT);
   return entry.position;
 }
 

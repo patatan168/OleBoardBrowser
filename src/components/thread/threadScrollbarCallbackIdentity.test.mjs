@@ -180,6 +180,10 @@ function fixture() {
     flushPendingMetrics() {},
     ANDROID_DRAG_SETTLE_DURATION: 160,
     SCROLLBAR_LIST_DISPATCH_INTERVAL_MS: 16,
+    THUMB_CATCH_UP_MS: Number(initializers.get("THUMB_CATCH_UP_MS")),
+    THUMB_AFTER_SCROLL_MS: Number(initializers.get("THUMB_AFTER_SCROLL_MS")),
+    scrolledSinceDispatchRef: { current: false },
+    pendingMetricsRef: { current: null },
     Platform: { OS: "android" },
     setTimeout: () => 1,
     clearTimeout() {},
@@ -216,6 +220,7 @@ function fixture() {
       });
       const handlers = {};
       for (const name of [
+        "scheduleMetricsUpdate",
         "acknowledgeNativeThumbPosition",
         "dispatchPendingScrollIndex",
         "scheduleScrollIndex",
@@ -405,4 +410,83 @@ test("実つまみの離指は保留中のプレビューを破棄し、最終�
   dispatchPendingScrollIndex();
   assert.deepEqual(preview, [400]);
   assert.deepEqual(finished, [725]);
+});
+
+test("Androidの実つまみは配信が遅れたら即時に最新位置を読み、通常の入力はまとめる", () => {
+  const f = fixture();
+  let now = 64;
+  let top = 300;
+  const sample = { tag: 42, generation: 1 };
+  const ownedThumbSampleRef = { current: sample };
+  const calls = [];
+  const timers = [];
+  const { scheduleScrollIndex } = f.render({
+    ownedThumbSampleRef,
+    ownedThumbModule: { takeOwnedThumbTop: () => top },
+    performance: { now: () => now },
+    setTimeout(callback, delay) {
+      timers.push({ callback, delay });
+      return timers.length;
+    },
+    onScrollToIndex: (index) => calls.push(index),
+    onDragEnd() {},
+  });
+  scheduleScrollIndex(200);
+  assert.deepEqual(calls, [300]);
+  assert.equal(timers.length, 0);
+  now = 68;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(350);
+  now = 72;
+  scheduleScrollIndex(400);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 12);
+  assert.deepEqual(calls, [300]);
+  top = 450;
+  now = 80;
+  timers[0].callback();
+  assert.deepEqual(calls, [300, 450]);
+  now = 110;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(500);
+  assert.equal(timers[1].delay, 0);
+  assert.deepEqual(calls, [300, 450]);
+});
+
+test("実つまみは一覧のスクロール通知後だけ次の配信を早め、同じ通知を再利用しない", () => {
+  const f = fixture();
+  let now = 100;
+  const sample = { tag: 4, generation: 1 };
+  const ownedThumbSampleRef = { current: sample };
+  const calls = [];
+  const timers = [];
+  const { scheduleScrollIndex, scheduleMetricsUpdate } = f.render({
+    ownedThumbSampleRef,
+    ownedThumbModule: { takeOwnedThumbTop: () => now },
+    performance: { now: () => now },
+    setTimeout(callback) {
+      timers.push(callback);
+      return timers.length;
+    },
+    onScrollToIndex: (index) => calls.push(index),
+    onDragEnd() {},
+  });
+  const read = () => assert.fail("ドラッグ中に寸法の再計算はしない");
+  scheduleScrollIndex(100);
+  scheduleMetricsUpdate(read);
+  now = 132;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(132);
+  assert.deepEqual(calls, [100]);
+  timers.shift()();
+  scheduleMetricsUpdate(read, true);
+  now = 164;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(164);
+  assert.deepEqual(calls, [100, 132, 164]);
+  assert.equal(timers.length, 0);
+  now = 196;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(196);
+  assert.equal(timers.length, 1);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import {
   clearMediaPreviewFailures,
   forgetMediaPreviewFailure,
@@ -31,7 +31,7 @@ test("大量のエラーURLは上限を超えた古い項目から破棄する",
 
 test("Imgurのアルバムと画像は60秒間の再取得を抑え、再表示時に失敗状態を解除する", () => {
   let now = 0;
-  const failures = loadTypeScriptModule(
+  const failures = loadProjectModule(
     new URL("./mediaPreviewFailureMemory.ts", import.meta.url),
     {},
     { URL, Date: { now: () => now } },

@@ -9,13 +9,12 @@ import {
 const VIDEO_THUMBNAIL_MEMORY_CACHE_LIMIT = 24;
 
 type CachedVideoThumbnail = { evicted: boolean; thumbnail: CachedVideoThumbnailImage; viewers: number };
-type VideoThumbnailGeneration = { cache: number; key: number };
+type VideoThumbnailGeneration = symbol;
 export type VideoThumbnailHandle = { release: () => void; thumbnail: CachedVideoThumbnailImage };
 
 const videoThumbnailCache = new Map<string, CachedVideoThumbnail>();
-const videoThumbnailKeyGenerations = new Map<string, number>();
+const activeGenerations = new Map<string, VideoThumbnailGeneration>();
 const pendingVideoThumbnailDiskWrites = new Set<Promise<void>>();
-let videoThumbnailMemoryGeneration = 0;
 
 /** 再取得用クエリを除き、同じ動画を共有するメモリキャッシュキーを作成する。 */
 export function getVideoThumbnailCacheKey(url: string) {
@@ -64,20 +63,21 @@ export function rememberVideoThumbnail(
   return true;
 }
 
-/** 生成開始後のバックグラウンド解放を検出する世代番号を返す。 */
-export function getVideoThumbnailMemoryGeneration(cacheKey: string): VideoThumbnailGeneration {
-  return {
-    cache: videoThumbnailMemoryGeneration,
-    key: videoThumbnailKeyGenerations.get(cacheKey) ?? 0,
-  };
+/** 同じURLの旧処理と区別できる、生成中だけ有効な識別子を発行する。 */
+export function beginVideoThumbnailGeneration(cacheKey: string): VideoThumbnailGeneration {
+  const generation = Symbol();
+  activeGenerations.set(cacheKey, generation);
+  return generation;
 }
 
 /** URLごとの再取得や一括削除をまたいだ生成要求かを判定する。 */
 export function isVideoThumbnailMemoryGenerationCurrent(cacheKey: string, generation: VideoThumbnailGeneration) {
-  return (
-    generation.cache === videoThumbnailMemoryGeneration &&
-    generation.key === (videoThumbnailKeyGenerations.get(cacheKey) ?? 0)
-  );
+  return activeGenerations.get(cacheKey) === generation;
+}
+
+/** 遅れて終了した旧処理から新しい生成を取り消さない。 */
+export function finishVideoThumbnailGeneration(cacheKey: string, generation: VideoThumbnailGeneration) {
+  if (isVideoThumbnailMemoryGenerationCurrent(cacheKey, generation)) activeGenerations.delete(cacheKey);
 }
 
 /** メモリ上の参照を保持したままJPEG保存を開始し、完了後に参照を解放する。 */
@@ -124,7 +124,7 @@ export function acquireVideoThumbnail(cacheKey: string): VideoThumbnailHandle | 
 /** 長押し再取得前に基準URLの古い動画サムネイルをLRUから外す。 */
 export function invalidateVideoThumbnail(url: string) {
   const cacheKey = getVideoThumbnailCacheKey(url);
-  videoThumbnailKeyGenerations.set(cacheKey, (videoThumbnailKeyGenerations.get(cacheKey) ?? 0) + 1);
+  activeGenerations.delete(cacheKey);
   invalidateVideoThumbnailDiskCache(cacheKey);
   const entry = videoThumbnailCache.get(cacheKey);
   if (!entry) return;
@@ -160,7 +160,6 @@ export function releaseVideoThumbnailRuntimeMemory() {
 
 /** 明示的な一括削除時は進行中世代も失効させ、完了後の再挿入を防ぐ。 */
 export function clearVideoThumbnailMemoryCache() {
-  videoThumbnailMemoryGeneration += 1;
-  videoThumbnailKeyGenerations.clear();
+  activeGenerations.clear();
   evictVideoThumbnailMemoryCache();
 }

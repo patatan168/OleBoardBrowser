@@ -4,6 +4,7 @@ import {
   finishThreadResponseHash,
   type ThreadResponseHashState,
 } from "../common/getThreadResponseHash.ts";
+import { setRecentEntry } from "../common/setRecentEntry.ts";
 
 const THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MEMORY_LIMIT = 4;
 /** 永続化と復元に共通の初期行高の件数上限。 */
@@ -34,13 +35,15 @@ export type ThreadLayoutKeyHashAppender = (
   state: Readonly<ThreadResponseHashState>,
 ) => ThreadResponseHashState | null;
 
+/** 比較キーと保存用の識別子で、同じ既読線の接尾辞を取り除く。 */
+function getMarkerSuffix(cacheKey: string) {
+  if (cacheKey.endsWith(MARKER_BEFORE_SUFFIX)) return MARKER_BEFORE_SUFFIX;
+  return cacheKey.endsWith(MARKER_AFTER_SUFFIX) ? MARKER_AFTER_SUFFIX : null;
+}
+
 /** 既読線だけを通常表示へ揃えた厳密比較用キーを返す。 */
 function normalizeLayoutCacheKeyMarker(cacheKey: string) {
-  const markerSuffix = cacheKey.endsWith(MARKER_BEFORE_SUFFIX)
-    ? MARKER_BEFORE_SUFFIX
-    : cacheKey.endsWith(MARKER_AFTER_SUFFIX)
-      ? MARKER_AFTER_SUFFIX
-      : null;
+  const markerSuffix = getMarkerSuffix(cacheKey);
   return markerSuffix ? `${cacheKey.slice(0, -markerSuffix.length)}${NORMAL_MARKER_SUFFIX}` : cacheKey;
 }
 
@@ -89,24 +92,19 @@ export function createThreadLayoutEstimateSnapshotIdentity(
   }
   for (let index = appendedState ? cacheKeys.length : startIndex; index < cacheKeys.length; index += 1) {
     const cacheKey = cacheKeys[index] ?? "";
-    const markerSuffix = cacheKey.endsWith(MARKER_BEFORE_SUFFIX)
-      ? MARKER_BEFORE_SUFFIX
-      : cacheKey.endsWith(MARKER_AFTER_SUFFIX)
-        ? MARKER_AFTER_SUFFIX
-        : null;
+    const markerSuffix = getMarkerSuffix(cacheKey);
     appendThreadResponseHashText(state, cacheKey, markerSuffix ? cacheKey.length - markerSuffix.length : undefined);
     if (markerSuffix) appendThreadResponseHashText(state, NORMAL_MARKER_SUFFIX);
     if (index + 1 < cacheKeys.length) appendThreadResponseHashText(state, "\n");
   }
   const identity = finishThreadResponseHash(state);
   if (threadUrl) {
-    identitySequenceByThreadUrl.delete(threadUrl);
-    identitySequenceByThreadUrl.set(threadUrl, { cacheKeys, identity, state: { ...state } });
-    while (identitySequenceByThreadUrl.size > THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MEMORY_LIMIT) {
-      const oldestUrl = identitySequenceByThreadUrl.keys().next().value;
-      if (oldestUrl === undefined) break;
-      identitySequenceByThreadUrl.delete(oldestUrl);
-    }
+    setRecentEntry(
+      identitySequenceByThreadUrl,
+      threadUrl,
+      { cacheKeys, identity, state: { ...state } },
+      THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MEMORY_LIMIT,
+    );
   }
   return identity;
 }
@@ -135,13 +133,7 @@ export function hasThreadLayoutEstimateSnapshot(threadUrl: string): boolean {
 
 /** 指定スレッドの最新スナップショットをプロセスメモリへ保持する。 */
 export function rememberThreadLayoutEstimateSnapshot(threadUrl: string, snapshot: ThreadLayoutEstimateSnapshot) {
-  snapshotByThreadUrl.delete(threadUrl);
-  snapshotByThreadUrl.set(threadUrl, snapshot);
-  while (snapshotByThreadUrl.size > THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MEMORY_LIMIT) {
-    const oldestUrl = snapshotByThreadUrl.keys().next().value;
-    if (oldestUrl === undefined) break;
-    snapshotByThreadUrl.delete(oldestUrl);
-  }
+  setRecentEntry(snapshotByThreadUrl, threadUrl, snapshot, THREAD_LAYOUT_ESTIMATE_SNAPSHOT_MEMORY_LIMIT);
 }
 
 /**

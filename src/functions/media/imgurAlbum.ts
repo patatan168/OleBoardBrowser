@@ -1,7 +1,9 @@
 /** 公開アルバムの本文メディアを解決し、サムネイルとビューアーで取得結果を共有する。 */
+
 import { Platform } from "react-native";
 import { isManualRetryStatus } from "@/functions/media/mediaHttpFailure";
 import { rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
+import { setRecentEntry } from "../common/setRecentEntry.ts";
 import type { MediaLink } from "./mediaUrl";
 
 const IMGUR_IMAGE_EXTENSION_PATTERN = /\.(?:avif|gif|jpe?g|png|webp)$/i;
@@ -12,13 +14,7 @@ const MAX_PREVIEW_CACHE_ENTRIES = 128;
 
 /** 解決済みアルバムを挿入順で整理し、訪問スレッド数に比例した増加を防ぐ。 */
 function rememberPreview(canonicalAlbumUrl: string, request: Promise<AlbumData>) {
-  previewPromiseCache.delete(canonicalAlbumUrl);
-  previewPromiseCache.set(canonicalAlbumUrl, request);
-  while (previewPromiseCache.size > MAX_PREVIEW_CACHE_ENTRIES) {
-    const oldest = previewPromiseCache.keys().next().value;
-    if (oldest === undefined) break;
-    previewPromiseCache.delete(oldest);
-  }
+  setRecentEntry(previewPromiseCache, canonicalAlbumUrl, request, MAX_PREVIEW_CACHE_ENTRIES);
 }
 
 /** モバイル・www形式を、リダイレクトなしで取得できるImgurアルバムURLへ統一する。 */

@@ -380,6 +380,7 @@ test("モデルの描画準備後に利用者が操作した場合、古い下�
   };
   const committedModelRef = { current: {} };
   const commit = vm.runInNewContext(apply, {
+    contentReadyCacheKeysRef: { current: new Set() },
     committedModelRef,
     committedRetainedItemsResetKeyRef: { current: "normal" },
     modeSwitchPendingRef: { current: false },
