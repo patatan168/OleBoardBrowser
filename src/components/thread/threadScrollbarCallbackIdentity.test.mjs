@@ -61,6 +61,7 @@ test("つまみの寸法計算は、次の描画か離指時に最新の1件だ�
         .outputText,
       context,
     );
+  context.dispatchPendingScrollIndex = () => assert.fail("実つまみの入力はない");
   context.flushPendingMetrics = load("flushPendingMetrics");
   const scheduleMetricsUpdate = load("scheduleMetricsUpdate");
   const read = (contentHeight) => () => {
@@ -220,9 +221,9 @@ function fixture() {
       });
       const handlers = {};
       for (const name of [
-        "scheduleMetricsUpdate",
         "acknowledgeNativeThumbPosition",
         "dispatchPendingScrollIndex",
+        "scheduleMetricsUpdate",
         "scheduleScrollIndex",
         "finishDrag",
         "beginNativeThumbDrag",
@@ -440,16 +441,16 @@ test("Androidの実つまみは配信が遅れたら即時に最新位置を読�
   now = 72;
   scheduleScrollIndex(400);
   assert.equal(timers.length, 1);
-  assert.equal(timers[0].delay, 12);
+  assert.equal(timers[0].delay, 44);
   assert.deepEqual(calls, [300]);
   top = 450;
-  now = 80;
+  now = 112;
   timers[0].callback();
   assert.deepEqual(calls, [300, 450]);
-  now = 110;
+  now = 132;
   ownedThumbSampleRef.current = sample;
   scheduleScrollIndex(500);
-  assert.equal(timers[1].delay, 0);
+  assert.equal(timers[1].delay, 28);
   assert.deepEqual(calls, [300, 450]);
 });
 
@@ -463,6 +464,9 @@ test("実つまみは一覧のスクロール通知後だけ次の配信を早�
   const { scheduleScrollIndex, scheduleMetricsUpdate } = f.render({
     ownedThumbSampleRef,
     ownedThumbModule: { takeOwnedThumbTop: () => now },
+    clearTimeout(id) {
+      timers.splice(id - 1, 1);
+    },
     performance: { now: () => now },
     setTimeout(callback) {
       timers.push(callback);
@@ -474,19 +478,24 @@ test("実つまみは一覧のスクロール通知後だけ次の配信を早�
   const read = () => assert.fail("ドラッグ中に寸法の再計算はしない");
   scheduleScrollIndex(100);
   scheduleMetricsUpdate(read);
-  now = 132;
+  now = 120;
   ownedThumbSampleRef.current = sample;
-  scheduleScrollIndex(132);
+  scheduleScrollIndex(120);
   assert.deepEqual(calls, [100]);
-  timers.shift()();
+  scheduleMetricsUpdate(read);
+  assert.equal(timers.length, 1);
+  now = 122;
   scheduleMetricsUpdate(read, true);
-  now = 164;
-  ownedThumbSampleRef.current = sample;
-  scheduleScrollIndex(164);
-  assert.deepEqual(calls, [100, 132, 164]);
+  assert.deepEqual(calls, [100, 122]);
   assert.equal(timers.length, 0);
-  now = 196;
+  scheduleMetricsUpdate(read, true);
+  now = 140;
   ownedThumbSampleRef.current = sample;
-  scheduleScrollIndex(196);
+  scheduleScrollIndex(140);
+  assert.deepEqual(calls, [100, 122, 140]);
+  assert.equal(timers.length, 0);
+  now = 160;
+  ownedThumbSampleRef.current = sample;
+  scheduleScrollIndex(160);
   assert.equal(timers.length, 1);
 });

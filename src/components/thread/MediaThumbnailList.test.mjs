@@ -62,6 +62,7 @@ function fixture(props, refreshHook, requests = null) {
   Object.assign(dependencies, {
     "@/constants/contrastColors": contrastColors,
     react: {
+      useSyncExternalStore: (_, read) => read(),
       memo: (component) => component,
       useMemo: (fn) => fn(),
       useCallback: (fn) => fn,
@@ -93,6 +94,8 @@ function fixture(props, refreshHook, requests = null) {
     "react-native": {
       ...dependencies["react-native"],
       Platform: { OS: "android" },
+      View: "View",
+      ScrollView: "ScrollView",
       StyleSheet: { create: (styles) => styles },
     },
     "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
@@ -144,6 +147,8 @@ function fixture(props, refreshHook, requests = null) {
   dependencies["./ResponseLongPressSurface"] = { ResponseLongPressSurface };
   const { MediaThumbnailList: renderList } = loadTypeScriptModule(url, dependencies);
   const element = renderList({ settings: { mosaicEnabled: false }, warningCount: 0, ...props });
+  // 親と画像列は別コンポーネントなのでHookの状態を分ける。
+  hooks.length = 0;
   const nodes = [];
   const walk = (node) => {
     if (Array.isArray(node)) return node.forEach(walk);
@@ -163,6 +168,10 @@ function fixture(props, refreshHook, requests = null) {
     videoCacheChecks,
     blankTargets() {
       return nodes.filter((node) => node.type === ResponseLongPressSurface).map((node) => node.type(node.props).props);
+    },
+    cardContainer() {
+      const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
+      return row.type(row.props).props.children.type;
     },
     gestures() {
       const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
@@ -197,6 +206,20 @@ function fixture(props, refreshHook, requests = null) {
     },
   };
 }
+
+test("高速通過でも通常画像は読み込み、同じ列の動画生成とアルバム解決だけを待つ", () => {
+  const video = { ...image("video"), type: "video", previewType: "video" };
+  const f = fixture({ mediaLinks: [image("first"), album, video], deferStartingPreviews: true });
+  assert.deepEqual(
+    f.activePreviews().map((node) => node.props.deferStartingPreview),
+    [false, true, true],
+  );
+  f.render({ deferStartingPreviews: false });
+  assert.deepEqual(
+    f.activePreviews().map((node) => node.props.deferStartingPreview),
+    [false, false, false],
+  );
+});
 
 test("通常画像もアルバムも同じレスの一覧を同じ入口へ渡す", () => {
   const mediaLinks = [image("first"), album, image("last")];
@@ -347,7 +370,11 @@ test("失敗画像の長押し再取得中に回線が未確定になっても�
   const { useMediaThumbnailRefresh } = loadTypeScriptModule(
     new URL("../media/useMediaThumbnailRefresh.ts", import.meta.url),
     {
-      react: { ...ui.react, useLayoutEffect: ui.react.useEffect, useSyncExternalStore: (_, read) => read() },
+      react: {
+        ...ui.react,
+        useLayoutEffect: ui.react.useEffect,
+        useSyncExternalStore: (_, read) => read(),
+      },
       "./ThreadPreviewRequests": { ThreadPreviewRequests },
       "@/functions/media/imgurAlbum": {},
       "@/functions/media/mediaHttpFailure": mediaHttpFailure,
@@ -441,4 +468,18 @@ test("携帯回線に切り替えても失敗した動画は未操作の動画�
   assert.equal(f.card(1).accessibilityLabel, "videoのサムネイルを取得");
   f.card(0).onLongPress({ stopPropagation() {} });
   assert.deepEqual(retries, [video.url]);
+});
+
+test("Androidでは本文幅に収まる単独カードだけ横スクロールを省き、操作は維持する", () => {
+  const mediaLinks = [image("one")];
+  const single = fixture({ mediaLinks, availableWidth: 120, gestureTouchHandlers: { enabled: true } });
+  assert.equal(single.cardContainer(), "View");
+  assert.equal(single.press(0).initialIndex, 0);
+  assert.deepEqual(single.gestures().created, ["native", "pan"]);
+  assert.equal(fixture({ mediaLinks }).cardContainer(), "ScrollView");
+  assert.equal(fixture({ mediaLinks, availableWidth: 119 }).cardContainer(), "ScrollView");
+  assert.equal(
+    fixture({ mediaLinks: [...mediaLinks, image("two")], availableWidth: 400 }).cardContainer(),
+    "ScrollView",
+  );
 });

@@ -19,8 +19,10 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
     ts.ScriptKind.TSX,
   );
   let initializer;
+  let eligible;
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(ast) === component) initializer = node.initializer;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "canShowScrollingThumbnails") eligible = node;
     if (ts.isFunctionDeclaration(node) && node.name?.text === component) initializer = node;
     ts.forEachChild(node, visit);
   };
@@ -29,11 +31,14 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
   const slots = [];
   let cursor = 0;
   let effects = [];
-  const code = ts.transpileModule(`(${initializer.getText(ast)})`, {
+  const code = ts.transpileModule(`${eligible?.getText(ast) ?? ""}\n(${initializer.getText(ast)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
   const render = vm.runInNewContext(code, {
     useContext: () => null,
+    useSyncExternalStore: (_, read) => read(),
+    skipSubscription: () => () => {},
+    alwaysReady: () => false,
     MediaPreviewPriorityContext: {},
     setTimeout,
     clearTimeout,
@@ -62,6 +67,7 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
     ImgurAlbumPreview: "AlbumPreview",
     FailedMediaPreview: "FailedPreview",
     InteractiveMediaThumbnailList: "InteractiveList",
+    ScrollingThumbnails: "Scrolling",
     hasMediaPreviewFailure: () => false,
     getRefreshedVideoUrl: (url) => url,
     isYouTubeThumbnailUrl: () => false,
@@ -82,7 +88,7 @@ function containsPreview(node) {
   return ["ImagePreview", "VideoPreview", "AlbumPreview"].includes(node.type) || containsPreview(node.props.children);
 }
 
-test("高速通過中は新規画像・動画・アルバムを始めず、表示中のプレビューは維持する", () => {
+test("生成待ちを指定した場合は新規プレビューを始めず、表示中のプレビューは維持する", () => {
   for (const media of [
     { type: "image", previewType: "image", url: "image", previewUrl: "image" },
     { type: "video", previewType: "video", url: "video", previewUrl: "video" },
@@ -209,16 +215,56 @@ test("ディスクにだけ保存済みの画像も取得枠を使わずAndroid�
   assert.equal(render("other.png").permitted, false);
 });
 
-test("先読み範囲を離れた画像列は解放し、高速通過中は新しい取得だけ保留する", () => {
-  const cell = { active: false, deferred: false };
+test("先読み範囲を離れた画像列は解放し、高速通過中も通常画像の列は待たせない", () => {
+  const priorities = new MediaPreviewPriorities();
+  const cell = { active: false, priorities };
   const render = createRenderer("MediaThumbnailList", { useContext: () => cell });
   const mediaLinks = [{ url: "image" }];
   assert.equal(render({ mediaLinks }).props.releasePreviews, true);
   cell.active = true;
-  cell.deferred = true;
+  priorities.setDeferred(true);
   const active = render({ mediaLinks }).props;
   assert.ok(!active.releasePreviews);
-  assert.equal(active.deferStartingPreviews, true);
+  assert.ok(!active.deferStartingPreviews);
+  const mixed = { mediaLinks: [...mediaLinks, { previewType: "video" }] };
+  assert.equal(render(mixed).props.deferStartingPreviews, true);
+  priorities.setDeferred(false);
+  assert.ok(!render(mixed).props.deferStartingPreviews);
+});
+
+test("つまみで新規に入ったキャッシュ画像だけ操作準備を遅らせ、減速後は再加速しても維持する", () => {
+  const priorities = new MediaPreviewPriorities();
+  priorities.navigation = true;
+  priorities.setDeferred(true);
+  const listeners = [];
+  const release = priorities.subscribeDeferral(() => listeners.push(priorities.isDeferred()));
+  const create = () =>
+    createRenderer("MediaThumbnailList", {
+      useContext: () => ({ active: true, priorities }),
+      hasMediaPreviewCache: (url) => url === "cached",
+    });
+  const media = { type: "image", previewType: "image", previewUrl: "cached" };
+  const props = { settings: { mosaicEnabled: true, negativeThreshold: 1 }, warningCount: 0, mediaLinks: [media] };
+  const render = create();
+  assert.equal(render(props).type, "Scrolling");
+  for (const override of [
+    { warningCount: 1 },
+    { deferPreviews: true },
+    { releasePreviews: true },
+    { suspendPreviews: true },
+    { mediaLinks: [{ ...media, previewUrl: "cold" }] },
+    { mediaLinks: [{ ...media, previewResolver: "imgurAlbum" }] },
+  ])
+    assert.equal(create()({ ...props, ...override }).type, "InteractiveList");
+  priorities.navigation = false;
+  assert.equal(create()(props).type, "InteractiveList");
+  priorities.setDeferred(false);
+  assert.equal(render(props).type, "InteractiveList");
+  release();
+  priorities.navigation = true;
+  priorities.setDeferred(true);
+  assert.equal(render(props).type, "InteractiveList");
+  assert.deepEqual(listeners, [false]);
 });
 
 test("Androidの先読みで通過した画像はディスク照会せず、画面内への移動で待ち時間を解除する", async () => {

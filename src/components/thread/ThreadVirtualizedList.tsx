@@ -97,6 +97,7 @@ import type {
 } from "./ThreadVirtualizedList.types";
 import { isExplicitEndpointJumpOwner, useEndpointJumpRender } from "./useEndpointJumpRender";
 import { useFastMediaPreparation } from "./useFastMediaPreparation";
+import { useNativeScrollCorrection } from "./useNativeScrollCorrection";
 import {
   type LaidOutCoverageSource,
   usePrioritizedMountRanges,
@@ -248,7 +249,8 @@ const ThreadVirtualizedListInner = <T,>(
   const scheduleMeasuredLayoutCommitRef = useRef<() => void>(() => {});
   const scrollActiveRef = useRef(false);
   const scrollMotionRef = useRef({ offset: 0, time: 0, velocity: 0 });
-  const { deferred: fastMediaDeferred, observe: observeFastMediaMotion } = useFastMediaPreparation();
+  const [mediaPriorities] = useState(() => new MediaPreviewPriorities());
+  const observeFastMediaMotion = useFastMediaPreparation(mediaPriorities.setDeferred);
   const laidOutCoverageRef = useRef<LaidOutCoverageSource | null>(null);
   const preparationRequestRef = useRef({ range: EMPTY_RANGE, direction: 0, modelId: -1 });
   const longBodyPreparationRef = useRef({ modelId: -1, index: -1, step: -1 });
@@ -300,12 +302,7 @@ const ThreadVirtualizedListInner = <T,>(
     setStopMomentumSequence((sequence) => sequence + 1);
     return true;
   }, []);
-  const [nativeCorrection, setNativeCorrection] = useState({
-    sequence: 0,
-    rebase: false,
-    offset: 0,
-    stopsMomentum: false,
-  });
+  const [nativeCorrection, setNativeCorrection] = useNativeScrollCorrection(continuousProgrammaticScrollRef);
   const itemPositionTransitionSuppressionRef = useRef(false);
   const [, forceLayoutRevision] = useState(0);
   const [visibleRange, setVisibleRange] = useState<VisibleRange>(EMPTY_RANGE);
@@ -315,7 +312,6 @@ const ThreadVirtualizedListInner = <T,>(
     visibleRangeRef.current = visibleRange;
   }, [visibleRange]);
   const [mediaActiveRange, setMediaActiveRange] = useState<VisibleRange>(EMPTY_RANGE);
-  const [mediaPriorities] = useState(() => new MediaPreviewPriorities());
   const [retainedItemKeys, setRetainedItemKeys] = useState<readonly string[]>([]);
   const committedRetainedItemsResetKeyRef = useRef(retainedItemsResetKey);
   const retainedItemsResetPendingRef = useRef(false);
@@ -424,9 +420,16 @@ const ThreadVirtualizedListInner = <T,>(
       ) {
         setPreparationRevision((revision) => revision + 1);
       }
-      observeFastMediaMotion(velocity);
+      if (Platform.OS === "android") {
+        mediaPriorities.navigation = continuousProgrammaticScrollRef.current === "navigation";
+        // 最初のつまみ移動や長いフレーム直後は速度が0でも、表示範囲が丸ごと入れ替わる。
+        const viewport = viewportHeightRef.current;
+        const jumpsViewport =
+          mediaPriorities.navigation && viewport > 0 && Math.abs(nextOffset - previousMotion.offset) >= viewport;
+        observeFastMediaMotion(velocity, jumpsViewport);
+      }
     },
-    [observeFastMediaMotion],
+    [mediaPriorities, observeFastMediaMotion],
   );
 
   const { emitViewableItems, getMediaRange } = useThreadViewableItems(
@@ -458,6 +461,7 @@ const ThreadVirtualizedListInner = <T,>(
       drawDistance,
       viewportHeight,
       scrollMotionRef.current.velocity,
+      Platform.OS === "android" ? { offset: logicalOffset, contentHeight: currentModel.totalHeight } : undefined,
     );
     const ranges = calculateVirtualizedRenderRange({
       beforeItemLimit: 56,
@@ -739,19 +743,22 @@ const ThreadVirtualizedListInner = <T,>(
    * @param rebase セル配置と同じcommitで移動するか。
    * @param stopsMomentum 移動と同時に慣性を停止するか。
    */
-  const recordNativeOffsetCommand = useCallback((physicalOffset: number, rebase = false, stopsMomentum = false) => {
-    if (supportsNativeScrollCorrection) {
-      const sequence = ++nativeCorrectionSequenceRef.current;
-      // セル配置と同時に動かす絶対座標と、その取消だけをnativeへ渡す。
-      if (rebase || nativeRebasePendingRef.current) {
-        nativeRebaseOffsetRef.current = physicalOffset;
-        setNativeCorrection({ sequence, rebase, offset: physicalOffset, stopsMomentum });
+  const recordNativeOffsetCommand = useCallback(
+    (physicalOffset: number, rebase = false, stopsMomentum = false) => {
+      if (supportsNativeScrollCorrection) {
+        const sequence = ++nativeCorrectionSequenceRef.current;
+        // セル配置と同時に動かす絶対座標と、その取消だけをnativeへ渡す。
+        if (rebase || nativeRebasePendingRef.current) {
+          nativeRebaseOffsetRef.current = physicalOffset;
+          setNativeCorrection({ sequence, rebase, offset: physicalOffset, stopsMomentum });
+        }
+        nativeRebasePendingRef.current = rebase;
       }
-      nativeRebasePendingRef.current = rebase;
-    }
-    nativeObservationFreshRef.current =
-      nativeObservationFreshRef.current && Math.abs(lastNativePhysicalOffsetRef.current - physicalOffset) < 0.5;
-  }, []);
+      nativeObservationFreshRef.current =
+        nativeObservationFreshRef.current && Math.abs(lastNativePhysicalOffsetRef.current - physicalOffset) < 0.5;
+    },
+    [setNativeCorrection],
+  );
 
   /** 自走先までのセルが現在の高さで配置済みなら、移動だけのために一覧を再描画しない。 */
   const canAdvanceAutoScroll = useCallback((offset: number) => {
@@ -2255,6 +2262,7 @@ const ThreadVirtualizedListInner = <T,>(
           renderDrawDistance,
           viewportHeightRef.current,
           scrollMotionRef.current.velocity,
+          Platform.OS === "android" ? { offset: transitionOffset, contentHeight: model.totalHeight } : undefined,
         )
       : { before: renderDrawDistance, after: renderDrawDistance, direction: 0 as const };
   const calculateRenderRangeAt = (logicalOffset: number) =>
@@ -2514,10 +2522,14 @@ const ThreadVirtualizedListInner = <T,>(
             (index >= contentPreparationRange.start && index <= contentPreparationRange.end)
           }
           mediaActive={
-            !hasMedia || isReservedTallNeighbor || (index >= mediaActiveRange.start && index <= mediaActiveRange.end)
+            !hasMedia ||
+            isReservedTallNeighbor ||
+            // つまみ操作で先読みを止めた間も、nativeがまだ表示している直前の描画窓を維持する。
+            deferOffscreenPreparation ||
+            (Platform.OS === "android" && prioritizeTargetMedia && bodyVisible) ||
+            (index >= mediaActiveRange.start && index <= mediaActiveRange.end)
           }
           mediaPriorities={hasMedia && mayRenderItemMedia ? mediaPriorities : undefined}
-          deferStartingMediaPreviews={hasMedia && Platform.OS === "android" && fastMediaDeferred}
           initialBodyRenderHeight={initialBodyRenderHeight}
           renderItem={renderItem}
           minimumMountHeight={usesAtomicCellPlacement ? undefined : model.getMountMinimumHeight(index)}

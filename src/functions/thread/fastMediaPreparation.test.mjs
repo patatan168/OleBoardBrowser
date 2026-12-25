@@ -67,3 +67,63 @@ test("画面破棄後の古いタイマーは画像開始を通知せず、次�
   pending();
   assert.deepEqual(states, [true, false]);
 });
+
+test("初回のつまみ移動で速度が未確定でも、画面を飛び越えたら減速か静止まで待つ", () => {
+  const states = [];
+  let time = 0;
+  let pending;
+  const scheduler = createFastMediaPreparation({
+    now: () => time,
+    schedule: (callback, delay) => {
+      pending = { callback, delay };
+      return 1;
+    },
+    cancel: () => {
+      pending = undefined;
+    },
+    commit: (value) => states.push(value),
+  });
+  scheduler.observe(0);
+  assert.deepEqual(states, []);
+  scheduler.observe(0, true);
+  assert.deepEqual(states, [true]);
+  assert.equal(pending.delay, 120);
+  time = 90;
+  scheduler.observe(0, true);
+  time = 120;
+  pending.callback();
+  assert.equal(pending.delay, 90);
+  assert.deepEqual(states, [true]);
+  time = 210;
+  pending.callback();
+  assert.deepEqual(states, [true, false]);
+  scheduler.observe(0, true);
+  scheduler.observe(-1);
+  assert.deepEqual(states, [true, false, true, false]);
+  assert.equal(pending, undefined);
+});
+
+test("画面を飛び越えた直後の高速移動では、短い静止期限へ戻して古い通知を無視する", () => {
+  let time = 0;
+  const timers = [];
+  const states = [];
+  const scheduler = createFastMediaPreparation({
+    now: () => time,
+    schedule: (callback, delay) => timers.push({ callback, delay }),
+    cancel: (id) => assert.equal(id, 1),
+    commit: (value) => states.push(value),
+  });
+  scheduler.observe(0, true);
+  time = 10;
+  scheduler.observe(5);
+  assert.deepEqual(
+    timers.map(({ delay }) => delay),
+    [120, 80],
+  );
+  time = 90;
+  timers[1].callback();
+  assert.deepEqual(states, [true, false]);
+  time = 120;
+  timers[0].callback();
+  assert.deepEqual(states, [true, false]);
+});

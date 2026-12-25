@@ -98,6 +98,8 @@ function hasImageFormatParameter(url: URL) {
  * @returns GIFまたはAPNGとして明示されたURLならtrue。
  */
 export function isAnimatedImageUrl(rawUrl: string) {
+  // 形式名を含まない通常URLでは解析を省く。クエリのエスケープとURL正規化は従来どおり扱う。
+  if (!/gif|apng|[%\t\n\r]/i.test(rawUrl)) return false;
   try {
     const url = new URL(normalizeIncompleteHttpUrl(rawUrl));
     if (/\.(?:gif|apng)$/i.test(url.pathname)) return true;

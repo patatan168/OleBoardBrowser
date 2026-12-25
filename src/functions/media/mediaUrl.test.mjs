@@ -126,6 +126,8 @@ test("初期高さ用の候補除外は通常リンク・正規化されるURL�
 test("GIFとAPNGだけを一覧の静止サムネイル対象にする", () => {
   assert.equal(isAnimatedImageUrl("https://example.com/animated.gif"), true);
   assert.equal(isAnimatedImageUrl("https://example.com/image?format=gif"), true);
+  assert.equal(isAnimatedImageUrl("https://example.com/image?format=%67if"), true);
+  assert.equal(isAnimatedImageUrl("https://example.com/image.aP\nNg"), true);
   assert.equal(isAnimatedImageUrl("https://example.com/image?fm=apng"), true);
   assert.equal(isAnimatedImageUrl("https://example.com/movie.gifv"), false);
   assert.equal(isAnimatedImageUrl("https://example.com/image.webp"), false);

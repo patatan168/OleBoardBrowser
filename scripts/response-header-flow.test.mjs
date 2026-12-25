@@ -102,3 +102,41 @@ test("番号と次の名前を同じ行から描画し、安価と名前のタ�
   assert.equal(name.props.onPress, names);
   assert.equal(rest[0].props.children, "日時");
 });
+
+test("Androidの行で長押しを扱うときも識別子と返信のタップ、読み上げを維持する", () => {
+  const onPress = () => {};
+  const onLongPress = () => {};
+  const children = [
+    h("ConfiguredLongPressText", { accessibilityLabel: "レス 5", onLongPress }, "5"),
+    h("Text", { onPress }, "ID:abc"),
+    h("Text", null, "日時"),
+  ];
+  const props = { parentHandlesLongPress: true, onLongPress, children };
+  const [number, identity, date] = exports.ResponseHeaderFlow(props).props.children;
+  assert.equal(number.type, "Text");
+  assert.equal(number.props.accessibilityLabel, "レス 5");
+  assert.equal(date.type, "Text");
+  assert.equal(identity.props.onPress, onPress);
+  assert.equal(identity.props.onLongPress, onLongPress);
+  const replies = exports.ResponseHeaderFlow({ ...props, onPress });
+  assert.equal(replies.props.children[0].props.onPress, onPress);
+  assert.equal(replies.props.children[2].props.onLongPress, onLongPress);
+});
+
+test("番号・ID・件数の文字列は結合し、検索強調と別名の要素は維持する", () => {
+  const highlight = h("Text", { style: { backgroundColor: "yellow" } }, "demo");
+  const flow = exports.ResponseHeaderFlow({
+    parentHandlesLongPress: true,
+    children: [
+      h("Text", null, "", 111, "(3)"),
+      h("ConfiguredLongPressText", { onPress() {} }, "ID:", "demo", " 1/3"),
+      h("Text", null, "ID:", highlight, " 1/3"),
+      h("Text", null, null, "名無し"),
+    ],
+  });
+  const [number, id, highlighted, name] = flow.props.children;
+  assert.equal(number.props.children, "111(3)");
+  assert.equal(id.props.children, "ID:demo 1/3");
+  assert.equal(highlighted.props.children[1], highlight);
+  assert.equal(name.props.children, "名無し");
+});

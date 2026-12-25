@@ -14,7 +14,6 @@ type Props<T> = Omit<ComponentProps<typeof StabilizedItemContainer>, "children" 
   contentActive: boolean;
   mediaActive: boolean;
   initialBodyRenderHeight?: number;
-  deferStartingMediaPreviews?: boolean;
   mediaPriorities?: MediaPreviewPriorities;
   renderItem: ThreadVirtualizedListProps<T>["renderItem"];
   onItemLayout: (itemKey: string, layoutCacheKey: string, event: ItemLayoutMeasurement) => void;
@@ -29,7 +28,6 @@ function ThreadVirtualizedCellImpl<T>({
   contentActive,
   mediaActive,
   initialBodyRenderHeight = 0,
-  deferStartingMediaPreviews = false,
   mediaPriorities,
   renderItem,
   onItemLayout,
@@ -40,11 +38,8 @@ function ThreadVirtualizedCellImpl<T>({
   ...containerProps
 }: Props<T>) {
   const priority = useMemo(
-    () =>
-      mediaPriorities
-        ? { priorities: mediaPriorities, index, active: mediaActive, deferred: deferStartingMediaPreviews }
-        : null,
-    [mediaPriorities, index, mediaActive, deferStartingMediaPreviews],
+    () => (mediaPriorities ? { priorities: mediaPriorities, index, active: mediaActive } : null),
+    [mediaPriorities, index, mediaActive],
   );
   const onContentReady = useCallback(() => {
     onItemContentReady(itemKey, layoutCacheKey);

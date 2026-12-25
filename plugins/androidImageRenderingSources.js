@@ -59,6 +59,36 @@ const replacements = {
     ],
   ],
   "ExpoImageViewWrapper.kt": [
+    ["    mainHandler.postAtFrontOfQueue {", `    displayThumbnailOrPost(target, resource, isPlaceholder) {`],
+    [
+      "  private fun configureView(",
+      `  // A synchronous memory hit can arrive during onSizeChanged, before child layout.
+  // Bind after layout and outside Glide's callback, in time for this frame.
+  private fun displayThumbnailOrPost(
+    target: ImageViewWrapperTarget,
+    resource: Drawable,
+    isPlaceholder: Boolean,
+    display: Runnable
+  ): Boolean {
+    if (contentFit == ContentFit.AdaptiveThumbnail &&
+      !isPlaceholder && target.hasSource && target.cacheType == ImageCacheType.MEMORY &&
+      resource is android.graphics.drawable.BitmapDrawable &&
+      (transition?.duration ?: 0) == 0 &&
+      firstView.currentTarget == null && secondView.currentTarget == null &&
+      firstView.drawable == null && secondView.drawable == null &&
+      mainHandler.looper.isCurrentThread
+    ) {
+      val request = target.request
+      androidx.core.view.OneShotPreDrawListener.add(this) {
+        if (request != null && request === target.request && request.isComplete) display.run()
+      }
+      return true
+    }
+    return mainHandler.postAtFrontOfQueue(display)
+  }
+
+  private fun configureView(`,
+    ],
     [
       "        diskCacheStrategy(DiskCacheStrategy.NONE)\n      }\n      .customize(blurRadius)",
       `        diskCacheStrategy(DiskCacheStrategy.NONE)

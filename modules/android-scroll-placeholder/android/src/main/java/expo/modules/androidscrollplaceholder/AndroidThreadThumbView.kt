@@ -43,18 +43,6 @@ class AndroidThreadThumbView(context: Context, appContext: AppContext) : ExpoVie
   private var hasNativeGesture = false
   private var tracking = false
   private var dragging = false
-  private var frameScheduled = false
-  private val applyTranslation = Runnable {
-    frameScheduled = false
-    if (dragging && translationY != pendingTranslation) {
-      translationY = pendingTranslation
-      sample?.let {
-        it.top = (translationY / density).toDouble()
-        if (it.awaitingRead.compareAndSet(false, true)) onDragMove(eventPosition())
-      }
-    }
-  }
-
   // 可視範囲の子ViewはFabricが個別に計測・配置する。LinearLayoutによる再計測を避ける。
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
@@ -94,6 +82,7 @@ class AndroidThreadThumbView(context: Context, appContext: AppContext) : ExpoVie
         startX = event.rawX
         startY = event.rawY
         startTranslation = translationY
+        pendingTranslation = startTranslation
       }
       MotionEvent.ACTION_MOVE -> {
         if (!tracking) return true
@@ -113,10 +102,14 @@ class AndroidThreadThumbView(context: Context, appContext: AppContext) : ExpoVie
             NativeGestureUtil.notifyNativeGestureStarted(this, event)
             onDragStart(eventPosition())
           }
-          pendingTranslation = targetTop(event.rawY)
-          if (!frameScheduled) {
-            frameScheduled = true
-            postOnAnimation(applyTranslation)
+          val next = targetTop(event.rawY)
+          if (next == pendingTranslation) return true
+          pendingTranslation = next
+          // MOVEが届いたフレームでつまみと配信用の座標を揃え、JSが読むまで後続の通知はまとめる。
+          translationY = next
+          sample?.let {
+            it.top = (next / density).toDouble()
+            if (it.awaitingRead.compareAndSet(false, true)) onDragMove(eventPosition())
           }
         }
       }
@@ -162,7 +155,5 @@ class AndroidThreadThumbView(context: Context, appContext: AppContext) : ExpoVie
     else if (tracking) translationY = idleTranslation
     tracking = false
     dragging = false
-    if (frameScheduled) removeCallbacks(applyTranslation)
-    frameScheduled = false
   }
 }

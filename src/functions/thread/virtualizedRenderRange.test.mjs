@@ -382,3 +382,16 @@ test("保持行の重複は初出順、再表示は最後の出現順に揃え�
   const keys = updateRetainedItemKeys(["a", "b", "a", "c", "d"], ["b", "e", "b"], () => 10, 100, 4);
   assert.deepEqual(keys, ["c", "d", "e", "b"]);
 });
+
+test("静止時だけスレッドの端で余る先読み距離を反対側へ振り替える", () => {
+  const distance = (offset, contentHeight = 5000, velocity = 0) =>
+    getAdaptiveVirtualizedDrawDistance(900, 600, velocity, { offset, contentHeight });
+  assert.deepEqual(distance(0), { before: 600, after: 1200, direction: 0 });
+  assert.deepEqual(distance(820), { before: 820, after: 980, direction: 0 });
+  assert.deepEqual(distance(2200), { before: 900, after: 900, direction: 0 });
+  assert.deepEqual(distance(4400), { before: 1200, after: 600, direction: 0 });
+  assert.deepEqual(distance(0, 1600), { before: 800, after: 1000, direction: 0 });
+  assert.deepEqual(distance(0, 700), { before: 900, after: 900, direction: 0 });
+  assert.deepEqual(distance(0, 5000, 4), getAdaptiveVirtualizedDrawDistance(900, 600, 4));
+  assert.deepEqual(distance(Number.NaN), getAdaptiveVirtualizedDrawDistance(900, 600, 0));
+});

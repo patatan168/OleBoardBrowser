@@ -68,9 +68,24 @@ test("AndroidのサムネイルはSDKの原本を保ち、デコードと描画�
       await readFile(join(target, "ExpoImageModule.kt"), "utf8"),
       /Constant\("supportsAdaptiveThumbnailFit"\) \{ true \}/,
     );
+    const wrapper = await readFile(join(target, "ExpoImageViewWrapper.kt"), "utf8");
+    assert.match(wrapper, /diskCacheStrategy\(DiskCacheStrategy\.DATA\)/);
+    // Glideのコールバック内で既存のリクエストを解除しない。初回の静止画以外はSDKの待ち行列へ戻す。
+    assert.match(wrapper, /displayThumbnailOrPost\(target, resource, isPlaceholder\) \{/);
+    const dispatch = wrapper.slice(
+      wrapper.indexOf("private fun displayThumbnailOrPost"),
+      wrapper.indexOf("private fun configureView"),
+    );
+    assert.match(dispatch, /contentFit == ContentFit.AdaptiveThumbnail/);
+    assert.match(dispatch, /!isPlaceholder && target.hasSource && target.cacheType == ImageCacheType.MEMORY/);
+    assert.match(dispatch, /resource is android.graphics.drawable.BitmapDrawable/);
+    assert.match(dispatch, /firstView.currentTarget == null && secondView.currentTarget == null/);
+    assert.match(dispatch, /firstView.drawable == null && secondView.drawable == null/);
+    assert.match(dispatch, /OneShotPreDrawListener.add\(this\)/);
+    assert.match(dispatch, /request != null && request === target.request && request.isComplete/);
     assert.match(
-      await readFile(join(target, "ExpoImageViewWrapper.kt"), "utf8"),
-      /diskCacheStrategy\(DiskCacheStrategy\.DATA\)/,
+      dispatch,
+      /mainHandler.looper.isCurrentThread[\s\S]+display.run\(\)[\s\S]+mainHandler.postAtFrontOfQueue\(display\)/,
     );
     const progress = await readFile(join(target, "events/OkHttpProgressListener.kt"), "utf8");
     assert.match(progress, /if \(contentLength <= 0\) \{\s+val now = SystemClock.elapsedRealtime\(\)/);

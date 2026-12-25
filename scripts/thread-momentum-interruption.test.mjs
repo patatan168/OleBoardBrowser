@@ -700,3 +700,60 @@ test("バーの末尾確定は全viewportを準備し、到達確認には実際
     assert.equal(events[1].owner, owner);
   }
 });
+
+test("つまみ操作の配置を優先しても古い補正は再適用せず、新しい取消と自走を受け付ける", async () => {
+  const source = await readFile(
+    new URL("../src/components/thread/useNativeScrollCorrection.ts", import.meta.url),
+    "utf8",
+  );
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const state = [];
+  let cursor = 0;
+  let changes = 0;
+  let unsubscribe;
+  const hooks = {
+    useCallback: (callback) => callback,
+    useState(initial) {
+      const index = cursor++;
+      state[index] ??= typeof initial === "function" ? initial() : initial;
+      return [
+        state[index],
+        (value) => {
+          state[index] = value;
+        },
+      ];
+    },
+    useSyncExternalStore(subscribe, read) {
+      unsubscribe ??= subscribe(() => {
+        changes++;
+      });
+      return read();
+    },
+  };
+  const exports = {};
+  vm.runInNewContext(outputText, { exports, require: () => hooks });
+  const mode = { current: false };
+  const render = () => {
+    cursor = 0;
+    return exports.useNativeScrollCorrection(mode);
+  };
+  const [, submit] = render();
+  const issue = (sequence, rebase = true) => submit({ sequence, rebase, offset: sequence * 100, stopsMomentum: true });
+  issue(1);
+  mode.current = "navigation";
+  issue(2);
+  assert.equal(changes, 1);
+  assert.equal(render()[0].sequence, 2);
+  issue(3, false);
+  assert.equal(render()[0].rebase, false);
+  mode.current = "autoScroll";
+  issue(4);
+  assert.equal(render()[0].sequence, 4);
+  assert.equal(changes, 1);
+  unsubscribe();
+  mode.current = "navigation";
+  issue(5);
+  assert.equal(changes, 1);
+});

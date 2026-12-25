@@ -126,9 +126,8 @@ test("セルの位置を補正しても画像の購読先と長文を維持し�
   assert.equal(first.type, "priority");
   assert.equal(first.props.value.priorities, mediaPriorities);
   assert.equal(first.props.value.index, 3);
-  const inactive = Cell({ ...props, mediaActive: false, deferStartingMediaPreviews: true }).props.children;
+  const inactive = Cell({ ...props, mediaActive: false }).props.children;
   assert.equal(inactive.props.value.active, false);
-  assert.equal(inactive.props.value.deferred, true);
   assert.equal(renders, 1);
   const restored = Cell(props).props.children;
   assert.equal(Cell({ ...props, top: 100 }).props.children.props.value, restored.props.value);

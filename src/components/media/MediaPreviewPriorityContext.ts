@@ -5,6 +5,27 @@ type Listener = (visible: boolean) => void;
 
 /** 一覧ごとに取得待ちの画像だけを追跡し、可視境界を跨いでもReactの再描画を要求しない。 */
 export class MediaPreviewPriorities {
+  /** つまみ移動中に新しくマウントされる列だけが参照する。 */
+  navigation = false;
+  private deferred = false;
+  private readonly listeners = new Set<() => void>();
+
+  /** 減速時の操作部品の準備と動画・アルバムの生成を、一覧を再描画せず再開する。 */
+  setDeferred = (value: boolean) => {
+    if (this.deferred === value) return;
+    this.deferred = value;
+    for (const notify of this.listeners) notify();
+  };
+
+  isDeferred = () => this.deferred;
+
+  subscribeDeferral = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+
   private range: Range = { start: 0, end: -1 };
   private readonly pending = new Map<Listener, number>();
 
@@ -34,5 +55,4 @@ export const MediaPreviewPriorityContext = createContext<{
   priorities: MediaPreviewPriorities;
   index: number;
   active: boolean;
-  deferred: boolean;
 } | null>(null);

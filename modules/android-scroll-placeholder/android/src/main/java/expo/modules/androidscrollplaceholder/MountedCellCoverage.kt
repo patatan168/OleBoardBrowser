@@ -2,6 +2,15 @@ package expo.modules.androidscrollplaceholder
 
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
+
+/** 長いスレのFloat座標やdp換算の誤差を除き、両端を描画先の物理pixelで比較する。 */
+private fun touchesInPixels(end: Double, start: Double, pixel: Double): Boolean {
+  if (start <= end) return true
+  if (pixel <= 0.0 || !pixel.isFinite() || !start.isFinite() || !end.isFinite()) return false
+  if (start - end >= 2 * pixel) return false
+  return (start / pixel).roundToLong() <= (end / pixel).roundToLong() + 1
+}
 
 /** 実Viewの帯だけを統合する。未配置の隙間は残し、1物理pixel以内の丸め差だけ吸収する。 */
 internal fun mergeMountedCellCoverage(
@@ -18,7 +27,7 @@ internal fun mergeMountedCellCoverage(
     val start = max(0.0, rawStart)
     val end = min(contentEnd, rawEnd)
     if (end <= start) continue
-    if (result.size > 1 && start <= result.last() + tolerance) {
+    if (result.size > 1 && touchesInPixels(result.last(), start, tolerance)) {
       result[result.lastIndex] = max(result.last(), end)
     } else {
       result.add(start)
@@ -33,7 +42,7 @@ internal fun isMountedViewportReady(coverage: List<Double>, offset: Double, view
   if (coverage.isEmpty() || !offset.isFinite() || !viewport.isFinite() || viewport <= 0) return false
   val end = min(coverage[0], offset + viewport)
   for (index in 1 until coverage.size - 1 step 2) {
-    if (coverage[index] <= offset + tolerance && coverage[index + 1] >= end - tolerance) return true
+    if (touchesInPixels(offset, coverage[index], tolerance) && touchesInPixels(coverage[index + 1], end, tolerance)) return true
   }
   return false
 }

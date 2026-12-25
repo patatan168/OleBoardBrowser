@@ -264,13 +264,28 @@ export function getAdaptiveVirtualizedDrawDistance(
   baseDistance: number,
   viewportHeight: number,
   velocity: number,
+  bounds?: { offset: number; contentHeight: number },
 ): AdaptiveVirtualizedDrawDistance {
   const base = Number.isFinite(baseDistance) ? Math.max(0, baseDistance) : 0;
   const viewport = Number.isFinite(viewportHeight) ? Math.max(0, viewportHeight) : 0;
   const safeVelocity = Number.isFinite(velocity) ? velocity : 0;
   const direction = Math.abs(safeVelocity) < 0.05 ? 0 : safeVelocity > 0 ? 1 : -1;
   const predictedTravel = Math.min(viewport * 3, Math.abs(safeVelocity) * 320);
-  if (direction === 0) return { before: base, after: base, direction };
+  if (direction === 0) {
+    // 端で使えない先読み距離を、静止中だけ反対側の半画面まで振り替える。
+    if (bounds && Number.isFinite(bounds.offset) && Number.isFinite(bounds.contentHeight)) {
+      const before = Math.max(0, bounds.offset);
+      const after = Math.max(0, bounds.contentHeight - before - viewport);
+      const transfer = Math.min(
+        viewport / 2,
+        Math.max(0, base - Math.min(before, after)),
+        Math.max(0, Math.max(before, after) - base),
+      );
+      if (before < after) return { before: base - transfer, after: base + transfer, direction };
+      return { before: base + transfer, after: base - transfer, direction };
+    }
+    return { before: base, after: base, direction };
+  }
   const ahead = base + predictedTravel;
   const behind = Math.max(Math.min(base, viewport), base * 0.5);
   return direction > 0 ? { before: behind, after: ahead, direction } : { before: ahead, after: behind, direction };

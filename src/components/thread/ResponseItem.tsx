@@ -406,6 +406,7 @@ export const ResponseItem = memo(function ResponseItem({
         }
       >
         <ResponseHeaderFlow
+          parentHandlesLongPress={Platform.OS === "android"}
           keepNumberWithNext
           onLongPress={(event) => {
             event.stopPropagation();
@@ -729,6 +730,7 @@ export const ResponseItem = memo(function ResponseItem({
         media={
           mediaLinks.length > 0 ? (
             <MediaThumbnailList
+              availableWidth={responseBodyWidth}
               mediaLinks={mediaLinks}
               settings={mediaSettings}
               warningCount={warningCount}

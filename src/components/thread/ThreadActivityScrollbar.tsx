@@ -68,8 +68,8 @@ const NATIVE_VERTICAL_DRAG_SLOP_MARGIN = 2;
 const NATIVE_HORIZONTAL_GESTURE_CANCEL_DISTANCE = 10;
 const COALESCE_NATIVE_THUMB_COMMANDS = Platform.OS === "android" && supportsNativeScrollCorrection;
 const SCROLLBAR_LIST_DISPATCH_INTERVAL_MS = COALESCE_NATIVE_THUMB_COMMANDS ? 16 : 32;
-const THUMB_CATCH_UP_MS = 64;
-const THUMB_AFTER_SCROLL_MS = 32;
+const THUMB_CATCH_UP_MS = 48;
+const THUMB_AFTER_SCROLL_MS = 16;
 type OwnedThumbSample = { tag: number; generation: number };
 type NativeThumbEvent = NativeSyntheticEvent<{ top: number } & OwnedThumbSample>;
 type NativeThumbProps = ViewProps & {
@@ -369,28 +369,6 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       updateThumb(true);
     }, [updateThumb]);
 
-    /** 最新の一覧寸法を次のフレームで読み、つまみ操作中は離指まで計算と更新を保留する。 */
-    const scheduleMetricsUpdate = useCallback(
-      (metrics: PendingResponseScrollMetrics, fromScroll = false) => {
-        if (fromScroll && draggingRef.current) scrolledSinceDispatchRef.current = true;
-        pendingMetricsRef.current = metrics;
-        if (draggingRef.current || metricsFrameRef.current !== null) return;
-        metricsFrameRef.current = requestAnimationFrame(() => {
-          metricsFrameRef.current = null;
-          if (!draggingRef.current) flushPendingMetrics();
-        });
-      },
-      [flushPendingMetrics],
-    );
-
-    useImperativeHandle(
-      forwardedRef,
-      () => ({
-        updateResponseMetrics: scheduleMetricsUpdate,
-      }),
-      [scheduleMetricsUpdate],
-    );
-
     /** 配信が済んだ座標を記録し、その間に進んだ指位置の通知を解禁する。 */
     const acknowledgeNativeThumbPosition = useCallback(
       (generation: number, top: number) => {
@@ -437,7 +415,35 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       }
     }, [acknowledgeNativeThumbPosition, nativeDragActive, nativeThumbTopSample, thumbTop]);
 
-    /** 可視帯へ絞った配置付き移動を約60Hzで配信し、途中位置は最新の指位置へまとめる。 */
+    /** 最新の一覧寸法を次のフレームで読み、つまみ操作中は離指まで計算と更新を保留する。 */
+    const scheduleMetricsUpdate = useCallback(
+      (metrics: PendingResponseScrollMetrics, fromScroll = false) => {
+        if (fromScroll && draggingRef.current) {
+          scrolledSinceDispatchRef.current = true;
+          if (ownedThumbSampleRef.current && scrollDispatchTimerRef.current !== null) {
+            clearTimeout(scrollDispatchTimerRef.current);
+            dispatchPendingScrollIndex();
+          }
+        }
+        pendingMetricsRef.current = metrics;
+        if (draggingRef.current || metricsFrameRef.current !== null) return;
+        metricsFrameRef.current = requestAnimationFrame(() => {
+          metricsFrameRef.current = null;
+          if (!draggingRef.current) flushPendingMetrics();
+        });
+      },
+      [dispatchPendingScrollIndex, flushPendingMetrics],
+    );
+
+    useImperativeHandle(
+      forwardedRef,
+      () => ({
+        updateResponseMetrics: scheduleMetricsUpdate,
+      }),
+      [scheduleMetricsUpdate],
+    );
+
+    /** 実つまみは前の配置を待ち、通知が途絶えた場合も48msを目安に最新位置を読み直す。 */
     const scheduleScrollIndex = useCallback(
       (index: number) => {
         if (
@@ -458,7 +464,13 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
           dispatchPendingScrollIndex();
           return;
         }
-        const delay = Math.max(0, SCROLLBAR_LIST_DISPATCH_INTERVAL_MS - elapsed);
+        const interval =
+          ownedThumbSampleRef.current &&
+          !scrolledSinceDispatchRef.current &&
+          lastDispatchedScrollIndexRef.current !== null
+            ? THUMB_CATCH_UP_MS
+            : SCROLLBAR_LIST_DISPATCH_INTERVAL_MS;
+        const delay = Math.max(0, interval - elapsed);
         scrollDispatchTimerRef.current = setTimeout(dispatchPendingScrollIndex, delay);
       },
       [dispatchPendingScrollIndex],

@@ -590,6 +590,11 @@ test("メディアのないレスは内部部品を作らず、存在する場�
     memo: (component) => component,
     MediaPreviewPriorityContext: {},
     useContext: () => null,
+    useSyncExternalStore: (_, read) => read(),
+    useState: (init) => [init()],
+    useLayoutEffect: () => {},
+    skipSubscription: () => () => {},
+    alwaysReady: () => false,
     InteractiveMediaThumbnailList: "InteractiveMediaThumbnailList",
     element: (type, props) => ({ type, props }),
   });

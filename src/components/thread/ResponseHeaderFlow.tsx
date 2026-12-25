@@ -6,11 +6,25 @@ import { ConfiguredLongPressText } from "./ConfiguredLongPressText";
 import { useViewHeightMeasurement } from "./useViewHeightMeasurement";
 
 type Props = Omit<Parameters<typeof ConfiguredLongPressText>[0], "style" | "onLayout"> & {
+  /** Androidの親が長押しを受ける行では、短押しのない文字を通常のTextにする。 */
+  parentHandlesLongPress?: boolean;
   keepNumberWithNext?: boolean;
   onHeightChange?: (height: number) => void;
   textStyle?: TextProps["style"];
   style?: StyleProp<ViewStyle>;
 };
+
+/** 強調や別名バッジを含まない番号・ID・件数は、一つの文字列としてnativeに渡す。 */
+function compactHeaderText(children: ReactNode) {
+  if (!Array.isArray(children)) return children;
+  let text = "";
+  for (const child of children) {
+    if (child == null || typeof child === "boolean") continue;
+    if (typeof child !== "string" && typeof child !== "number") return children;
+    text += child;
+  }
+  return text;
+}
 
 /** Fragmentを境界にせず、隣接する文字列を結合して表示ブロックを取り出す。 */
 function collectBlocks(children: ReactNode): { key: string; node: ReactNode }[] {
@@ -21,14 +35,14 @@ function collectBlocks(children: ReactNode): { key: string; node: ReactNode }[] 
     text = "";
   };
   const visit = (nodes: ReactNode, path: string) => {
-    Children.toArray(nodes).forEach((node) => {
+    Children.forEach(nodes, (node, index) => {
       if (isValidElement<{ children?: ReactNode }>(node) && node.type === Fragment) {
-        visit(node.props.children, `${path}/${node.key}`);
+        visit(node.props.children, `${path}/${node.key ?? index}`);
       } else if (typeof node === "string" || typeof node === "number") {
         text += node;
       } else if (node !== null && node !== undefined && typeof node !== "boolean") {
         flushText();
-        blocks.push({ key: `${path}/${isValidElement(node) ? node.key : "node"}`, node });
+        blocks.push({ key: `${path}/${isValidElement(node) ? (node.key ?? index) : index}`, node });
       }
     });
   };
@@ -44,6 +58,7 @@ function collectBlocks(children: ReactNode): { key: string; node: ReactNode }[] 
 export function ResponseHeaderFlow({
   children,
   keepNumberWithNext,
+  parentHandlesLongPress,
   onHeightChange,
   style,
   textStyle,
@@ -58,15 +73,27 @@ export function ResponseHeaderFlow({
       isValidElement<TextProps>(block.node) &&
       (block.node.type === Text || block.node.type === ConfiguredLongPressText)
     ) {
+      const content = compactHeaderText(block.node.props.children);
+      const onPress = block.node.props.onPress ?? textProps.onPress;
+      const style = [textStyle, block.node.props.style, blockStyle];
+      if (parentHandlesLongPress && !onPress) {
+        return (
+          <Text key={block.key} accessibilityLabel={block.node.props.accessibilityLabel} style={style}>
+            {content}
+          </Text>
+        );
+      }
       return (
         <ConfiguredLongPressText
           {...textProps}
           {...block.node.props}
           key={block.key}
-          onPress={block.node.props.onPress ?? textProps.onPress}
+          onPress={onPress}
           onLongPress={block.node.props.onLongPress ?? textProps.onLongPress}
-          style={[textStyle, block.node.props.style, blockStyle]}
-        />
+          style={style}
+        >
+          {content}
+        </ConfiguredLongPressText>
       );
     }
     return (

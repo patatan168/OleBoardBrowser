@@ -1,5 +1,15 @@
 /** サムネイルの横並び表示・取得制御と、画像・動画ビューアーへの操作を提供する。 */
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
@@ -35,6 +45,7 @@ import { IgnoreHistorySwipeContext } from "@/components/navigation/useHistorySwi
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { openExternalUrl } from "@/functions/common/openExternalUrl";
+import { hasMediaPreviewCache } from "@/functions/media/mediaPreviewCache";
 import { hasMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import { getMediaImageSizePolicy, getThumbnailWidth, type MediaDisplaySettings } from "@/functions/media/mediaSettings";
@@ -52,10 +63,13 @@ import {
   EDGE_NAVIGATION_HORIZONTAL_DISTANCE,
 } from "@/functions/thread/edgeNavigationGesture";
 import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
+import { getDeferredMediaMountHeight } from "@/functions/thread/responseBodyRenderProgress";
 import { ResponseFlickGestureSurface } from "./ResponseFlickGestureSurface";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
 
 type Props = {
+  /** インデントと余白を引いた本文幅。幅が不明なら横スクロールを維持する。 */
+  availableWidth?: number;
   mediaLinks: readonly MediaLink[];
   settings: MediaDisplaySettings;
   warningCount: number;
@@ -72,7 +86,7 @@ type Props = {
   suspendPreviews?: boolean;
   /** 縦の先読み範囲外では、表示済み・キャッシュ済みでもプレビューViewを解放する。 */
   releasePreviews?: boolean;
-  /** 高速通過中の新規デコード・取得だけを待たせる。 */
+  /** 高速通過中の動画フレーム生成とアルバム解決だけを待たせる。 */
   deferStartingPreviews?: boolean;
 };
 
@@ -87,6 +101,7 @@ export type MediaThumbnailGestureTouchHandlers = {
 type MediaGestureScrollViewProps = ScrollViewProps & {
   gestureTouchHandlers?: MediaThumbnailGestureTouchHandlers;
   horizontalSwipeEnabled: boolean;
+  fitsSingleCard: boolean;
 };
 
 const THUMBNAIL_HORIZONTAL_OWNERSHIP_DISTANCE = 8;
@@ -96,6 +111,7 @@ const THUMBNAIL_VERTICAL_RELEASE_DISTANCE = 16;
 function MediaGestureScrollView({
   gestureTouchHandlers,
   horizontalSwipeEnabled,
+  fitsSingleCard,
   ...scrollViewProps
 }: MediaGestureScrollViewProps) {
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -145,7 +161,11 @@ function MediaGestureScrollView({
 
   return (
     <GestureDetector gesture={composedGesture}>
-      <ScrollView ref={scrollViewRef} {...scrollViewProps} />
+      {fitsSingleCard ? (
+        <View style={scrollViewProps.style}>{scrollViewProps.children}</View>
+      ) : (
+        <ScrollView ref={scrollViewRef} {...scrollViewProps} />
+      )}
     </GestureDetector>
   );
 }
@@ -170,6 +190,7 @@ function getThumbnailDimensions(thumbnailSize: MediaDisplaySettings["thumbnailSi
  * @returns 対応メディアがない場合はnull。
  */
 const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailList({
+  availableWidth,
   mediaLinks,
   settings,
   warningCount,
@@ -230,6 +251,8 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const previewScrollOffsetRef = useRef(0);
   const [horizontalScrollStarted, setHorizontalScrollStarted] = useState(Platform.OS !== "android");
   const previewViewportWidth = previewViewportWidthRef.current;
+  // 1枚なら余白の開始位置が確定しているため、実測幅による再描画を省く。
+  const singleAndroidCard = Platform.OS === "android" && mediaLinks.length === 1;
   const mediaBlankTargetWidth = getMediaBlankTargetWidth(previewViewportWidth, mediaLinks.length, width, THUMBNAIL_GAP);
   const mediaPreviewWindow = getMediaPreviewWindow(
     firstVisiblePreviewIndex,
@@ -394,11 +417,12 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
         <MediaGestureScrollView
           gestureTouchHandlers={gestureTouchHandlers}
           horizontalSwipeEnabled={mediaLinks.length > 1}
+          fitsSingleCard={singleAndroidCard && availableWidth !== undefined && availableWidth >= width}
           horizontal
           directionalLockEnabled
           nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
-          onLayout={handlePreviewViewportLayout}
+          onLayout={singleAndroidCard ? undefined : handlePreviewViewportLayout}
           onScrollBeginDrag={horizontalScrollStarted ? undefined : () => setHorizontalScrollStarted(true)}
           onScroll={mediaLinks.length > 1 ? handlePreviewScroll : undefined}
           scrollEventThrottle={16}
@@ -508,7 +532,9 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     refreshVersion={refreshVersion}
                     dark={isDark}
                     imageSizePolicy={imageSizePolicy}
-                    deferStartingPreview={deferStartingPreviews}
+                    deferStartingPreview={
+                      deferStartingPreviews && (media.previewType === "video" || media.previewResolver === "imgurAlbum")
+                    }
                     onReady={markPreviewReady}
                     loadPreview={
                       !releasePreviews &&
@@ -542,10 +568,10 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
             <View style={{ width: (mediaLinks.length - cardEnd - 1) * stride - THUMBNAIL_GAP }} />
           ) : null}
         </MediaGestureScrollView>
-        {mediaBlankTargetWidth > 0 && (onBackgroundPress || onBackgroundLongPress)
+        {(singleAndroidCard || mediaBlankTargetWidth > 0) && (onBackgroundPress || onBackgroundLongPress)
           ? renderBlankTarget(
               onBackgroundPress ? "このレスの安価ツリーを表示。長押しでレスメニュー" : "長押しでレスメニュー",
-              [styles.mediaBlankTapTarget, { width: mediaBlankTargetWidth }],
+              [styles.mediaBlankTapTarget, singleAndroidCard ? { left: stride } : { width: mediaBlankTargetWidth }],
               shouldSuppressGesturePress,
             )
           : null}
@@ -634,10 +660,80 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   );
 });
 
+/** つまみ移動中に初めて入るキャッシュ済み画像だけ、横送り・保存の準備を減速まで待つ。 */
+function ScrollingThumbnails({ mediaLinks, settings }: Props) {
+  const { isDark } = useAppTheme();
+  const { width: viewport } = useWindowDimensions();
+  const viewerActive = useMediaViewerActive();
+  const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
+  const count = Math.ceil(viewport / (width + THUMBNAIL_GAP));
+  const imageSizePolicy = getMediaImageSizePolicy(settings);
+  return (
+    <View pointerEvents="none" style={[styles.scrolling, { height: getDeferredMediaMountHeight(width, true) }]}>
+      {!viewerActive &&
+        mediaLinks.slice(0, count).map((media, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 同一URLの重複を本文中の位置で区別する。
+          <View key={`${media.url}:${index}`} style={[styles.card, { width, height }]}>
+            <MediaPreview
+              media={media}
+              width={width}
+              height={height}
+              blurred={false}
+              refreshVersion={0}
+              dark={isDark}
+              imageSizePolicy={imageSizePolicy}
+            />
+          </View>
+        ))}
+    </View>
+  );
+}
+
+/** 未取得画像は通常の取得キューを維持し、減速時にリクエストをやり直さない。 */
+function canShowScrollingThumbnails(props: Props) {
+  return (
+    props.mediaLinks.length > 0 &&
+    !props.deferPreviews &&
+    !props.suspendPreviews &&
+    !props.releasePreviews &&
+    !(props.settings.mosaicEnabled && props.warningCount >= props.settings.negativeThreshold) &&
+    props.mediaLinks.every(
+      (media) =>
+        media.type === "image" &&
+        !media.previewResolver &&
+        media.previewType === "image" &&
+        hasMediaPreviewCache(media.previewUrl),
+    )
+  );
+}
+
+const skipSubscription = () => () => {};
+const alwaysReady = () => false;
+
 /** 操作可能なメディアプレビューを表示する。 */
 export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props) {
   // 先読み境界を跨いでもレス本文と引用は作り直さず、画像列だけを切り替える。
   const cell = useContext(MediaPreviewPriorityContext);
+  const eligible = Boolean(
+    cell?.active && cell.priorities.navigation && cell.priorities.isDeferred() && canShowScrollingThumbnails(props),
+  );
+  const [entering, setEntering] = useState(() => eligible);
+  const motion =
+    cell?.active &&
+    (entering ||
+      props.mediaLinks.some((media) => media.previewType === "video" || media.previewResolver === "imgurAlbum"))
+      ? cell.priorities
+      : null;
+  const deferred = useSyncExternalStore(
+    motion?.subscribeDeferral ?? skipSubscription,
+    motion?.isDeferred ?? alwaysReady,
+    alwaysReady,
+  );
+  const scrolling = entering && deferred && eligible;
+  useLayoutEffect(() => {
+    if (entering && !scrolling) setEntering(false);
+  }, [entering, scrolling]);
+  if (scrolling) return <ScrollingThumbnails {...props} />;
   if (props.mediaLinks.length === 0) return null;
   if (!cell) return <InteractiveMediaThumbnailList {...props} />;
   return (
@@ -645,7 +741,7 @@ export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props)
       {...props}
       suspendPreviews={!cell.active || props.suspendPreviews}
       releasePreviews={!cell.active || props.releasePreviews}
-      deferStartingPreviews={cell.deferred || props.deferStartingPreviews}
+      deferStartingPreviews={deferred || props.deferStartingPreviews}
     />
   );
 });
@@ -653,6 +749,7 @@ export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props)
 const styles = StyleSheet.create({
   noPointerEvents: { pointerEvents: "none" },
   mediaScrollerContainer: { position: "relative", marginTop: 10 },
+  scrolling: { paddingTop: 10, flexDirection: "row", gap: THUMBNAIL_GAP, overflow: "hidden" },
   scroller: { flex: 1 },
   content: { flexGrow: 1, gap: THUMBNAIL_GAP },
   mediaBlankTapTarget: { position: "absolute", top: 0, right: 0, bottom: 0 },
