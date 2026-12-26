@@ -5,7 +5,9 @@ import {
   clearMediaPreviewFailures,
   forgetMediaPreviewFailure,
   hasMediaPreviewFailure,
+  isMissingThumbnail,
   rememberMediaPreviewFailure,
+  rememberMissingThumbnail,
 } from "./mediaPreviewFailureMemory.ts";
 
 test.beforeEach(() => clearMediaPreviewFailures());
@@ -55,4 +57,18 @@ test("Imgurのアルバムと画像は60秒間の再取得を抑え、再表示�
   assert.equal(failures.hasMediaPreviewFailure(imgurUrls[0]), true);
   failures.forgetMediaPreviewFailure(imgurUrls[0]);
   assert.equal(failures.hasMediaPreviewFailure(imgurUrls[0]), false);
+});
+
+test("取得できないサイズだけを区別し、手動再取得とキャッシュ削除で解除する", () => {
+  const url = "https://example.test/sd.jpg";
+  rememberMediaPreviewFailure(url, true);
+  assert.equal(isMissingThumbnail(url), false);
+  rememberMissingThumbnail(url);
+  assert.equal(isMissingThumbnail(url), true);
+  assert.equal(hasMediaPreviewFailure(url), true);
+  forgetMediaPreviewFailure(url);
+  assert.equal(isMissingThumbnail(url), false);
+  rememberMissingThumbnail(url);
+  clearMediaPreviewFailures();
+  assert.equal(isMissingThumbnail(url), false);
 });

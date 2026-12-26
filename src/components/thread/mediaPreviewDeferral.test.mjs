@@ -169,7 +169,6 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
     useMediaPreviewCacheReady: () => true,
     nativeAdaptiveThumbnailFit: "adaptive",
     shouldStopMediaAutoRetry,
-    useMediaPreviewLoadPermit: () => ({ permitted: true, cached: true }),
     isAnimatedImageUrl: () => false,
     getMediaPreviewImageSource: (url) => ({ uri: url }),
     rememberMediaPreviewCache: (url) => notified.push(url),
@@ -177,7 +176,7 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
     Image: "Image",
     LoadingMediaThumbnail: "Loading",
   };
-  const render = createRenderer("AdaptiveCachedMediaThumbnail", options);
+  const render = createRenderer("CachedThumbnail", options);
   const props = { url: "cached.png", onReady: () => notified.push("ready") };
   const image = render(props);
   assert.equal(image.type, "Image");
@@ -186,17 +185,16 @@ test("再表示する静止画は成功を一度だけ通知し、失敗時は�
   assert.deepEqual(notified, ["cached.png", "ready"]);
   image.props.onError();
   assert.equal(render(props).type, "Loading");
-  const failed = createRenderer("AdaptiveCachedMediaThumbnail", options)(props);
+  const failed = createRenderer("CachedThumbnail", options)(props);
   failed.props.onError();
   failed.props.onDisplay();
   assert.deepEqual(notified, ["cached.png", "ready"], "失敗後の遅延通知を受け付けない");
   for (const disabled of [
     { useMediaPreviewCacheReady: () => false },
     { nativeAdaptiveThumbnailFit: undefined },
-    { useMediaPreviewLoadPermit: () => ({ permitted: true, cached: false }) },
     { isAnimatedImageUrl: () => true },
   ]) {
-    assert.equal(createRenderer("AdaptiveCachedMediaThumbnail", { ...options, ...disabled })(props).type, "Loading");
+    assert.equal(createRenderer("CachedThumbnail", { ...options, ...disabled })(props).type, "Loading");
   }
 });
 
@@ -342,4 +340,46 @@ test("旧画像の遅れた完了通知で次の画像の読み込み枠を解�
   second.settle();
   assert.deepEqual(finished, [2]);
   cleanup();
+});
+
+test("高解像度版がなければ通常版へ一度だけ戻り、再マウントでも維持する", () => {
+  const missing = new Set();
+  const media = { type: "video", previewType: "image", url: "video", previewUrl: "hq" };
+  const props = { media, sizedUrl: "sd" };
+  const options = {
+    isYouTubeThumbnailUrl: () => true,
+    isMissingThumbnail: (url) => missing.has(url),
+    rememberMissingThumbnail: (url) => missing.add(url),
+  };
+  const render = createRenderer("MediaPreview", options);
+  const preferred = render(props);
+  assert.equal(preferred.props.url, "sd");
+  assert.equal(render({ ...props, onlyCached: true }).props.onMissing, undefined);
+  preferred.props.onMissing();
+  assert.equal(render(props).props.url, "hq");
+  assert.equal(render(props).props.onMissing, undefined);
+  assert.equal(createRenderer("MediaPreview", options)(props).props.url, "hq");
+});
+
+test("確認済みの画像は待機処理を作らず、未確認の画像は表示中に再マウントしない", () => {
+  const known = new Set(["cached"]);
+  const options = {
+    hasMediaPreviewCache: (url) => known.has(url),
+    CachedThumbnail: "Cached",
+    PendingMediaThumbnail: "Pending",
+  };
+  const render = createRenderer("AdaptiveCachedMediaThumbnail", options);
+  assert.equal(render({ url: "cached" }).type, "Cached");
+  assert.equal(render({ url: "new" }).type, "Pending");
+  known.add("new");
+  assert.equal(render({ url: "new" }).type, "Pending");
+  assert.equal(createRenderer("AdaptiveCachedMediaThumbnail", options)({ url: "new" }).type, "Cached");
+  for (const cached of [true, false]) {
+    const pending = createRenderer("PendingMediaThumbnail", {
+      useMediaPreviewLoadPermit: () => ({ permitted: true, cached }),
+      CachedThumbnail: "Cached",
+      LoadingMediaThumbnail: "Loading",
+    });
+    assert.equal(pending({ url: "new" }).type, cached ? "Cached" : "Loading");
+  }
 });

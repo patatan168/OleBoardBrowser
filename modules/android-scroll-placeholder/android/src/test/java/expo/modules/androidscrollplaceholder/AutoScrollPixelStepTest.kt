@@ -18,6 +18,20 @@ class AutoScrollPixelStepTest {
     }
   }
 
+  @Test fun uniformFrameIntervalsKeepTheOriginalRoundingAccuracy() {
+    for (hz in listOf(60, 90, 120, 144)) {
+      val clock = AutoScrollFrameClock()
+      val pixels = AutoScrollPixelStep()
+      val baseline = AutoScrollPixelStep()
+      val interval = 1_000_000_000L / hz
+      val scale = 600.0 * 2.625 / 1e9
+      repeat(hz * 10) {
+        val distance = clock.advance(interval) * scale
+        assertEquals(baseline.advance(interval * scale), pixels.advance(distance, interval * scale, clock.delayRatio))
+      }
+    }
+  }
+
   @Test fun smallFluctuationsKeepStepsStableWithoutLosingDistance() {
     val pixels = AutoScrollPixelStep()
     val steps = List(160) { i ->
@@ -45,6 +59,15 @@ class AutoScrollPixelStepTest {
     }
   }
 
+  private fun rollingSpeedError(steps: List<Int>, durations: List<Long>, density: Double, speed: Double): Double {
+    // 各フレームを起点に、直後の16回で実際に進んだ距離と経過時間から速度を求める。
+    val errors = (0..steps.size - 16).map { start ->
+      val seconds = durations.subList(start, start + 16).sum() / 1e9
+      steps.subList(start, start + 16).sum() / density / seconds - speed
+    }
+    return kotlin.math.sqrt(errors.map { it * it }.average())
+  }
+
   @Test fun rollingSixteenFrameSpeedTracksTheTargetUnderUnevenLoad() {
     val clock = AutoScrollFrameClock()
     val pixels = AutoScrollPixelStep()
@@ -56,18 +79,29 @@ class AutoScrollPixelStepTest {
     val speed = 600.0
     val durations = List(640) { 16_666_666L * intervals[it % intervals.size] }
     val scale = density * speed / 1e9
-    val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale) }
-    // 各フレームを起点に、直後の16回で実際に進んだ距離と経過時間から速度を求める。
-    val errors = (0..steps.size - 16).map { start ->
-      val seconds = durations.subList(start, start + 16).sum() / 1e9
-      steps.subList(start, start + 16).sum() / density / seconds - speed
-    }
-    val rms = kotlin.math.sqrt(errors.map { it * it }.average())
+    val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale, clock.delayRatio) }
+    val rms = rollingSpeedError(steps, durations, density, speed)
     assertTrue("16-frame speed error: $rms dp/s", rms < 17.0)
     val changes = steps.zipWithNext { a, b -> abs(a - b) }
     assertTrue(steps.all { it > 0 })
     assertTrue(changes.average() < 0.15)
     assertTrue(changes.count { it > 0 } <= changes.size / 10)
+  }
+
+  @Test fun intermittentLateFramesAvoidRepeatedAccelerationAndBraking() {
+    val clock = AutoScrollFrameClock()
+    val pixels = AutoScrollPixelStep()
+    val scale = 600.0 * 2.625 / 1e9
+    // リンクや画像を含む行の出入りで散発的に1周期遅れ、通常の描画に戻る。
+    val durations = List(600) { if (it % 40 in listOf(20, 29)) 33_333_332L else 16_666_666L }
+    val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale, clock.delayRatio) }
+    val changes = steps.zipWithNext { a, b -> abs(a - b) }
+    assertTrue(steps.all { it > 0 })
+    assertTrue("changes: ${changes.count { it > 0 }}", changes.count { it > 0 } <= steps.size / 16)
+    val rms = rollingSpeedError(steps, durations, 2.625, 600.0)
+    assertTrue("16-frame speed error: $rms dp/s", rms < 30.3)
+    assertTrue(changes.all { it <= 1 })
+    assertTrue(abs(steps.sum() - durations.sum() * scale) < 2 * 26.25)
   }
 
   @Test fun roundingDebtNeverStopsAFullPixelFrame() {

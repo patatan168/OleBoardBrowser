@@ -1,5 +1,7 @@
 package expo.modules.androidscrollplaceholder
 
+import kotlin.math.abs
+
 /** 単発の描画遅延による跳ねを抑え、余った時間を後続のフレームに分配する。 */
 internal class AutoScrollFrameClock {
   private var previous = Long.MAX_VALUE
@@ -13,9 +15,16 @@ internal class AutoScrollFrameClock {
   private var olderStep = 0L
   private var lastMotion = 0L
   private var settling = false
+  private var regularFrames = 0
+  private val regularCadence get() = regularFrames == recent.size * 2
+  private var baseInterval = 0L
   private var stableSteps = 0
   private var smoothingFrames = 0
   private var carry = 0L
+
+  /** 補正量が通常周期の1/64を下回ったら、端数の許容幅を徐々に戻す。 */
+  val delayRatio: Double
+    get() = if (regularCadence) ((lastMotion - baseInterval) * 64.0 / baseInterval).coerceIn(0.0, 1.0) else 0.0
 
   fun reset() {
     previous = Long.MAX_VALUE
@@ -28,6 +37,8 @@ internal class AutoScrollFrameClock {
     olderStep = 0L
     lastMotion = 0L
     settling = false
+    regularFrames = 0
+    baseInterval = 0L
     stableSteps = 0
     smoothingFrames = 0
     carry = 0L
@@ -43,6 +54,17 @@ internal class AutoScrollFrameClock {
     for (sample in recent) {
       if (sample > normalLimit) lateFrames++
       extra += (sample - interval).coerceIn(0L, interval * 2)
+    }
+    // 描画周期が安定したら、散発的な遅れにも平滑化を適用する。微小な時刻の揺れは許容する。
+    if (abs(interval - baseInterval) > interval / 32) {
+      baseInterval = interval
+      regularFrames = 0
+    }
+    // 直近8回の過半数が遅れたら通常周期の想定を外す。中間の負荷では判定を維持する。
+    if (lateFrames > recent.size / 2 || hasTwoWindows) {
+      regularFrames = 0
+    } else if (lateFrames <= 1 && !regularCadence) {
+      regularFrames++
     }
     // 連続した2回の遅れは単発と同様に扱い、間に通常の描画を挟めば早めに平滑化する。
     val repeated = lateFrames == 2 && (smoothingFrames > 0 || (previous <= normalLimit && elapsed > normalLimit))
@@ -85,14 +107,17 @@ internal class AutoScrollFrameClock {
     carry = minOf(available - step, interval * 4, 64_000_000L)
     // 描画遅延が続く間は直前の移動量を優先し、細かな時間の揺れをピクセル移動に伝えにくくする。
     stableSteps = if (step == lastStep) minOf(stableSteps + 1, recent.size) else 1
-    val target = if (smoothingFrames > 0) {
-      smoothingFrames--
-      if (hasTwoWindows) {
-        settling = true
-        // 一定周期に収束したら、端数を残さずその周期に合わせる。
-        if (stableSteps == recent.size) step else lastMotion + (step - lastMotion) / 24
-      } else (step + 2 * lastStep + olderStep) / 4
-    } else step
+    val smoothing = smoothingFrames > 0
+    if (smoothing) smoothingFrames--
+    if (smoothing && hasTwoWindows) settling = true
+    val target = when {
+      // 通常周期では繰越を含むstepを再度ならさず、実際の遅れをそのフレームから反映する。
+      regularCadence -> minOf(maxStep, lastMotion + (duration - lastMotion) / 32)
+      smoothing && hasTwoWindows && stableSteps < recent.size ->
+        lastMotion + (step - lastMotion) / 24
+      smoothing && !hasTwoWindows -> (step + 2 * lastStep + olderStep) / 4
+      else -> step
+    }
     // 遅延が解消した瞬間も滑らかに通常周期へ戻す。
     val motion = if (settling) {
       val maxChange = (interval / 16).coerceAtLeast(1L)

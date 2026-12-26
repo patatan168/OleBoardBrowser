@@ -33,9 +33,32 @@ export function getStableThumbnailDimensions(
   return { url, width, height };
 }
 
+const YOUTUBE_POSTERS = [
+  [320, 180, "mqdefault"],
+  [480, 360, "hqdefault"],
+  [640, 480, "sddefault"],
+  [1280, 720, "maxresdefault"],
+] as const;
+
+/** Androidの動画サムネイル枠を満たす最小のYouTube配信サイズを選ぶ。 */
+export function getYouTubePosterUrl(url: string, widthPx: number, heightPx: number): string {
+  if (!(widthPx > 0 && heightPx > 0) || !/^https:\/\/i\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{11}\/hqdefault\.jpg$/u.test(url))
+    return url;
+  const poster = YOUTUBE_POSTERS.find(([w, h]) => w >= widthPx && h >= heightPx) ?? YOUTUBE_POSTERS[3];
+  return url.replace("hqdefault.jpg", `${poster[2]}.jpg`);
+}
+
+const YOUTUBE_PLACEHOLDER_WIDTH = 120;
+const YOUTUBE_PLACEHOLDER_HEIGHT = 90;
+
+/** Androidのcover縮小で通常画像が代替画像と同寸にならない枠だけ、縮小デコードを許可する。 */
+export function canDownscaleYouTubePoster(widthPx: number, heightPx: number) {
+  return Math.floor(widthPx) > YOUTUBE_PLACEHOLDER_WIDTH && Math.floor(heightPx) > YOUTUBE_PLACEHOLDER_HEIGHT;
+}
+
 /** hqdefaultで取得失敗時に返る代替画像の寸法。通常の画像や低解像度版には適用しない。 */
 export function isYouTubePlaceholder(width: number, height: number) {
-  return width === 120 && height === 90;
+  return width === YOUTUBE_PLACEHOLDER_WIDTH && height === YOUTUBE_PLACEHOLDER_HEIGHT;
 }
 
 /**

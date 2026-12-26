@@ -47,7 +47,11 @@ import { MediaPreviewPressContext } from "./MediaPreviewPressable";
 
 type Props = Omit<ImageProps, "source"> & {
   /** 動画の静止画は、代替画像の判定を通過してからバッジを表示する。 */
-  videoPoster?: { badge: ReactElement; isPlaceholder: (width: number, height: number) => boolean };
+  videoPoster?: {
+    badge: ReactElement;
+    isPlaceholder: (width: number, height: number) => boolean;
+    onMissing?: () => void;
+  };
   /** 静止画を表示できても、アニメーション判定中は読み込み表示を保つ。 */
   awaitingAnimation?: boolean;
   imageStyle?: ImageProps["style"];
@@ -416,6 +420,7 @@ export function CachedMediaImage({
             if (videoPoster?.isPlaceholder(event.source.width, event.source.height)) {
               activeLoad.current = null;
               failPreview({ error: "動画のサムネイルを取得できません" }, true);
+              videoPoster.onMissing?.();
               return;
             }
             markLoadSucceeded();

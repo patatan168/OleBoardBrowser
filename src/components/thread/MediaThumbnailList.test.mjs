@@ -9,6 +9,7 @@ import * as contrastColors from "../../constants/contrastColors.ts";
 import * as mediaHttpFailure from "../../functions/media/mediaHttpFailure.ts";
 import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
 import { countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
+import * as thumbnailFit from "../../functions/media/thumbnailFit.ts";
 import { ThreadPreviewRequests } from "../media/ThreadPreviewRequests.ts";
 
 const image = (url) => ({ url, previewUrl: url, type: "image", previewType: "image", openInApp: true });
@@ -61,6 +62,7 @@ function fixture(props, refreshHook, requests = null) {
   };
   Object.assign(dependencies, {
     "@/constants/contrastColors": contrastColors,
+    "@/functions/media/thumbnailFit": thumbnailFit,
     react: {
       useSyncExternalStore: (_, read) => read(),
       memo: (component) => component,
@@ -90,7 +92,9 @@ function fixture(props, refreshHook, requests = null) {
         Simultaneous: (...gestures) => ({ kind: "simultaneous", gestures }),
       },
     },
-    "@/components/common/useWindowDimensions": { useWindowDimensions: () => ({ width: 400 }) },
+    "@/components/common/useWindowDimensions": {
+      useWindowDimensions: () => ({ width: 400, scale: props.scale ?? 2.625 }),
+    },
     "react-native": {
       ...dependencies["react-native"],
       Platform: { OS: "android" },
@@ -482,4 +486,28 @@ test("Androidでは本文幅に収まる単独カードだけ横スクロール�
     fixture({ mediaLinks: [...mediaLinks, image("two")], availableWidth: 400 }).cardContainer(),
     "ScrollView",
   );
+});
+
+test("Xの一覧・拡大に同じURLを使い、異なるサイズのキャッシュだけでは携帯回線の保留を解除しない", () => {
+  const url = "https://pbs.twimg.com/media/TestAsset?format=png&name=large";
+  const mediaLinks = [image(url)];
+  const normal = fixture({ mediaLinks });
+  assert.equal(normal.activePreviews()[0].props.sizedUrl, undefined);
+  assert.equal(normal.activePreviews()[0].props.media.previewUrl, url);
+  assert.equal(normal.press(0).mediaItems[0].previewUrl, url);
+  assert.equal(
+    fixture({ mediaLinks, deferPreviews: true, cached: new Set([url.replace("large", "small")]) }).activePreviews()
+      .length,
+    0,
+  );
+  assert.equal(fixture({ mediaLinks, deferPreviews: true, cached: new Set([url]) }).activePreviews().length, 1);
+});
+
+test("XとYouTubeの混在時も動画のポスターだけサイズを選ぶ", () => {
+  const url = "https://pbs.twimg.com/media/TestAsset.jpg";
+  const poster = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg";
+  const mediaLinks = [image(url), { ...image(poster), type: "video" }];
+  const cards = fixture({ mediaLinks, scale: 4.5 }).activePreviews();
+  assert.equal(cards[0].props.sizedUrl, url);
+  assert.equal(cards[1].props.sizedUrl, poster.replace("hqdefault", "sddefault"));
 });

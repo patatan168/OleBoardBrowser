@@ -56,6 +56,7 @@ import {
 } from "@/functions/media/mediaThumbnailLayout";
 import type { MediaLink } from "@/functions/media/mediaUrl";
 import { setMediaViewerActive, useMediaViewerActive } from "@/functions/media/mediaViewerActivity";
+import { getYouTubePosterUrl } from "@/functions/media/thumbnailFit";
 import { hasVideoThumbnailCache } from "@/functions/media/videoThumbnailMemory";
 import { disallowAndroidAncestorTouchInterception } from "@/functions/thread/androidTouchInterception";
 import {
@@ -209,7 +210,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   deferStartingPreviews = false,
 }: Props) {
   const { isDark } = useAppTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, scale } = useWindowDimensions();
   const imageMediaLinks = useMemo(() => mediaLinks.filter((media) => media.type === "image"), [mediaLinks]);
   const [locallyRevealedUrls, setLocallyRevealedUrls] = useState<Set<string>>(() => new Set());
   const previewRequests = useContext(ThreadPreviewRequestsContext);
@@ -227,6 +228,18 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const localStateIdentityRef = useRef({ mediaLinks, width: getThumbnailWidth(settings.thumbnailSize) });
   const lastLongPressRef = useRef<{ url: string; at: number } | null>(null);
   const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
+  // 画像はビューアー・保存と同じURLを使い、YouTubeの動画ポスターだけ配信サイズを選ぶ。
+  const previewUrls = useMemo(
+    () =>
+      Platform.OS === "android" && mediaLinks.some((media) => media.type === "video" && media.previewType === "image")
+        ? mediaLinks.map((media) =>
+            media.type === "video" && media.previewType === "image"
+              ? getYouTubePosterUrl(media.previewUrl, width * scale, height * scale)
+              : media.previewUrl,
+          )
+        : undefined,
+    [mediaLinks, width, height, scale],
+  );
   const {
     batchSelectionVisible,
     setBatchSelectionVisible,
@@ -280,11 +293,12 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const cacheChecksEnabled = !suspendPreviews && !releasePreviews && deferPreviews;
   const cacheCheckUrls = useMemo(() => {
     if (!cacheChecksEnabled) return EMPTY_CACHE_CHECK_URLS;
-    return mediaLinks.flatMap((media) => {
+    return mediaLinks.flatMap((media, index) => {
       if (media.previewResolver || media.previewType !== "image") return [];
-      return [media.previewUrl];
+      const sized = previewUrls?.[index];
+      return sized && sized !== media.previewUrl ? [sized, media.previewUrl] : [media.previewUrl];
     });
-  }, [mediaLinks, cacheChecksEnabled]);
+  }, [mediaLinks, previewUrls, cacheChecksEnabled]);
   const cachedPreviewUrls = useCachedMediaPreviewUrls(cacheCheckUrls, cacheChecksEnabled);
 
   /** 画面外へ解放したプレビューを、再表示時の保持対象から外す。 */
@@ -359,17 +373,19 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   }, [width]);
 
   /** サムネイルとビューアーで、注意画像の公開状態と携帯回線の取得保留を共有する。 */
-  const getPreviewVisibility = (media: MediaLink) => {
+  const getPreviewVisibility = (media: MediaLink, index: number) => {
     const hidden = shouldHide && !locallyRevealedUrls.has(media.url) && !revealedWarningMediaUrls?.has(media.url);
+    const onlyCached = deferPreviews && !refreshByUrl.has(media.url);
+    const sizedUrl = previewUrls?.[index];
+    const cachedOriginal = cachedPreviewUrls.has(media.previewUrl);
     const previewDeferred =
-      deferPreviews &&
-      !refreshByUrl.has(media.url) &&
+      onlyCached &&
       !readyPreviewUrls?.has(media.url) &&
       // 動画のディスク照会は、取得保留の判断に必要な場合だけ行う。
       !(media.previewType === "video"
         ? hasVideoThumbnailCache(getMediaRequestUrl(media.previewUrl))
-        : cachedPreviewUrls.has(media.previewUrl));
-    return { hidden, previewDeferred };
+        : cachedOriginal || cachedPreviewUrls.has(sizedUrl ?? media.previewUrl));
+    return { hidden, previewDeferred, sizedUrl: onlyCached && cachedOriginal ? undefined : sizedUrl, onlyCached };
   };
 
   /** 表示を許可した画像・動画を本文順にまとめ、タップした位置から開く。 */
@@ -377,7 +393,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     let selectedIndex = -1;
     const allowedLinks: MediaLink[] = [];
     mediaLinks.forEach((media, index) => {
-      const { hidden, previewDeferred } = getPreviewVisibility(media);
+      const { hidden, previewDeferred } = getPreviewVisibility(media, index);
       if (hidden || previewDeferred) return;
       if (index === mediaIndex) selectedIndex = allowedLinks.length;
       allowedLinks.push(media);
@@ -432,7 +448,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
           {cardStart > 0 ? <View style={{ width: cardStart * stride - THUMBNAIL_GAP }} /> : null}
           {mediaLinks.slice(cardStart, cardEnd + 1).map((media, offset) => {
             const mediaIndex = cardStart + offset;
-            const { hidden, previewDeferred } = getPreviewVisibility(media);
+            const { hidden, previewDeferred, sizedUrl, onlyCached } = getPreviewVisibility(media, mediaIndex);
             // 失敗表示は通信なしで復元し、明示操作までビューアーの先読みからも除外する。
             const failedWhileDeferred =
               previewDeferred &&
@@ -526,6 +542,8 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   <MediaPreview
                     key={`${media.url}-preview-${refreshVersion}`}
                     media={media}
+                    sizedUrl={refreshVersion > 0 ? undefined : sizedUrl}
+                    onlyCached={onlyCached}
                     width={width}
                     height={height}
                     blurred={hidden}

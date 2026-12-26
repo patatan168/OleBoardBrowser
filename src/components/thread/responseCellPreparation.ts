@@ -15,11 +15,15 @@ export function mayRenderResponseBodyInChunks(item: TreeResponse): boolean {
   );
 }
 
-/** 両方ともURLなしと解析済みの場合だけ、画像の先読み・解放通知を省く。 */
+/** DAT解析でメディアなしと確定した通常リンクを除外し、ヒントのない旧データは本文判定へ残す。 */
+export function mayHaveResponseMedia(item: typeParseDat): boolean {
+  if (item.bodyHasUrlScheme === undefined) return true;
+  return item.bodyHasUrlScheme && item.mediaLayoutHint !== MEDIA_LAYOUT_NONE;
+}
+
+/** 引用元と新着のどちらかにメディアがあれば先読み・解放通知を届ける。 */
 export function mayRenderResponseMedia(item: TreeResponse): boolean {
-  return (
-    item.bodyHasUrlScheme !== false || (item.treeRepost !== undefined && item.treeRepost.bodyHasUrlScheme !== false)
-  );
+  return mayHaveResponseMedia(item) || (item.treeRepost !== undefined && mayHaveResponseMedia(item.treeRepost));
 }
 
 /** 本文を再解析せず、DATのヒントからレス1件の生成負荷を見積もる。 */

@@ -19,6 +19,17 @@ test("引用元だけに画像があるセルでも先読み・優先表示・�
   assert.equal(getResponseCellMountCost(combined), getResponseCellMountCost(text) + getResponseCellMountCost(image));
 });
 
+test("Xの投稿リンクだけなら画像の準備を省き、YouTube・添付画像・未解析のURLは残す", () => {
+  const post = { ...text, body: "https://x.com/example/status/123", bodyHasUrlScheme: true };
+  const youtube = { ...post, body: "https://youtu.be/abcdefghijk", mediaLayoutHint: 1 };
+  assert.equal(mayRenderResponseMedia(post), false);
+  assert.equal(mayRenderResponseMedia({ ...post, treeRepost: post }), false);
+  assert.equal(mayRenderResponseMedia({ ...post, mediaLayoutHint: undefined }), true);
+  assert.equal(mayRenderResponseMedia(youtube), true);
+  assert.equal(mayRenderResponseMedia({ ...post, treeRepost: youtube }), true);
+  assert.equal(mayRenderResponseMedia({ ...post, treeRepost: image }), true);
+});
+
 test("Androidでは引用元か新着のどちらかが長文ならセルを段階描画の対象にする", () => {
   const long = { ...image, bodyLayoutHint: Array(12).fill(16) };
   assert.equal(mayRenderResponseBodyInChunks({ ...text, treeRepost: long }), true);

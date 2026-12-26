@@ -50,7 +50,7 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
       val frameDuration = frameTimeNanos - lastFrame
       val elapsed = clock.advance(frameDuration)
       val scale = pixelsPerSecond / 1_000_000_000.0
-      val step = pixels.advance(elapsed * scale, minOf(frameDuration, 50_000_000L) * scale)
+      val step = pixels.advance(elapsed * scale, minOf(frameDuration, 50_000_000L) * scale, clock.delayRatio)
       val next = position + minOf(step, limit - position)
       position = next
       if (next != view.scrollY) view.scrollTo(view.scrollX, next)

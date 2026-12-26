@@ -18,7 +18,7 @@ export function isManualRetryStatus(status: unknown): boolean {
 }
 
 /** SDKが文字列だけを渡す場合も、URLやファイル名の数字をHTTPステータスと混同しない。 */
-export function shouldStopMediaAutoRetry(reason: unknown): boolean {
+export function getMediaHttpStatus(reason: unknown): number | undefined {
   const error = reason as {
     status?: unknown;
     statusCode?: unknown;
@@ -27,9 +27,14 @@ export function shouldStopMediaAutoRetry(reason: unknown): boolean {
     message?: unknown;
   } | null;
   const status = error?.status ?? error?.statusCode ?? error?.responseCode;
-  if (typeof status === "number") return isManualRetryStatus(status);
+  if (typeof status === "number") return status;
   const message = typeof reason === "string" ? reason : (error?.message ?? error?.error);
-  if (typeof message !== "string") return false;
+  if (typeof message !== "string") return undefined;
   const match = /\b(?:HTTP(?:\/\d+(?:\.\d+)?)?|(?:status|response) code)[:\s(]+(\d{3})\b/i.exec(message);
-  return isManualRetryStatus(Number(match?.[1]));
+  return match ? Number(match[1]) : undefined;
+}
+
+/** 自動再試行を止める応答だけを判定する。 */
+export function shouldStopMediaAutoRetry(reason: unknown): boolean {
+  return isManualRetryStatus(getMediaHttpStatus(reason));
 }

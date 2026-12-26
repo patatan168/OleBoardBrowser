@@ -3,11 +3,14 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import {
   ADAPTIVE_THUMBNAIL_READING_BOOST,
+  canDownscaleYouTubePoster,
   getAdaptiveThumbnailScale,
   getAdaptiveThumbnailZoom,
   getStableThumbnailDimensions,
   getThumbnailZoomLayout,
+  getYouTubePosterUrl,
   hasPathExtension,
+  isYouTubePlaceholder,
   isYouTubeThumbnailUrl,
   MIN_ADAPTIVE_THUMBNAIL_SCALE,
 } from "./thumbnailFit.ts";
@@ -40,6 +43,16 @@ test("URL切替・明示的な再取得では寸法を更新し、不正寸法�
     assert.equal(getStableThumbnailDimensions(first, "b", 100, invalid), null);
     assert.equal(getStableThumbnailDimensions(first, "a", invalid, invalid), first);
   }
+});
+
+test("動画の代替画像と同じ寸法になり得る小さな枠では縮小デコードしない", () => {
+  assert.equal(isYouTubePlaceholder(120, 90), true);
+  assert.equal(isYouTubePlaceholder(480, 360), false);
+  assert.equal(canDownscaleYouTubePoster(120, 90), false);
+  assert.equal(canDownscaleYouTubePoster(120.9, 150), false);
+  assert.equal(canDownscaleYouTubePoster(160, 90.9), false);
+  assert.equal(canDownscaleYouTubePoster(121, 91), true);
+  assert.equal(canDownscaleYouTubePoster(525, 341), true);
 });
 
 test("YouTube公式サムネイルだけを100%表示対象として判定する", () => {
@@ -212,4 +225,20 @@ test("公式ホスト各位置のpercent・全角・タブを候補の除外で�
       }
     }
   }
+});
+
+test("YouTubeは縦横が収まる最小候補を選び、最大を超えても元動画のIDを保つ", () => {
+  const base = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg";
+  for (const [width, height, name] of [
+    [320, 180, "mqdefault"],
+    [320, 181, "hqdefault"],
+    [480, 360, "hqdefault"],
+    [525, 341.25, "sddefault"],
+    [640, 480, "sddefault"],
+    [641, 480, "maxresdefault"],
+    [1500, 960, "maxresdefault"],
+  ])
+    assert.equal(getYouTubePosterUrl(base, width, height), base.replace("hqdefault", name));
+  const x = "https://pbs.twimg.com/media/Example?format=jpg&name=large";
+  assert.equal(getYouTubePosterUrl(x, 525, 342), x);
 });

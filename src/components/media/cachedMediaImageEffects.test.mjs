@@ -529,13 +529,19 @@ test("YouTubeの代替画像と404は動画の失敗を表示し、表示通知�
   const url = "https://i.ytimg.com/vi/TestPrivate/hqdefault.jpg";
   for (const httpError of [true, false]) {
     const fixture = createImageFixture(url);
-    const videoPoster = { badge: { type: "VideoBadge" }, isPlaceholder: isYouTubePlaceholder };
+    let missing = 0;
+    const videoPoster = {
+      badge: { type: "VideoBadge" },
+      isPlaceholder: isYouTubePlaceholder,
+      onMissing: () => missing++,
+    };
     const render = () => fixture.renderContainer({ videoPoster }).props.children;
     const image = render()[0];
     image.props.onDisplay();
     assert.deepEqual(fixture.settled, []);
     if (httpError) image.props.onError({ error: "HTTP 404" });
     else image.props.onLoad({ source: { width: 120, height: 90 } });
+    assert.equal(missing, httpError ? 0 : 1);
     image.props.onDisplay();
     assert.deepEqual(fixture.manualOnly, [url]);
     assert.deepEqual(fixture.settled, [url]);

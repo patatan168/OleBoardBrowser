@@ -29,6 +29,7 @@ import { supportsNativeResponseSurfaceOcclusion } from "./NativeThreadScrollPlac
 import { ReadBoundaryMarker } from "./ReadBoundaryMarker";
 import { ResponseItem, type ResponseItemProps } from "./ResponseItem";
 import { getResponseContentWidth, getResponseTreeIndent, READ_MARKER_ESTIMATED_HEIGHT } from "./responseCellLayout";
+import { mayHaveResponseMedia } from "./responseCellPreparation";
 import type { ResponseDisplay } from "./responseContentTypes";
 import { createResponseRenderTheme, type ResponseRenderTheme } from "./responseRenderTheme";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
@@ -295,7 +296,7 @@ export function useThreadPresentation(
   /** 表示または未実測高の算出で必要になったレスだけ、メディアURLを抽出する。 */
   const getMediaLinks = useCallback(
     (item: typeParseDat): readonly MediaLink[] => {
-      if (item.bodyHasUrlScheme === false) return EMPTY_MEDIA_LINKS;
+      if (!mayHaveResponseMedia(item)) return EMPTY_MEDIA_LINKS;
       const cached = mediaLinkCacheRef.current.get(item.hash);
       if (cached?.body === item.body) {
         return rememberThreadLazyCacheEntry(mediaLinkCacheRef.current, item.hash, cached).links;

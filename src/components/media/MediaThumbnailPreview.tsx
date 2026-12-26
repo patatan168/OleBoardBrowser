@@ -1,11 +1,11 @@
 /** 画像・動画のサムネイル表示と、取得枠および画像寸法の再利用を扱う。 */
 import { Image, type ImageLoadEventData } from "expo-image";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { PixelRatio, Platform, StyleSheet, Text, View } from "react-native";
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
 import { getAnimatedImageThumbnailSource } from "@/functions/media/animatedImageThumbnail";
 import { loadImgurAlbumPreviewUrl } from "@/functions/media/imgurAlbum";
-import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
+import { getMediaHttpStatus, shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import {
   checkMediaPreviewCache,
@@ -16,12 +16,15 @@ import {
 import {
   forgetMediaPreviewFailure,
   hasMediaPreviewFailure,
+  isMissingThumbnail,
   rememberMediaPreviewFailure,
+  rememberMissingThumbnail,
 } from "@/functions/media/mediaPreviewFailureMemory";
 import { type MediaPreviewLoadTicket, mediaPreviewLoadQueue } from "@/functions/media/mediaPreviewLoadQueue";
 import { isAnimatedImageUrl, type MediaLink } from "@/functions/media/mediaUrl";
 import { nativeAdaptiveThumbnailFit } from "@/functions/media/nativeThumbnailFit";
 import {
+  canDownscaleYouTubePoster,
   getAdaptiveThumbnailZoom,
   getStableThumbnailDimensions,
   getThumbnailZoomLayout,
@@ -51,6 +54,7 @@ type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
   blurred: boolean;
   fullScale?: boolean;
   youtube?: boolean;
+  onMissing?: () => void;
   onReady?: () => void;
   transition?: number;
   url: string;
@@ -60,10 +64,9 @@ type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
 /** キャッシュ済み画像を優先し、未キャッシュ画像だけ共有キューから読み込み枠を取得する。 */
 function useMediaPreviewLoadPermit(url: string) {
   const priority = useContext(MediaPreviewPriorityContext);
-  const [permitState, setPermitState] = useState<{ url: string; cached: boolean; settle?: () => void } | null>(() => {
-    const cached = hasMediaPreviewCache(url);
-    return cached || hasMediaPreviewFailure(url) ? { url, cached } : null;
-  });
+  const [permitState, setPermitState] = useState<{ url: string; cached: boolean; settle?: () => void } | null>(() =>
+    hasMediaPreviewFailure(url) ? { url, cached: false } : null,
+  );
   const ticketRef = useRef<MediaPreviewLoadTicket | null>(null);
   const priorityRef = useRef(true);
   const startPendingCheck = useRef<(() => void) | null>(null);
@@ -170,16 +173,37 @@ function rememberLoadedImageDimensions(url: string, width: number, height: numbe
   return dimensions;
 }
 
-/** Androidで再表示する静止画は、取得・進捗用の部品を作らずキャッシュから描画する。 */
+/** 確認済みの画像は待機列の購読とタイマーを作らず、同じ表示中に取得経路を切り替えない。 */
 function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
+  const [cachedUrl] = useState(() => (hasMediaPreviewCache(props.url) ? props.url : null));
+  if (cachedUrl !== props.url) return <PendingMediaThumbnail {...props} />;
+  return <CachedThumbnail {...props} />;
+}
+
+/** 未確認の画像だけが優先度を購読し、ディスク上の画像は取得枠を使わず表示する。 */
+function PendingMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
+  const { permitted, cached, settle } = useMediaPreviewLoadPermit(props.url);
+  if (!permitted) {
+    const { width, height, dark } = props;
+    return (
+      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
+        <Text style={[styles.previewLoadingText, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
+      </View>
+    );
+  }
+
+  if (cached) return <CachedThumbnail {...props} />;
+  return <LoadingMediaThumbnail {...props} settle={settle} cachedPreview={false} />;
+}
+
+/** Androidのキャッシュ済み静止画では転送進捗の管理を省く。 */
+function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
   const cacheReady = useMediaPreviewCacheReady();
   const displayedUrl = useRef<string | null>(null);
-  const { permitted, cached, settle } = useMediaPreviewLoadPermit(props.url);
   const [failedUrl, setFailedUrl] = useState<string | null>(() => null);
   const cachedUrl =
     nativeAdaptiveThumbnailFit &&
     cacheReady &&
-    cached &&
     !props.youtube &&
     failedUrl !== props.url &&
     !isAnimatedImageUrl(props.url)
@@ -192,17 +216,7 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
       activeUrl.current = null;
     };
   }, [cachedUrl]);
-  if (!permitted) {
-    const { width, height, dark } = props;
-    return (
-      <View style={[styles.previewPlaceholder, dark && styles.placeholderDark, { width, height }]}>
-        <Text style={[styles.previewLoadingText, dark && styles.placeholderTextDark]}>画像を読み込み中…</Text>
-      </View>
-    );
-  }
-
-  if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url)
-    return <LoadingMediaThumbnail {...props} settle={settle} cachedPreview={cached} />;
+  if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url) return <LoadingMediaThumbnail {...props} cachedPreview />;
   /** Androidが先に通知した表示または読込成功を一度だけ列へ伝える。 */
   const markDisplayed = () => {
     if (activeUrl.current !== props.url || displayedUrl.current === props.url) return;
@@ -244,6 +258,7 @@ function LoadingMediaThumbnail({
   dark,
   fullScale: explicitFullScale,
   youtube = false,
+  onMissing,
   height,
   imageSizePolicy,
   onReady,
@@ -277,10 +292,22 @@ function LoadingMediaThumbnail({
     <CachedMediaImage
       key={url}
       url={url}
-      videoPoster={youtube ? { badge: <VideoBadge />, isPlaceholder: isYouTubePlaceholder } : undefined}
+      videoPoster={youtube ? { badge: <VideoBadge />, isPlaceholder: isYouTubePlaceholder, onMissing } : undefined}
+      onError={
+        onMissing
+          ? (event) => {
+              if (getMediaHttpStatus(event) === 404) onMissing();
+            }
+          : undefined
+      }
       retryImgurPreview
       autoplay={false}
-      allowDownscaling={!youtube}
+      allowDownscaling={
+        !youtube ||
+        (Platform.OS === "android" &&
+          fullScale &&
+          canDownscaleYouTubePoster(width * PixelRatio.get(), height * PixelRatio.get()))
+      }
       cachePolicy="memory-disk"
       contentFit={contentFit}
       enforceEarlyResizing
@@ -348,6 +375,7 @@ function ImgurAlbumPreview({ media, width, height, blurred, onReady, dark, image
   if (resolvedUrl) {
     return (
       <AdaptiveCachedMediaThumbnail
+        key={resolvedUrl}
         url={resolvedUrl}
         width={width}
         height={height}
@@ -389,6 +417,8 @@ export function FailedMediaPreview({ dark, height, media, width }: PreviewFrame 
 }
 
 type MediaPreviewProps = Omit<AlbumPreviewProps, "onReady"> & {
+  sizedUrl?: string;
+  onlyCached?: boolean;
   refreshVersion: number;
   loadPreview?: boolean;
   deferStartingPreview?: boolean;
@@ -405,6 +435,8 @@ export const MediaPreview = memo(function MediaPreview({
   height,
   blurred,
   refreshVersion,
+  sizedUrl,
+  onlyCached,
   loadPreview = true,
   deferStartingPreview = false,
   onReady: onMediaReady,
@@ -412,6 +444,7 @@ export const MediaPreview = memo(function MediaPreview({
   imageSizePolicy,
 }: MediaPreviewProps) {
   const onReady = useCallback(() => onMediaReady?.(media.url), [media.url, onMediaReady]);
+  const [missingUrl, setMissingUrl] = useState<string | null>(() => null);
   const previewMountedRef = useRef(false);
   const shouldLoadPreview = loadPreview && (!deferStartingPreview || previewMountedRef.current);
   useLayoutEffect(() => {
@@ -439,7 +472,14 @@ export const MediaPreview = memo(function MediaPreview({
       />
     );
   }
-  if (media.previewType === "image" && hasMediaPreviewFailure(media.previewUrl)) {
+  const variant =
+    sizedUrl &&
+    sizedUrl !== media.previewUrl &&
+    (onlyCached || (sizedUrl !== missingUrl && !isMissingThumbnail(sizedUrl)))
+      ? sizedUrl
+      : undefined;
+  const previewUrl = variant ?? media.previewUrl;
+  if (media.previewType === "image" && hasMediaPreviewFailure(previewUrl)) {
     return <FailedMediaPreview media={media} width={width} height={height} dark={dark} />;
   }
   if (media.previewType === "video") {
@@ -461,8 +501,17 @@ export const MediaPreview = memo(function MediaPreview({
   const youtube = media.type === "video" && isYouTubeThumbnailUrl(media.previewUrl);
   const thumbnail = (
     <AdaptiveCachedMediaThumbnail
+      key={previewUrl}
       youtube={youtube}
-      url={media.previewUrl}
+      url={previewUrl}
+      onMissing={
+        variant && !onlyCached
+          ? () => {
+              rememberMissingThumbnail(variant);
+              setMissingUrl(variant);
+            }
+          : undefined
+      }
       width={width}
       height={height}
       blurred={blurred}
