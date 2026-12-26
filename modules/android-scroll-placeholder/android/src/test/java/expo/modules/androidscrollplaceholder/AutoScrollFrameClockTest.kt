@@ -34,12 +34,83 @@ class AutoScrollFrameClockTest {
     assertEquals(16_000_000L, steps.last())
   }
 
+  @Test fun lateFramesDuringStartupDoNotJumpStraightToTheMaximumStep() {
+    val clock = AutoScrollFrameClock()
+    val interval = 1_000_000_000L / 60
+    clock.advance(interval)
+    val steps = List(8) { clock.advance(2 * interval) }
+    assertTrue(steps.zipWithNext().all { (before, after) -> after - before <= 4_000_000L })
+    assertEquals(32_000_000L, steps.last())
+  }
+
   @Test fun aSustainedChangeOfRefreshRateDoesNotCapTheNewSpeed() {
     val clock = AutoScrollFrameClock()
     clock.advance(8_000_000L)
     val elapsed = List(10) { clock.advance(16_000_000L) }
     assertEquals(160_000_000L, elapsed.sum())
     assertEquals(16_000_000L, elapsed.last())
+  }
+
+  @Test fun alternatingFrameIntervalsMaintainSpeedWithoutAlternatingStepSizes() {
+    for (hz in listOf(60, 90, 120)) {
+      val clock = AutoScrollFrameClock()
+      val interval = 1_000_000_000L / hz
+      repeat(8) { clock.advance(interval) }
+      val steps = List(120) { clock.advance(if (it % 2 == 0) interval * 2 else interval) }
+      val expected = interval + interval / 2
+      assertTrue(steps.drop(8).all { it == expected })
+      assertTrue(steps.sum() >= interval * 178)
+      assertTrue(clock.advance(interval) < expected)
+      repeat(24) { clock.advance(interval) }
+      assertEquals(interval, clock.advance(interval))
+    }
+  }
+
+  @Test fun intermittentDelaysDoNotCauseAnAbruptStepWhenThreeFramesAreLate() {
+    val clock = AutoScrollFrameClock()
+    val interval = 16_000_000L
+    repeat(8) { clock.advance(interval) }
+    // 交互の遅れの途中で3回連続して遅れ、直後に元の周期へ戻る。
+    val steps = List(16) { clock.advance(if (it % 2 == 0) interval * 2 else interval) }
+    assertEquals(24_000_000L, steps.last())
+    val burst = listOf(2, 2, 2, 1, 2, 1).map { clock.advance(interval * it) }
+    val changes = (steps.takeLast(1) + burst).zipWithNext { a, b -> kotlin.math.abs(b - a) }
+    assertTrue(changes.all { it <= interval / 3 })
+    clock.reset()
+    assertEquals(interval, clock.advance(interval))
+  }
+
+  @Test fun mixedOneTwoAndThreeFrameIntervalsKeepSpeedAndEvenSteps() {
+    val pattern = listOf(1, 2, 1, 2, 1, 3, 1, 2)
+    for (hz in listOf(60, 90, 120)) {
+      val clock = AutoScrollFrameClock()
+      val interval = 1_000_000_000L / hz
+      repeat(8) { clock.advance(interval) }
+      val steps = List(480) { clock.advance(interval * pattern[it % pattern.size]) }
+      val elapsed = interval * pattern.sum() * 60
+      assertTrue(steps.sum() in (elapsed - 5 * interval)..elapsed)
+      val steady = steps.drop(32)
+      assertTrue(steady.max() - steady.min() < interval / 16)
+      assertTrue(steps.all { it <= 32_000_000L })
+    }
+  }
+
+  @Test fun changingDelayFrequencyKeepsSpeedWithoutLargeStepSwings() {
+    val clock = AutoScrollFrameClock()
+    val interval = 16_000_000L
+    repeat(8) { clock.advance(interval) }
+    // 8回中5回遅れる区間と3回遅れる区間を交互に繰り返す。
+    val pattern = listOf(1, 2, 1, 2, 2, 1, 2, 2, 1, 2, 1, 2, 1, 2, 1, 1)
+    repeat(4) { pattern.forEach { clock.advance(interval * it) } }
+    val steps = pattern.map { clock.advance(interval * it) }
+    assertEquals(interval * pattern.sum(), steps.sum())
+    assertTrue(steps.max() - steps.min() <= interval / 8)
+
+    clock.reset()
+    val fresh = AutoScrollFrameClock()
+    repeat(2) {
+      for (frames in pattern) assertEquals(fresh.advance(interval * frames), clock.advance(interval * frames))
+    }
   }
 
   @Test fun suspensionCannotAccumulateAnUnboundedJump() {

@@ -11,17 +11,21 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
   private var pixelsPerSecond = 0.0
   private val clock = AutoScrollFrameClock()
   private var lastFrame = 0L
-  private var position = 0.0
+  private val pixels = AutoScrollPixelStep()
+  private var position = 0
 
   fun update(scroll: ScrollView, speed: Double, end: Double) {
     if (!scroll.isAttachedToWindow || !speed.isFinite() || !end.isFinite() || speed <= 0) return
     val density = scroll.resources.displayMetrics.density
     limit = (end * density).roundToInt()
-    if (pixelsPerSecond != speed * density) clock.reset()
+    if (pixelsPerSecond != speed * density) {
+      clock.reset()
+      pixels.reset()
+    }
     pixelsPerSecond = speed * density
     if (target === scroll) return
     stop()
-    position = scroll.scrollY.toDouble()
+    position = scroll.scrollY
     target = scroll
     Choreographer.getInstance().postFrameCallback(this)
   }
@@ -33,18 +37,22 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
     target = null
     lastFrame = 0L
     clock.reset()
+    pixels.reset()
   }
 
   override fun doFrame(frameTimeNanos: Long) {
     val view = target ?: return
-    if (!view.isAttachedToWindow || !view.hasWindowFocus() || view.scrollY != position.roundToInt() || view.scrollY >= limit) {
+    if (!view.isAttachedToWindow || !view.hasWindowFocus() || view.scrollY != position || view.scrollY >= limit) {
       stop()
       return
     }
     if (lastFrame != 0L) {
-      val elapsed = clock.advance(frameTimeNanos - lastFrame)
-      position = minOf(limit.toDouble(), position + pixelsPerSecond * elapsed / 1_000_000_000.0)
-      val next = position.roundToInt()
+      val frameDuration = frameTimeNanos - lastFrame
+      val elapsed = clock.advance(frameDuration)
+      val scale = pixelsPerSecond / 1_000_000_000.0
+      val step = pixels.advance(elapsed * scale, minOf(frameDuration, 50_000_000L) * scale)
+      val next = position + minOf(step, limit - position)
+      position = next
       if (next != view.scrollY) view.scrollTo(view.scrollX, next)
     }
     lastFrame = frameTimeNanos

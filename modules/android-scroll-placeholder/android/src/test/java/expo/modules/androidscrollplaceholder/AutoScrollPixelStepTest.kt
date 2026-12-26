@@ -1,0 +1,81 @@
+package expo.modules.androidscrollplaceholder
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AutoScrollPixelStepTest {
+  @Test fun fractionalStepsChangeLessOftenWhileKeepingTheSelectedSpeed() {
+    for (hz in listOf(60, 90, 120, 144)) {
+      val pixels = AutoScrollPixelStep()
+      val distance = 600.0 * 2.625 / hz
+      val steps = List(hz * 10) { pixels.advance(distance) }
+      val baseline = steps.indices.map { ((it + 1) * distance).roundToInt() - (it * distance).roundToInt() }
+      assertTrue(steps.zipWithNext().count { (a, b) -> a != b } < baseline.zipWithNext().count { (a, b) -> a != b })
+      assertTrue(abs(steps.sum() - 15750) <= 5)
+    }
+  }
+
+  @Test fun smallFluctuationsKeepStepsStableWithoutLosingDistance() {
+    val pixels = AutoScrollPixelStep()
+    val steps = List(160) { i ->
+      if (i % 2 == 0) pixels.advance(39.0, 26.25) else pixels.advance(40.0, 52.5)
+    }
+    assertTrue(steps.all { it in 39..40 })
+    assertTrue(steps.zipWithNext().count { (a, b) -> a != b } < 20)
+    assertTrue(abs(steps.sum() - 160 * 39.5) <= 5)
+
+    pixels.reset()
+    val fresh = AutoScrollPixelStep()
+    repeat(32) { assertEquals(fresh.advance(39.5, 52.5), pixels.advance(39.5, 52.5)) }
+  }
+
+  @Test fun changingIntervalsKeepPositionErrorBounded() {
+    val pixels = AutoScrollPixelStep()
+    val distances = listOf(26.25, 30.5, 37.75, 45.25, 48.0, 38.0, 31.5)
+    var error = 0.0
+    repeat(1000) {
+      val distance = distances[it % distances.size]
+      val step = pixels.advance(distance)
+      error += distance - step
+      assertTrue(step > 0)
+      assertTrue(abs(error) <= minOf(distance / 8, 5.0))
+    }
+  }
+
+  @Test fun rollingSixteenFrameSpeedTracksTheTargetUnderUnevenLoad() {
+    val clock = AutoScrollFrameClock()
+    val pixels = AutoScrollPixelStep()
+    val intervals = listOf(
+      1, 2, 1, 1, 2, 2, 1, 2, 1, 2, 2, 1, 2, 1, 1, 2,
+      2, 1, 1, 1, 2, 2, 2, 1, 2, 2, 1, 2, 1, 2, 1, 1,
+    )
+    val density = 2.625
+    val speed = 600.0
+    val durations = List(640) { 16_666_666L * intervals[it % intervals.size] }
+    val scale = density * speed / 1e9
+    val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale) }
+    // 各フレームを起点に、直後の16回で実際に進んだ距離と経過時間から速度を求める。
+    val errors = (0..steps.size - 16).map { start ->
+      val seconds = durations.subList(start, start + 16).sum() / 1e9
+      steps.subList(start, start + 16).sum() / density / seconds - speed
+    }
+    val rms = kotlin.math.sqrt(errors.map { it * it }.average())
+    assertTrue("16-frame speed error: $rms dp/s", rms < 17.0)
+    assertTrue(steps.zipWithNext { a, b -> abs(a - b) }.average() < 1.0)
+  }
+
+  @Test fun slowMotionKeepsSubpixelProgressAndResetClearsHistory() {
+    val pixels = AutoScrollPixelStep()
+    repeat(10) { pixels.advance(26.25) }
+    pixels.reset()
+    var position = 0
+    repeat(100) {
+      position += pixels.advance(0.375)
+      assertEquals(((it + 1) * 0.375).roundToInt(), position)
+      assertEquals(0, pixels.advance(0.0))
+    }
+  }
+}
