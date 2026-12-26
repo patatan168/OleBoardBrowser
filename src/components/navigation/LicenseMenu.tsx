@@ -24,7 +24,45 @@ const appLicense: ThirdPartyLicenseEntry = {
   name: "Ole Board Browser",
   version: Constants.expoConfig?.version ?? "不明",
   license: "GPL-3.0-only",
+  repositoryUrl: "https://github.com/patatan168/OleBoardBrowser",
 };
+
+/** 外部リンクを開けなかった場合は、操作したリンクの直下にだけエラーを表示する。 */
+function RepositoryLink({ entry }: { entry: ThirdPartyLicenseEntry }) {
+  const { isDark } = useAppTheme();
+  const [failed, setFailed] = useState(false);
+  const isApp = entry === appLicense;
+  const url = entry.repositoryUrl;
+  if (!url) return null;
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={isApp ? "GitHubでソースコードを見る" : "配布元ページを開く"}
+        onPress={() => {
+          setFailed(false);
+          void openExternalUrl(url).catch(() => setFailed(true));
+        }}
+        style={({ pressed }) => [
+          isApp ? styles.listBackButton : styles.repositoryButton,
+          pressed && styles.linkPressed,
+        ]}
+      >
+        {isApp ? (
+          <Text style={[styles.listBackText, isDark && styles.linkTextDark]}>GitHubでソースコードを見る ↗</Text>
+        ) : (
+          <Text style={styles.repositoryText}>配布元ページを開く</Text>
+        )}
+      </Pressable>
+      {failed ? (
+        <Text accessibilityRole="alert" style={[styles.errorText, isDark && styles.errorTextDark]}>
+          {isApp ? "GitHubを開けませんでした" : "配布元ページを開けませんでした"}
+        </Text>
+      ) : null}
+    </>
+  );
+}
 
 /** パッケージ名、バージョン、ライセンス名を検索用文字列へまとめる。 */
 function getSearchText(item: ThirdPartyLicenseEntry) {
@@ -42,7 +80,6 @@ export function LicenseMenu({ visible, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [searchOrMode, setSearchOrMode] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<ThirdPartyLicenseEntry | null>(null);
-  const [linkError, setLinkError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<LicenseCatalog | null>(null);
   const [catalogLoadError, setCatalogLoadError] = useState(false);
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -80,7 +117,6 @@ export function LicenseMenu({ visible, onClose }: Props) {
     setShowPrivacy(false);
     setQuery("");
     setSelectedEntry(null);
-    setLinkError(null);
   }, [visible]);
 
   /** Androidの戻る操作では、詳細から一覧へ一段ずつ戻る。 */
@@ -91,21 +127,9 @@ export function LicenseMenu({ visible, onClose }: Props) {
     }
     if (selectedEntry) {
       setSelectedEntry(null);
-      setLinkError(null);
       return;
     }
     onClose();
-  };
-
-  /** 選択中パッケージの配布元ページを端末のブラウザーで開く。 */
-  const openRepository = async () => {
-    if (!selectedEntry?.repositoryUrl) return;
-    setLinkError(null);
-    try {
-      await openExternalUrl(selectedEntry.repositoryUrl);
-    } catch {
-      setLinkError("配布元ページを開けませんでした");
-    }
   };
 
   return (
@@ -130,12 +154,7 @@ export function LicenseMenu({ visible, onClose }: Props) {
           <Text selectable style={[styles.packageMeta, isDark && styles.secondaryTextDark]}>
             バージョン {selectedEntry.version}　{selectedEntry.license}
           </Text>
-          {selectedEntry.repositoryUrl ? (
-            <Pressable accessibilityRole="link" onPress={openRepository} style={styles.repositoryButton}>
-              <Text style={[styles.repositoryText, isDark && styles.repositoryTextDark]}>配布元ページを開く</Text>
-            </Pressable>
-          ) : null}
-          {linkError ? <Text style={[styles.errorText, isDark && styles.errorTextDark]}>{linkError}</Text> : null}
+          {selectedEntry.repositoryUrl ? <RepositoryLink entry={selectedEntry} /> : null}
           <Text selectable style={[styles.licenseText, isDark && styles.primaryTextDark]}>
             {selectedLicenseText ??
               `パッケージの配布情報では「${selectedEntry.license}」とされています。同梱ファイル内に個別のライセンス本文がないため、詳細は配布元の情報をご確認ください。`}
@@ -168,6 +187,7 @@ export function LicenseMenu({ visible, onClose }: Props) {
                 >
                   <Text style={[styles.listBackText, isDark && styles.linkTextDark]}>GPL第3版の全文を読む</Text>
                 </Pressable>
+                <RepositoryLink entry={appLicense} />
                 <Pressable
                   accessibilityRole="button"
                   style={styles.listBackButton}
@@ -205,10 +225,7 @@ export function LicenseMenu({ visible, onClose }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${item.name} ${item.version}、${item.license}`}
-              onPress={() => {
-                setSelectedEntry(item);
-                setLinkError(null);
-              }}
+              onPress={() => setSelectedEntry(item)}
               style={({ pressed }) => [
                 styles.libraryRow,
                 isDark && styles.libraryRowDark,
@@ -304,7 +321,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#dbeafe",
   },
   repositoryText: { color: "#1d4ed8", fontSize: 13, fontWeight: "700" },
-  repositoryTextDark: { color: "#dbeafe" },
+  linkPressed: { opacity: 0.65 },
   errorText: { marginTop: 8, color: "#b91c1c", fontSize: 12 },
   errorTextDark: { color: FEEDBACK_COLORS.dark.error },
   licenseText: { marginTop: 20, color: "#1e293b", fontFamily: "monospace", fontSize: 12, lineHeight: 18 },

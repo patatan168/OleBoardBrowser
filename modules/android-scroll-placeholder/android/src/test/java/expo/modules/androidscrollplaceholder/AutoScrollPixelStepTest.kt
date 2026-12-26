@@ -7,6 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoScrollPixelStepTest {
+  @Test fun slowScrollingGroupsFractionalPixelsWithoutPauses() {
+    for (hz in listOf(60, 90, 120, 144)) {
+      val pixels = AutoScrollPixelStep()
+      val distance = 120.0 * 2.625 / hz
+      val steps = List(hz * 10) { pixels.advance(distance) }
+      assertTrue(steps.all { it > 0 })
+      assertTrue(steps.zipWithNext().count { (a, b) -> a != b } <= steps.size / 4)
+      assertTrue(abs(steps.sum() - 3150) <= 2)
+    }
+  }
+
   @Test fun fractionalStepsChangeLessOftenWhileKeepingTheSelectedSpeed() {
     for (hz in listOf(60, 90, 120, 144)) {
       val pixels = AutoScrollPixelStep()
@@ -16,6 +27,14 @@ class AutoScrollPixelStepTest {
       assertTrue(steps.zipWithNext().count { (a, b) -> a != b } < baseline.zipWithNext().count { (a, b) -> a != b })
       assertTrue(abs(steps.sum() - 15750) <= 5)
     }
+  }
+
+  @Test fun steadySixtyHertzLimitsWidthChangesWithoutDroppingFrames() {
+    val pixels = AutoScrollPixelStep()
+    val steps = List(600) { pixels.advance(600.0 * 2.625 / 60) }
+    assertTrue(steps.all { it in 26..27 })
+    assertTrue(steps.zipWithNext().count { (a, b) -> a != b } <= 30)
+    assertTrue(abs(steps.sum() - 15750) <= 5)
   }
 
   @Test fun uniformFrameIntervalsKeepTheOriginalRoundingAccuracy() {
@@ -46,16 +65,16 @@ class AutoScrollPixelStepTest {
     repeat(32) { assertEquals(fresh.advance(39.5, 52.5), pixels.advance(39.5, 52.5)) }
   }
 
-  @Test fun changingIntervalsKeepPositionErrorBounded() {
+  @Test fun gradualIntervalChangesKeepPositionErrorBounded() {
     val pixels = AutoScrollPixelStep()
-    val distances = listOf(26.25, 30.5, 37.75, 45.25, 48.0, 38.0, 31.5)
+    val distances = listOf(26.25, 26.5, 27.75, 28.25, 29.0, 28.0, 27.5)
     var error = 0.0
     repeat(1000) {
       val distance = distances[it % distances.size]
       val step = pixels.advance(distance)
       error += distance - step
       assertTrue(step > 0)
-      assertTrue(abs(error) <= minOf(distance / 8, 5.0))
+      assertTrue(abs(error) <= minOf(distance / 6, 5.0))
     }
   }
 
@@ -102,6 +121,35 @@ class AutoScrollPixelStepTest {
     assertTrue("16-frame speed error: $rms dp/s", rms < 30.3)
     assertTrue(changes.all { it <= 1 })
     assertTrue(abs(steps.sum() - durations.sum() * scale) < 2 * 26.25)
+  }
+
+  @Test fun recurringImageRowsKeepStableStepsAfterWarmup() {
+    val clock = AutoScrollFrameClock()
+    val pixels = AutoScrollPixelStep()
+    val interval = 16_666_666L
+    val scale = 600.0 * 2.625 / 1e9
+    // 通常周期が確定した後に画像の出入りで4回に1回遅れ、再び通常周期に戻る。
+    val durations = List(640) { if (it in 64..447 && it % 4 == 0) interval * 2 else interval }
+    val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale, clock.delayRatio) }
+    val changes = steps.zipWithNext { a, b -> abs(a - b) }
+    assertTrue(steps.all { it > 0 })
+    assertTrue("peak: ${changes.max()}", changes.max() <= 1)
+    assertTrue("changes: ${changes.count { it > 0 }}", changes.count { it > 0 } <= steps.size / 10)
+    assertTrue(abs(steps.sum() - durations.sum() * scale) < 26.25)
+  }
+
+  @Test fun sharpIntervalChangesNeverOverrideTheOnePixelLimit() {
+    val pixels = AutoScrollPixelStep()
+    val distances = listOf(26.25, 30.5, 37.75, 45.25, 48.0, 38.0, 31.5)
+    val steps = List(1000) { pixels.advance(distances[it % distances.size]) }
+    assertTrue(steps.all { it > 0 })
+    assertTrue(steps.zipWithNext().all { (a, b) -> abs(a - b) <= 1 })
+    // 急変の終了後に未消化の移動量が残って加速しない。
+    val recovery = List(40) { pixels.advance(26.0) }
+    assertTrue((steps.takeLast(1) + recovery).zipWithNext().all { (a, b) -> abs(a - b) <= 1 })
+    assertTrue(recovery.takeLast(16).all { it == 26 })
+    pixels.reset()
+    assertEquals(48, pixels.advance(48.0))
   }
 
   @Test fun roundingDebtNeverStopsAFullPixelFrame() {

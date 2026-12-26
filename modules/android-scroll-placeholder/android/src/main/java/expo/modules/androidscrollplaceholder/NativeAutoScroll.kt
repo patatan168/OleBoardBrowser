@@ -10,6 +10,7 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
   private var limit = 0
   private var pixelsPerSecond = 0.0
   private val clock = AutoScrollFrameClock()
+  private var lastCallback = 0L
   private var lastFrame = 0L
   private val pixels = AutoScrollPixelStep()
   private var position = 0
@@ -25,6 +26,8 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
     pixelsPerSecond = speed * density
     if (target === scroll) return
     stop()
+    val refreshRate = scroll.display?.refreshRate ?: 0f
+    if (refreshRate > 0f) clock.reset((1_000_000_000.0 / refreshRate).toLong())
     position = scroll.scrollY
     target = scroll
     Choreographer.getInstance().postFrameCallback(this)
@@ -46,15 +49,17 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
       stop()
       return
     }
+    val callback = System.nanoTime()
     if (lastFrame != 0L) {
       val frameDuration = frameTimeNanos - lastFrame
-      val elapsed = clock.advance(frameDuration)
+      val elapsed = clock.advance(frameDuration, callback - lastCallback)
       val scale = pixelsPerSecond / 1_000_000_000.0
       val step = pixels.advance(elapsed * scale, minOf(frameDuration, 50_000_000L) * scale, clock.delayRatio)
       val next = position + minOf(step, limit - position)
       position = next
       if (next != view.scrollY) view.scrollTo(view.scrollX, next)
     }
+    lastCallback = callback
     lastFrame = frameTimeNanos
     Choreographer.getInstance().postFrameCallback(this)
   }

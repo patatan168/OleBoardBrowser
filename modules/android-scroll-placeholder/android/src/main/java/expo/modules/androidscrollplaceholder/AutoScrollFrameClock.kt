@@ -4,6 +4,8 @@ import kotlin.math.abs
 
 /** 単発の描画遅延による跳ねを抑え、余った時間を後続のフレームに分配する。 */
 internal class AutoScrollFrameClock {
+  private val smoothingPeriod = 42
+  private var lastDuration = 0L
   private var previous = Long.MAX_VALUE
   private var older = Long.MAX_VALUE
   private val recent = LongArray(8)
@@ -26,8 +28,10 @@ internal class AutoScrollFrameClock {
   val delayRatio: Double
     get() = if (regularCadence) ((lastMotion - baseInterval) * 64.0 / baseInterval).coerceIn(0.0, 1.0) else 0.0
 
-  fun reset() {
-    previous = Long.MAX_VALUE
+  /** 開始直後の描画遅延を通常周期と誤認しないよう、表示中の画面の周期を初期値に使う。 */
+  fun reset(initialInterval: Long = Long.MAX_VALUE) {
+    lastDuration = 0L
+    previous = initialInterval
     older = Long.MAX_VALUE
     recent.fill(0L)
     // averagesは2区間が揃うまで参照しないため、古い値はすべて上書きされる。
@@ -60,8 +64,8 @@ internal class AutoScrollFrameClock {
       baseInterval = interval
       regularFrames = 0
     }
-    // 直近8回の過半数が遅れたら通常周期の想定を外す。中間の負荷では判定を維持する。
-    if (lateFrames > recent.size / 2 || hasTwoWindows) {
+    // 直近8回のうち6回以上が遅れたら通常周期の想定を外す。中間の負荷では判定を維持する。
+    if (lateFrames >= recent.size * 3 / 4 || (hasTwoWindows && !regularCadence)) {
       regularFrames = 0
     } else if (lateFrames <= 1 && !regularCadence) {
       regularFrames++
@@ -85,8 +89,21 @@ internal class AutoScrollFrameClock {
   }
 
   /** 通常は実時間どおり進める。長い間隔が続いた場合は新しい描画周期に追従する。 */
-  fun advance(elapsedNanos: Long): Long {
+  fun advance(elapsedNanos: Long, callbackInterval: Long = 0L): Long {
+    // 2周期の直後に同じ時刻が届いても、実時間が進んだ次の通知に限り補正を分配する。
+    // 前回すでに2周期を計上したため、今回は追加時間ゼロで移動平均を更新する。
+    if (elapsedNanos == 0L && regularCadence && callbackInterval > 0L &&
+      abs(lastDuration - 2 * baseInterval) <= baseInterval / 32
+    ) {
+      lastDuration = 0L
+      lastMotion -= lastMotion / smoothingPeriod
+      previous = baseInterval
+      recent[(cursor + recent.size - 1) % recent.size] = baseInterval
+      carry = (carry - baseInterval).coerceAtLeast(0L)
+      return lastMotion
+    }
     if (elapsedNanos <= 0L) return 0L
+    lastDuration = elapsedNanos
     val elapsed = minOf(elapsedNanos, 32_000_000L)
     // 平滑化中は3回続けて遅れても、直近8回から通常周期が消えるまで急に倍速にしない。
     var interval = minOf(older, previous, elapsed)
@@ -112,7 +129,7 @@ internal class AutoScrollFrameClock {
     if (smoothing && hasTwoWindows) settling = true
     val target = when {
       // 通常周期では繰越を含むstepを再度ならさず、実際の遅れをそのフレームから反映する。
-      regularCadence -> minOf(maxStep, lastMotion + (duration - lastMotion) / 32)
+      regularCadence -> minOf(maxStep, lastMotion + (duration - lastMotion) / smoothingPeriod)
       smoothing && hasTwoWindows && stableSteps < recent.size ->
         lastMotion + (step - lastMotion) / 24
       smoothing && !hasTwoWindows -> (step + 2 * lastStep + olderStep) / 4

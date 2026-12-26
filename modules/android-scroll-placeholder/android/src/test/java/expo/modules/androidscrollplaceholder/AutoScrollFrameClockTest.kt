@@ -5,6 +5,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoScrollFrameClockTest {
+  @Test fun lateFirstFrameUsesDisplayIntervalUntilSamplesArrive() {
+    val clock = AutoScrollFrameClock()
+    for (hz in listOf(60, 90, 120, 144)) {
+      val interval = 1_000_000_000L / hz
+      clock.reset(interval)
+      val steps = List(12) { clock.advance(if (it == 0) interval * 2 else interval) }
+      assertTrue(steps.all { it in interval..(interval + interval / 8) })
+      assertEquals(interval * 13, steps.sum())
+    }
+  }
+
+  @Test fun duplicateTimestampAfterTwoPeriodsOnlyMovesOncePerRealCallback() {
+    val clock = AutoScrollFrameClock()
+    for (hz in listOf(60, 90, 120, 144)) {
+      val interval = 1_000_000_000L / hz
+      clock.reset()
+      repeat(32) { clock.advance(interval) }
+      assertEquals(0L, clock.advance(0L, interval))
+      val first = clock.advance(2 * interval)
+      val second = clock.advance(0L, interval)
+      assertTrue(second > 0)
+      assertTrue(kotlin.math.abs(first + second - 2 * interval) < interval / 32)
+      assertEquals(0L, clock.advance(0L, interval))
+      clock.advance(2 * interval)
+      assertEquals(0L, clock.advance(0L, 0L))
+      assertTrue(clock.advance(0L, 1_000_000L) > 0L)
+      clock.reset()
+      assertEquals(0L, clock.advance(0L, interval))
+    }
+  }
+
   @Test fun steadyFramesUseTheirActualDuration() {
     val clock = AutoScrollFrameClock()
     for (hz in listOf(60, 90, 120, 144)) {

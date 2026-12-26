@@ -4,17 +4,16 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 /** ScrollViewの整数座標に合わせて移動幅を丸め、端数による毎フレームの揺れを抑える。 */
 internal class AutoScrollPixelStep {
   private var remainder = 0.0
-  private var previous = 0
+  private var previous = -1
   private var timingError = 0.0
 
   fun reset() {
     remainder = 0.0
-    previous = 0
+    previous = -1
     timingError = 0.0
   }
 
@@ -30,25 +29,36 @@ internal class AutoScrollPixelStep {
     timingError = (timingError * 7 / 8 + elapsedDistance - distance).coerceIn(-distance, distance)
     val available = distance + remainder
     // 移動幅が急減しても前回の丸め過ぎで停止しないよう、1px以上進めるフレームは最低1px進む。
-    val step = if (previous == 0 || distance < 4.0) {
+    val target = if (previous < 0 || distance < 2.0) {
       available.roundToInt().coerceAtLeast(if (distance >= 1.0) 1 else 0)
     } else {
-      val normal = minOf(distance / 8, 5.0)
-      val tolerance = normal + (minOf(distance / 3, 10.0) - normal) * delayRatio
+      // 16回のうち端数fに応じて切り上げを連続させると、位置の振れ幅は16f(1-f)。
+      // その半分を目安にし、低速でも上限と下限の間に必ず整数を残す。
+      val fraction = distance - floor(distance)
+      val normal = maxOf(0.5, minOf(distance / 6, 5.0), minOf(distance / 2, 8 * fraction * (1 - fraction)))
+      val tolerance = normal + (maxOf(normal, minOf(distance * 0.75, 16.0)) - normal) * delayRatio
       // 小さな揺れでは前回の幅を維持する。時間差は丸め方だけに反映し、移動距離に二重加算しない。
       val delta = distance - previous + remainder / (8 + 8 * delayRatio) + timingError / 16
-      // 通常は1pxずつ変え、差が大きいときは2pxまで許す。累積位置の上限を優先する。
+      // 小さな補正はまとめ、目標の位置が許容幅に収まるように丸める。
       val adjustment = when {
-        abs(delta) < 2.75 - 0.75 * delayRatio -> 0
-        abs(delta) < 7 -> delta.sign.toInt()
-        else -> 2 * delta.sign.toInt()
+        abs(delta) < 2.25 - 0.25 * delayRatio -> 0
+        delta > 0 -> 1
+        else -> -1
       }
       (previous + adjustment).coerceIn(
         ceil(available - tolerance).toInt().coerceAtLeast(1),
         floor(available + tolerance).toInt().coerceAtLeast(1),
       )
     }
-    remainder = available - step
+    // 位置の補正で目標が跳ねても、通常走行中の移動幅の変化は最大1pxに制限する。
+    // 1px以下の低速に切り替わったときは、直前の高速移動を引きずらない。
+    val step = when {
+      distance <= 1.0 -> target.coerceAtMost(1)
+      previous < 0 -> target
+      else -> target.coerceIn(previous - 1, previous + 1)
+    }
+    // 補正の繰越を制限し、負荷が戻った後の追い付きや反動を避ける。
+    remainder = if (target == step) available - step else (available - step).coerceIn(-10.0, 10.0)
     previous = step
     return step
   }
