@@ -5,6 +5,20 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
+/** 空の仮表示を再利用できるのは、実Viewの再検査が不要で、移動先全体が配置済みのときだけ。 */
+internal fun canReuseEmptyPlaceholder(
+  wasEmpty: Boolean,
+  verifyMountedCells: Boolean,
+  coverage: List<Double>,
+  scrollY: Int,
+  height: Int,
+  density: Float,
+): Boolean {
+  if (!wasEmpty || verifyMountedCells || density <= 0f) return false
+  // onDrawと同じ精度で境界を判定し、1pxでも欠ければ再描画する。
+  return isMountedViewportReady(coverage, scrollY / density.toDouble(), (height / density).toDouble(), 0.0)
+}
+
 /** JS版と同じdp座標で、未配置区間の背景と、その区間に完全に収まる線だけを列挙する。 */
 internal inline fun visitPlaceholderGeometry(
   offset: Double,

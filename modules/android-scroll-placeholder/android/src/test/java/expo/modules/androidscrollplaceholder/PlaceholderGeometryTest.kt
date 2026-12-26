@@ -1,6 +1,7 @@
 package expo.modules.androidscrollplaceholder
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,6 +14,17 @@ class PlaceholderGeometryTest {
     val lines = mutableListOf<Pair<Double, Int>>()
     visitPlaceholderGeometry(offset, height, coverage, { top, bottom -> gaps.add(top to bottom) }, { top, pattern -> lines.add(top to pattern) })
     return Geometry(gaps, lines)
+  }
+
+  @Test fun emptyPlaceholderIsReusableOnlyInsideOneCoveredRange() {
+    val coverage = listOf(500.0, 0.0, 200.0, 201.0, 500.0)
+    assertTrue(canReuseEmptyPlaceholder(true, false, coverage, 250, 250, 2.5f))
+    assertFalse(canReuseEmptyPlaceholder(true, false, coverage, 251, 250, 2.5f))
+    assertFalse(canReuseEmptyPlaceholder(true, false, coverage, 300, 250, 2.5f))
+    assertFalse(canReuseEmptyPlaceholder(true, true, coverage, 250, 250, 2.5f))
+    // 隙間から配置済みの範囲へ移った最初のフレームは前の仮表示を消す。
+    assertFalse(canReuseEmptyPlaceholder(false, false, coverage, 600, 250, 2.5f))
+    assertTrue(canReuseEmptyPlaceholder(true, false, coverage, 600, 250, 2.5f))
   }
 
   @Test fun fullyCoveredViewportDoesNotDraw() {

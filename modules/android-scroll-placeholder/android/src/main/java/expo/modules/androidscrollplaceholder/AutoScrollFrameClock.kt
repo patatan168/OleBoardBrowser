@@ -11,6 +11,9 @@ internal class AutoScrollFrameClock {
   private var cursor = 0
   private var lastStep = 0L
   private var olderStep = 0L
+  private var lastMotion = 0L
+  private var settling = false
+  private var stableSteps = 0
   private var smoothingFrames = 0
   private var carry = 0L
 
@@ -23,6 +26,9 @@ internal class AutoScrollFrameClock {
     cursor = 0
     lastStep = 0L
     olderStep = 0L
+    lastMotion = 0L
+    settling = false
+    stableSteps = 0
     smoothingFrames = 0
     carry = 0L
   }
@@ -47,12 +53,12 @@ internal class AutoScrollFrameClock {
     if (carry > 0L || elapsed > normalLimit) smoothingFrames = 3
     // 交互に遅れる場合の一定の移動幅を保ち、3周期を超える繰越だけを追加配分する。
     val catchUp = (carry - interval * 3).coerceAtLeast(0L) / recent.size
-    // 遅れが続く間は直近8回とその前の8回を3対1で平均し、古い遅延が抜ける際の段差を抑える。
+    // 遅れが続く間は直近16回を均等に平均し、古い遅延が抜ける際の段差を抑える。
     val current = interval + extra / recent.size
     val prior = averages[cursor]
     averages[cursor] = current
     delayedFrames = minOf(delayedFrames + 1, recent.size * 2)
-    val average = if (hasTwoWindows) (3 * current + prior) / 4 else current
+    val average = if (hasTwoWindows) (current + prior) / 2 else current
     return maxOf(normalLimit, average) + catchUp
   }
 
@@ -77,13 +83,25 @@ internal class AutoScrollFrameClock {
     } else 32_000_000L
     val step = minOf(available, limit, maxStep)
     carry = minOf(available - step, interval * 4, 64_000_000L)
-    // 16回分の履歴が揃えば直近2回の段差だけをならす。経過時間との差はピクセルの丸めで考慮する。
-    val motion = if (smoothingFrames > 0) {
+    // 描画遅延が続く間は直前の移動量を優先し、細かな時間の揺れをピクセル移動に伝えにくくする。
+    stableSteps = if (step == lastStep) minOf(stableSteps + 1, recent.size) else 1
+    val target = if (smoothingFrames > 0) {
       smoothingFrames--
-      if (hasTwoWindows) (step + lastStep) / 2 else (step + 2 * lastStep + olderStep) / 4
+      if (hasTwoWindows) {
+        settling = true
+        // 一定周期に収束したら、端数を残さずその周期に合わせる。
+        if (stableSteps == recent.size) step else lastMotion + (step - lastMotion) / 24
+      } else (step + 2 * lastStep + olderStep) / 4
     } else step
+    // 遅延が解消した瞬間も滑らかに通常周期へ戻す。
+    val motion = if (settling) {
+      val maxChange = (interval / 16).coerceAtLeast(1L)
+      target.coerceIn(lastMotion - maxChange, lastMotion + maxChange)
+    } else target
+    if (!hasTwoWindows && motion == target) settling = false
     olderStep = lastStep
     lastStep = step
+    lastMotion = motion
     return motion
   }
 }

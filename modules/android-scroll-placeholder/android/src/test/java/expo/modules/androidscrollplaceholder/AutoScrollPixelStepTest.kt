@@ -64,7 +64,19 @@ class AutoScrollPixelStepTest {
     }
     val rms = kotlin.math.sqrt(errors.map { it * it }.average())
     assertTrue("16-frame speed error: $rms dp/s", rms < 17.0)
-    assertTrue(steps.zipWithNext { a, b -> abs(a - b) }.average() < 1.0)
+    val changes = steps.zipWithNext { a, b -> abs(a - b) }
+    assertTrue(steps.all { it > 0 })
+    assertTrue(changes.average() < 0.15)
+    assertTrue(changes.count { it > 0 } <= changes.size / 10)
+  }
+
+  @Test fun roundingDebtNeverStopsAFullPixelFrame() {
+    val pixels = AutoScrollPixelStep()
+    // 端数を切り上げた直後に描画間隔が短くなっても、補正のために停止しない。
+    repeat(4) { assertEquals(27, pixels.advance(26.75)) }
+    assertEquals(1, pixels.advance(1.0))
+    assertEquals(1, pixels.advance(2.0))
+    assertEquals(2, pixels.advance(2.0))
   }
 
   @Test fun slowMotionKeepsSubpixelProgressAndResetClearsHistory() {

@@ -183,6 +183,7 @@ class AndroidScrollPlaceholderView(context: Context, appContext: AppContext) : E
   }
   private var observedTree: ViewTreeObserver? = null
   private var lastScrollY: Int? = null
+  private var placeholderEmpty = false
   private val scrollContinuity = ScrollContinuity()
   private var continuityFrameScheduled = false
   private val continuityFrame = object : Runnable {
@@ -199,8 +200,14 @@ class AndroidScrollPlaceholderView(context: Context, appContext: AppContext) : E
     val current = resolveScrollView()?.scrollY
     if (current != lastScrollY) {
       lastScrollY = current
-      if (current != null) scrollContinuity.observe(current)
-      scheduleContinuityFrame()
+      if (diagnosticsEnabled || textContinuityEnabled) {
+        if (current != null) scrollContinuity.observe(current)
+        scheduleContinuityFrame()
+      } else if (current != null && canReuseEmptyPlaceholder(
+          placeholderEmpty, verifyMountedCellCoverage, coverage, current, height, resources.displayMetrics.density,
+        )) {
+        return@OnScrollChangedListener
+      }
       invalidate()
     }
   }
@@ -236,6 +243,7 @@ class AndroidScrollPlaceholderView(context: Context, appContext: AppContext) : E
     mountedCellContainer = null
     verifiedViewport = null
     lastScrollY = null
+    placeholderEmpty = false
     removeCallbacks(continuityFrame)
     continuityFrameScheduled = false
     scrollContinuity.reset()
@@ -387,6 +395,7 @@ class AndroidScrollPlaceholderView(context: Context, appContext: AppContext) : E
 
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
+    placeholderEmpty = false
     val target = resolveScrollView() ?: return
     val density = resources.displayMetrics.density
     if (density <= 0 || width <= 0 || height <= 0) return
@@ -404,8 +413,10 @@ class AndroidScrollPlaceholderView(context: Context, appContext: AppContext) : E
       ?: (if (verifyMountedCellCoverage) resolveMountedCoverage(target, density) else null)
       ?: coverage
     val viewportReady = isMountedViewportReady(drawCoverage, scrollOffset, viewportHeight.toDouble(), 0.0)
-    // 描く仮表示がないフレームでも次の描画予約は従来どおり維持する。
-    if (viewportReady && !diagnosticsEnabled && !textContinuityEnabled) return
+    if (viewportReady && !diagnosticsEnabled && !textContinuityEnabled) {
+      placeholderEmpty = true
+      return
+    }
     var gapDp = 0.0
     var lines = 0
     val checkpoint = canvas.save()

@@ -104,13 +104,23 @@ class AutoScrollFrameClockTest {
     repeat(4) { pattern.forEach { clock.advance(interval * it) } }
     val steps = pattern.map { clock.advance(interval * it) }
     assertEquals(interval * pattern.sum(), steps.sum())
-    assertTrue(steps.max() - steps.min() <= interval / 8)
+    assertEquals(steps.min(), steps.max())
 
     clock.reset()
     val fresh = AutoScrollFrameClock()
     repeat(2) {
       for (frames in pattern) assertEquals(fresh.advance(interval * frames), clock.advance(interval * frames))
     }
+  }
+
+  @Test fun returningFromSustainedDelaysAvoidsASuddenDrop() {
+    val clock = AutoScrollFrameClock()
+    val interval = 16_000_000L
+    repeat(8) { clock.advance(interval) }
+    repeat(80) { clock.advance(if (it % 2 == 0) interval * 2 else interval) }
+    val recovery = listOf(24_000_000L) + List(24) { clock.advance(interval) }
+    assertTrue(recovery.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) <= interval / 16 })
+    assertEquals(interval, recovery.last())
   }
 
   @Test fun suspensionCannotAccumulateAnUnboundedJump() {

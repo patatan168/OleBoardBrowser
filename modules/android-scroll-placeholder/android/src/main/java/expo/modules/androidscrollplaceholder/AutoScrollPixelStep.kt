@@ -28,12 +28,13 @@ internal class AutoScrollPixelStep {
     // 経過時間どおりの移動幅と平滑化後の差を減衰させながら追う。長い停止は1回分まで。
     timingError = (timingError * 7 / 8 + elapsedDistance - distance).coerceIn(-distance, distance)
     val available = distance + remainder
+    // 移動幅が急減しても前回の丸め過ぎで停止しないよう、1px以上進めるフレームは最低1px進む。
     val step = if (previous == 0 || distance < 4.0) {
-      available.roundToInt().coerceAtLeast(0)
+      available.roundToInt().coerceAtLeast(if (distance >= 1.0) 1 else 0)
     } else {
       val tolerance = minOf(distance / 8, 5.0)
       // 小さな揺れでは前回の幅を維持する。時間差は丸め方だけに反映し、移動距離に二重加算しない。
-      val delta = distance - previous + remainder * 5 / 8 + timingError / 8
+      val delta = distance - previous + remainder / 8 + timingError / 16
       // 通常は1pxずつ変え、差が大きいときは2pxまで許す。累積位置の上限を優先する。
       val adjustment = when {
         abs(delta) < 2.75 -> 0
@@ -41,8 +42,8 @@ internal class AutoScrollPixelStep {
         else -> 2 * delta.sign.toInt()
       }
       (previous + adjustment).coerceIn(
-        ceil(available - tolerance).toInt().coerceAtLeast(0),
-        floor(available + tolerance).toInt().coerceAtLeast(0),
+        ceil(available - tolerance).toInt().coerceAtLeast(1),
+        floor(available + tolerance).toInt().coerceAtLeast(1),
       )
     }
     remainder = available - step
