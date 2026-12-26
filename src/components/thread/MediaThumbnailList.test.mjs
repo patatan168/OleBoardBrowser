@@ -68,7 +68,13 @@ function fixture(props, refreshHook, requests = null) {
       memo: (component) => component,
       useMemo: (fn) => fn(),
       useCallback: (fn) => fn,
-      useContext: (key) => (key === "ThreadPreviewRequestsContext" ? requests : null),
+      useContext: (key) => {
+        if (key === "ThreadPreviewRequestsContext") return requests;
+        if (key === "priority" && props.cacheDrawing) {
+          return { active: true, priorities: { navigation: false }, cacheDrawing: true };
+        }
+        return null;
+      },
       useEffect: () => {},
       useLayoutEffect: () => {},
       useRef: (current) => (hooks[hookIndex++] ??= { current }),
@@ -472,6 +478,19 @@ test("携帯回線に切り替えても失敗した動画は未操作の動画�
   assert.equal(f.card(1).accessibilityLabel, "videoのサムネイルを取得");
   f.card(0).onLongPress({ stopPropagation() {} });
   assert.deepEqual(retries, [video.url]);
+});
+
+test("Androidの描画キャッシュは対象範囲内の単独画像に絞り、解放時や大きな画像では使わない", () => {
+  const mediaLinks = [image("one")];
+  const props = { mediaLinks, cacheDrawing: true };
+  assert.equal(fixture({ mediaLinks }).card(0).renderToHardwareTextureAndroid, false);
+  const single = fixture(props);
+  assert.equal(single.card(0).renderToHardwareTextureAndroid, true);
+  single.render({ releasePreviews: true });
+  assert.equal(single.card(0).renderToHardwareTextureAndroid, false);
+  assert.equal(fixture({ ...props, scale: 6 }).card(0).renderToHardwareTextureAndroid, false);
+  const multiple = fixture({ ...props, mediaLinks: [...mediaLinks, image("two")] });
+  assert.equal(multiple.card(0).renderToHardwareTextureAndroid, false);
 });
 
 test("Androidでは本文幅に収まる単独カードだけ横スクロールを省き、操作は維持する", () => {

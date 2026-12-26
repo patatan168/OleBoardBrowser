@@ -33,6 +33,7 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
   });
   let memo;
   let deps;
+  let rangeUpdates = 0;
   let itemKeyReads = 0;
   let logicalOffset = 1100;
   let preparationRevision = 0;
@@ -100,9 +101,14 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
     getReverseBodyPreparationOffset: (offset, height) => Math.max(0, offset - 1.5 * height),
     MAX_RENDERED_ITEMS: 96,
     areRangesEqual,
-    setVisibleRange: noop,
+    requestedRangeRef: { current: visibleRangeRef.current },
+    requestedMediaRangeRef: { current: mediaActiveRange },
+    setVisibleRange: () => {
+      rangeUpdates++;
+    },
     setMediaActiveRange: (update) => {
-      mediaActiveRange = update(mediaActiveRange);
+      rangeUpdates++;
+      mediaActiveRange = update;
     },
     mediaPriorities: {
       update: (range) => {
@@ -125,9 +131,17 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
   const second = vm.runInContext(outputText, context);
   second();
   assert.equal(second, first);
+  assert.equal(rangeUpdates, 2, "同じ配置窓と画像範囲をReactに再送しない");
   assert.equal(itemKeyReads, 8, "同じ配置窓を保持する間は保持対象のキーを集め直さない");
   assert.deepEqual(mediaPriorityRange, { start: 15, end: 18 }, "配置窓が同じでも可視画像の優先度を更新する");
   assert.deepEqual(windows, [{ start: 0, end: 4 }, nextWindow]);
+  const calculate = context.calculateVirtualizedRenderRange;
+  context.calculateVirtualizedRenderRange = () => ({ visible: viewport, rendered: { start: 9, end: 19 } });
+  second();
+  context.calculateVirtualizedRenderRange = calculate;
+  second();
+  assert.equal(rangeUpdates, 4, "commit前に元の範囲へ戻っても途中の要求を上書きする");
+  assert.deepEqual(context.requestedRangeRef.current, nextWindow);
 
   context.data[8] = { long: true };
   context.data[9] = { long: false };
@@ -150,7 +164,7 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
   context.calculateVirtualizedRenderRange = calculateVirtualizedRenderRange;
   context.resolveVirtualizedWindowRange = resolveVirtualizedWindowRange;
   context.setVisibleRange = (update) => {
-    visibleRangeRef.current = update(visibleRangeRef.current);
+    visibleRangeRef.current = update;
   };
   context.viewportHeightRef.current = 300;
   context.scrollMotionRef.current.velocity = 0.5;

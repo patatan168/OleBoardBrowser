@@ -187,6 +187,36 @@ test("スクロール中も最新の既読候補を記録し、ストレージ�
   assert.equal(f.timers.size, 0);
 });
 
+test("連番スレッドの既読境界は表示範囲と次レスだけで求める", () => {
+  const f = fixture();
+  const items = Array.from({ length: 4000 }, (_, index) => ({ index: index + 1 }));
+  let reads = 0;
+  f.refs.displayedDatRef.current = new Proxy(items, {
+    get(target, key) {
+      if (key !== "length") reads++;
+      return Reflect.get(target, key);
+    },
+  });
+  f.move(300);
+  f.notify();
+  assert.equal(f.refs.pendingReadPositionRef.current.position.readBoundaryViewportOffset, 200);
+  assert.ok(reads <= 5);
+});
+
+test("ツリーで次レスが前後しても、欠番があっても既読より大きい最小番号を選ぶ", () => {
+  for (const [tail, expected] of [
+    [[9, 6, 7], 300],
+    [[9, 8, 7], 400],
+    [[], null],
+  ]) {
+    const f = fixture();
+    f.refs.displayedDatRef.current = [1, 2, 3, 4, 5, ...tail].map((index) => ({ index }));
+    f.move(300);
+    f.notify();
+    assert.equal(f.refs.pendingReadPositionRef.current.position.readBoundaryViewportOffset, expected);
+  }
+});
+
 test("慣性中に戻ると、ref切断前の最新位置と既読境界を保存する", () => {
   const f = fixture();
   f.notify();

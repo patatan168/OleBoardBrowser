@@ -36,6 +36,46 @@ class AutoScrollFrameClockTest {
     }
   }
 
+  @Test fun duplicateTimestampCanFollowOneRegularFrameAfterADelay() {
+    for (hz in listOf(60, 90, 120, 144)) {
+      val clock = AutoScrollFrameClock()
+      val interval = 1_000_000_000L / hz
+      repeat(32) { clock.advance(interval) }
+      val first = clock.advance(2 * interval)
+      val second = clock.advance(interval)
+      assertEquals(0L, clock.advance(0L, 0L))
+      val third = clock.advance(0L, interval)
+      assertTrue(third > 0L)
+      assertTrue(kotlin.math.abs(first + second + third - 3 * interval) < interval / 16)
+      assertEquals(0L, clock.advance(0L, interval))
+      clock.advance(interval)
+      assertEquals(0L, clock.advance(0L, interval))
+
+      clock.advance(2 * interval)
+      repeat(2) { clock.advance(interval) }
+      assertEquals(0L, clock.advance(0L, interval))
+    }
+  }
+
+  @Test fun duplicateDuringStartupUsesOnlyTheRemainingTimeOfTheDelayedFrame() {
+    for (hz in listOf(60, 90, 120, 144)) {
+      val interval = 1_000_000_000L / hz
+      for (lag in 1..2) {
+        val clock = AutoScrollFrameClock()
+        clock.reset(interval)
+        clock.advance(interval)
+        var distance = clock.advance(2 * interval)
+        if (lag == 2) distance += clock.advance(interval)
+        distance += clock.advance(0L, interval)
+        assertEquals((lag + 1) * interval, distance)
+        assertEquals(interval, clock.advance(interval))
+        assertEquals(0L, clock.advance(0L, interval))
+        clock.reset(interval)
+        assertEquals(0L, clock.advance(0L, interval))
+      }
+    }
+  }
+
   @Test fun steadyFramesUseTheirActualDuration() {
     val clock = AutoScrollFrameClock()
     for (hz in listOf(60, 90, 120, 144)) {

@@ -201,13 +201,19 @@ export function useThreadReadPositionSave({
         markerLayout?.url === urlRef.current && markerLayout.responseNumber === markerResponseNumber
           ? markerLayout.height
           : null;
-      let nextBoundaryIndex = -1;
-      let nextBoundaryResponseNumber = Number.POSITIVE_INFINITY;
-      for (let index = 0; index < displayedDatRef.current.length; index += 1) {
-        const item = displayedDatRef.current[index];
-        if (item && item.index > responseNumber && item.index < nextBoundaryResponseNumber) {
-          nextBoundaryIndex = index;
-          nextBoundaryResponseNumber = item.index;
+      const items = displayedDatRef.current;
+      // 通常の連番なら次レスの配列位置は既読番号と同じ。ツリーや非表示でずれた場合のみ探す。
+      let nextBoundaryIndex = responseNumber;
+      if (items[nextBoundaryIndex]?.index !== responseNumber + 1) {
+        nextBoundaryIndex = -1;
+        let nextBoundaryResponseNumber = Number.POSITIVE_INFINITY;
+        for (let index = 0; index < items.length; index += 1) {
+          const item = items[index];
+          if (item && item.index > responseNumber && item.index < nextBoundaryResponseNumber) {
+            nextBoundaryIndex = index;
+            nextBoundaryResponseNumber = item.index;
+            if (item.index === responseNumber + 1) break;
+          }
         }
       }
       const nextBoundaryLayout = nextBoundaryIndex >= 0 ? listRef.current?.getLayout(nextBoundaryIndex) : undefined;

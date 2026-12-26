@@ -191,6 +191,7 @@ function getThumbnailDimensions(thumbnailSize: MediaDisplaySettings["thumbnailSi
  * @returns 対応メディアがない場合はnull。
  */
 const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailList({
+  cacheDrawing = false,
   availableWidth,
   mediaLinks,
   settings,
@@ -208,7 +209,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   suspendPreviews = false,
   releasePreviews = false,
   deferStartingPreviews = false,
-}: Props) {
+}: Props & { cacheDrawing?: boolean }) {
   const { isDark } = useAppTheme();
   const { width: windowWidth, scale } = useWindowDimensions();
   const imageMediaLinks = useMemo(() => mediaLinks.filter((media) => media.type === "image"), [mediaLinks]);
@@ -524,6 +525,17 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   viewer.close();
                   void openExternalUrl(media.url);
                 }}
+                // 角丸と縮小画像を毎フレーム合成しない。RGBA換算で1枚1MiBを超える場合は避ける。
+                renderToHardwareTextureAndroid={
+                  singleAndroidCard &&
+                  cacheDrawing &&
+                  media.type === "image" &&
+                  !previewDeferred &&
+                  !hidden &&
+                  !releasePreviews &&
+                  !suspendPreviews &&
+                  width * height * scale * scale <= 256 * 1024
+                }
                 style={[styles.card, { width, height }]}
               >
                 {failedWhileDeferred ? (
@@ -757,6 +769,7 @@ export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props)
   return (
     <InteractiveMediaThumbnailList
       {...props}
+      cacheDrawing={cell.cacheDrawing}
       suspendPreviews={!cell.active || props.suspendPreviews}
       releasePreviews={!cell.active || props.releasePreviews}
       deferStartingPreviews={deferred || props.deferStartingPreviews}

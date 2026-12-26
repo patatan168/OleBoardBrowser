@@ -6,6 +6,7 @@ import kotlin.math.abs
 internal class AutoScrollFrameClock {
   private val smoothingPeriod = 46
   private var lastDuration = 0L
+  private var priorDuration = 0L
   private var previous = Long.MAX_VALUE
   private var older = Long.MAX_VALUE
   private val recent = LongArray(8)
@@ -31,6 +32,7 @@ internal class AutoScrollFrameClock {
   /** 開始直後の描画遅延を通常周期と誤認しないよう、表示中の画面の周期を初期値に使う。 */
   fun reset(initialInterval: Long = Long.MAX_VALUE) {
     lastDuration = 0L
+    priorDuration = 0L
     previous = initialInterval
     older = Long.MAX_VALUE
     recent.fill(0L)
@@ -90,19 +92,32 @@ internal class AutoScrollFrameClock {
 
   /** 通常は実時間どおり進める。長い間隔が続いた場合は新しい描画周期に追従する。 */
   fun advance(elapsedNanos: Long, callbackInterval: Long = 0L): Long {
-    // 2周期の直後に同じ時刻が届いても、実時間が進んだ次の通知に限り補正を分配する。
-    // 前回すでに2周期を計上したため、今回は追加時間ゼロで移動平均を更新する。
-    if (elapsedNanos == 0L && regularCadence && callbackInterval > 0L &&
-      abs(lastDuration - 2 * baseInterval) <= baseInterval / 32
-    ) {
+    // Androidでは2周期分の通知の直後、または通常の1周期を挟んで時刻が重複する。
+    // 実時間が進んだ通知に限り、先に計上済みの1周期を一度だけ分配する。
+    if (elapsedNanos == 0L && baseInterval > 0L && callbackInterval > 0L) {
+      val tolerance = baseInterval / 32
+      val lag = when {
+        abs(lastDuration - 2 * baseInterval) <= tolerance -> 1
+        abs(lastDuration - baseInterval) <= tolerance && abs(priorDuration - 2 * baseInterval) <= tolerance -> 2
+        else -> return 0L
+      }
       lastDuration = 0L
-      lastMotion -= lastMotion / smoothingPeriod
-      previous = baseInterval
-      recent[(cursor + recent.size - 1) % recent.size] = baseInterval
+      priorDuration = 0L
+      // 周期が安定するまでは遅延頻度の判定を変えず、繰越分だけを消費する。
+      // 単発の遅れでは既に1フレームごとに最大1/8周期ずつ分配している。
+      val remaining = carry
       carry = (carry - baseInterval).coerceAtLeast(0L)
+      if (!regularCadence) {
+        return remaining.coerceIn(baseInterval - lag * (baseInterval / 8), baseInterval)
+      }
+      // 安定後は追加時間ゼロで移動平均を更新し、対応する遅延標本を通常周期へ戻す。
+      lastMotion -= lastMotion / smoothingPeriod
+      if (lag == 1) previous = baseInterval else older = baseInterval
+      recent[(cursor + recent.size - lag) % recent.size] = baseInterval
       return lastMotion
     }
     if (elapsedNanos <= 0L) return 0L
+    priorDuration = lastDuration
     lastDuration = elapsedNanos
     val elapsed = minOf(elapsedNanos, 32_000_000L)
     // 平滑化中は3回続けて遅れても、直近8回から通常周期が消えるまで急に倍速にしない。

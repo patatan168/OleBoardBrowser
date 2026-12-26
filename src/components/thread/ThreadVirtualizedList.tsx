@@ -307,6 +307,9 @@ const ThreadVirtualizedListInner = <T,>(
   const itemPositionTransitionSuppressionRef = useRef(false);
   const [, forceLayoutRevision] = useState(0);
   const [visibleRange, setVisibleRange] = useState<VisibleRange>(EMPTY_RANGE);
+  // 同じ範囲を毎フレームReactへ送らない。commit前の反転も拾えるよう最後の要求を別に持つ。
+  const requestedRangeRef = useRef(EMPTY_RANGE);
+  const requestedMediaRangeRef = useRef(EMPTY_RANGE);
   const visibleRangeRef = useRef(visibleRange);
   // 配置帯の変化で移動・計測callbackの参照を作り直さず、最後のcommitの窓を読む。
   useLayoutEffect(() => {
@@ -446,8 +449,10 @@ const ThreadVirtualizedListInner = <T,>(
     const currentModel = modelRef.current;
     const viewportHeight = viewportHeightRef.current;
     if (currentModel.length === 0 || viewportHeight <= 0) {
-      setVisibleRange((current) => (areRangesEqual(current, EMPTY_RANGE) ? current : EMPTY_RANGE));
-      setMediaActiveRange((current) => (areRangesEqual(current, EMPTY_RANGE) ? current : EMPTY_RANGE));
+      requestedRangeRef.current = EMPTY_RANGE;
+      requestedMediaRangeRef.current = EMPTY_RANGE;
+      setVisibleRange(EMPTY_RANGE);
+      setMediaActiveRange(EMPTY_RANGE);
       mediaPriorities.update(EMPTY_RANGE);
       setRetainedItemKeys([]);
       emitViewableItems(EMPTY_RANGE);
@@ -598,8 +603,14 @@ const ThreadVirtualizedListInner = <T,>(
         return current.length === next.length && current.every((key, index) => key === next[index]) ? current : next;
       });
     }
-    setVisibleRange((current) => (areRangesEqual(current, nextRange) ? current : nextRange));
-    setMediaActiveRange((current) => (areRangesEqual(current, nextMediaActiveRange) ? current : nextMediaActiveRange));
+    if (!areRangesEqual(requestedRangeRef.current, nextRange)) {
+      requestedRangeRef.current = nextRange;
+      setVisibleRange(nextRange);
+    }
+    if (!areRangesEqual(requestedMediaRangeRef.current, nextMediaActiveRange)) {
+      requestedMediaRangeRef.current = nextMediaActiveRange;
+      setMediaActiveRange(nextMediaActiveRange);
+    }
     mediaPriorities.update(nextMediaPriorityRange);
     emitViewableItems(ranges.visible);
   }, [
@@ -1378,6 +1389,10 @@ const ThreadVirtualizedListInner = <T,>(
       finishAutoScroll() {
         nativeAutoScroll.finish();
         if (!continuousProgrammaticScrollRef.current || scrollActiveRef.current) return;
+        // 停止時に配置範囲が変わらなくても、サムネイルの描画キャッシュを解除する。
+        if (Platform.OS === "android" && continuousProgrammaticScrollRef.current === "autoScroll") {
+          setPreparationRevision((revision) => revision + 1);
+        }
         continuousProgrammaticScrollRef.current = false;
         finishUserScroll();
       },
@@ -2485,6 +2500,9 @@ const ThreadVirtualizedListInner = <T,>(
       const hasProgressiveBody = mayRenderItemBodyInChunks?.(item) ?? true;
       const hasMedia = mayRenderItemMedia?.(item) ?? true;
       const bodyVisible = index >= requiredRenderRange.start && index <= requiredRenderRange.end;
+      // 描画窓が次に更新されるまでの先読みは3件に絞り、保持中の画面外セルにGPU領域を残さない。
+      const cacheMediaDrawing =
+        hasMedia && Platform.OS === "android" && autoScrolling && index >= requiredStart && index <= requiredEnd + 3;
       const isReservedTallNeighbor =
         tallResponseMountRange !== requiredRenderRange &&
         index >= tallResponseMountRange.start &&
@@ -2539,6 +2557,7 @@ const ThreadVirtualizedListInner = <T,>(
             (Platform.OS === "android" && prioritizeTargetMedia && bodyVisible) ||
             (index >= mediaActiveRange.start && index <= mediaActiveRange.end)
           }
+          cacheMediaDrawing={cacheMediaDrawing}
           mediaPriorities={hasMedia && mayRenderItemMedia ? mediaPriorities : undefined}
           initialBodyRenderHeight={initialBodyRenderHeight}
           renderItem={renderItem}

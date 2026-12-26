@@ -55,4 +55,6 @@ export const MediaPreviewPriorityContext = createContext<{
   priorities: MediaPreviewPriorities;
   index: number;
   active: boolean;
+  /** 自動スクロール中に画面付近の単独サムネイルだけを描画キャッシュの対象にする。 */
+  cacheDrawing?: boolean;
 } | null>(null);
