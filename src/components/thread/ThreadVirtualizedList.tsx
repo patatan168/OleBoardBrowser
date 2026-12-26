@@ -51,6 +51,7 @@ import { createResponseEndNavigationController } from "@/functions/thread/respon
 import { getThreadLayoutAuditModelId } from "@/functions/thread/threadLayoutAudit";
 import { isThreadLayoutTraceEnabled, traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { resolveInitialReadLogicalOffset } from "@/functions/thread/threadReadPosition";
+import { getThreadMediaReserve } from "@/functions/thread/threadRenderBudget";
 import { getThreadScrollbarViewportCenterIndex } from "@/functions/thread/threadScrollbar";
 import { needsVirtualizedPreparation } from "@/functions/thread/virtualizedPreparation";
 import {
@@ -564,8 +565,9 @@ const ThreadVirtualizedListInner = <T,>(
         }
       }
     }
-    // 戻りスクロール用に残したレスも、先読み範囲の外では画像Viewを解放する。
-    const nextMediaActiveRange = getMediaRange(ranges.rendered);
+    // 手動・自動スクロール中は画像もレスの配置範囲に合わせる。加速や反転で進行方向の
+    // 余白が不足すると nextRange が更新される。画面内の取得優先度は毎回更新する。
+    const nextMediaActiveRange = getMediaRange(canPrepareDuringScroll ? nextRange : ranges.rendered);
     const nextMediaPriorityRange = mayRenderItemMedia ? getMediaRange(ranges.visible) : EMPTY_RANGE;
     if (
       !anchorRequestRef.current &&
@@ -2265,12 +2267,18 @@ const ThreadVirtualizedListInner = <T,>(
           Platform.OS === "android" ? { offset: transitionOffset, contentHeight: model.totalHeight } : undefined,
         )
       : { before: renderDrawDistance, after: renderDrawDistance, direction: 0 as const };
+  // 指を離すたびに先読みを縮めると、次のフリックや反転で同じ画像を準備し直す。
+  // 近くにメディアがある通常表示だけ、停止中も前後の余白を確保する。
+  const mediaReserve =
+    canPrepareForBodyScroll && !autoScrolling && mayRenderItemMedia && mediaActiveRange.end >= mediaActiveRange.start
+      ? getThreadMediaReserve(drawDistance, viewportHeight)
+      : 0;
   const calculateRenderRangeAt = (logicalOffset: number) =>
     calculateVirtualizedRenderRange({
       beforeItemLimit: 56,
       drawDistance: renderDrawDistance,
-      drawDistanceAfter: adaptiveRenderDistance.after,
-      drawDistanceBefore: adaptiveRenderDistance.before,
+      drawDistanceAfter: Math.max(mediaReserve, adaptiveRenderDistance.after),
+      drawDistanceBefore: Math.max(mediaReserve, adaptiveRenderDistance.before),
       indexAtOffset: (offset) => model.indexAtOffset(offset),
       itemCount: model.length,
       logicalOffset,
@@ -2523,6 +2531,8 @@ const ThreadVirtualizedListInner = <T,>(
           }
           mediaActive={
             !hasMedia ||
+            // 画面外の保持専用セルまで画像を再開せず、今回の配置範囲でだけ先読みする。
+            (mediaReserve > 0 && index >= targetRenderRange.start && index <= targetRenderRange.end) ||
             isReservedTallNeighbor ||
             // つまみ操作で先読みを止めた間も、nativeがまだ表示している直前の描画窓を維持する。
             deferOffscreenPreparation ||

@@ -37,6 +37,16 @@ import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
 import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
 
+/** 通常の一覧は配置中の画像だけを保持し、つまみの往復ではメモリキャッシュを再利用する。 */
+function useThumbnailCachePolicy() {
+  const cell = useContext(MediaPreviewPriorityContext);
+  // 操作の切り替えで表示中の画像を読み直さないよう、生成時の方針を維持する。
+  const [policy] = useState<"disk" | "memory-disk">(() =>
+    Platform.OS === "android" && cell && !cell.priorities.navigation ? "disk" : "memory-disk",
+  );
+  return policy;
+}
+
 type PreviewFrame = {
   dark: boolean;
   width: number;
@@ -198,6 +208,7 @@ function PendingMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
 
 /** Androidのキャッシュ済み静止画では転送進捗の管理を省く。 */
 function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
+  const thumbnailCachePolicy = useThumbnailCachePolicy();
   const cacheReady = useMediaPreviewCacheReady();
   const displayedUrl = useRef<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(() => null);
@@ -230,7 +241,7 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
       allowDownscaling
       autoplay={false}
       blurRadius={props.blurred ? 30 : 0}
-      cachePolicy="memory-disk"
+      cachePolicy={thumbnailCachePolicy}
       contentFit={(props.fullScale ?? isYouTubeThumbnailUrl(props.url)) ? "cover" : nativeAdaptiveThumbnailFit}
       enforceEarlyResizing
       onDisplay={markDisplayed}
@@ -266,6 +277,7 @@ function LoadingMediaThumbnail({
   url,
   width,
 }: AdaptiveCachedMediaThumbnailProps & { cachedPreview: boolean; settle?: () => void }) {
+  const thumbnailCachePolicy = useThumbnailCachePolicy();
   const [loadedDimensions, setLoadedDimensions] = useState<LoadedImageDimensions | null>(
     () => loadedImageDimensionsCache.get(url) ?? null,
   );
@@ -308,7 +320,7 @@ function LoadingMediaThumbnail({
           fullScale &&
           canDownscaleYouTubePoster(width * PixelRatio.get(), height * PixelRatio.get()))
       }
-      cachePolicy="memory-disk"
+      cachePolicy={thumbnailCachePolicy}
       contentFit={contentFit}
       enforceEarlyResizing
       imageStyle={[

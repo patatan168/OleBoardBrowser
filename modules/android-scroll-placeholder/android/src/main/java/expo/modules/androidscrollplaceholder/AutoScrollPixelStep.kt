@@ -36,12 +36,13 @@ internal class AutoScrollPixelStep {
       // その半分を目安にし、低速でも上限と下限の間に必ず整数を残す。
       val fraction = distance - floor(distance)
       val normal = maxOf(0.5, minOf(distance / 6, 5.0), minOf(distance / 2, 8 * fraction * (1 - fraction)))
-      val tolerance = normal + (maxOf(normal, minOf(distance * 0.75, 16.0)) - normal) * delayRatio
+      val tolerance = normal + (maxOf(normal, minOf(distance * 0.75, 20.0)) - normal) * delayRatio
       // 小さな揺れでは前回の幅を維持する。時間差は丸め方だけに反映し、移動距離に二重加算しない。
-      val delta = distance - previous + remainder / (8 + 8 * delayRatio) + timingError / 16
+      // 遅れを分散している間は、微小な加減速を避けつつ大きな時間差には早く追従する。
+      val delta = distance - previous + remainder / (8 + 8 * delayRatio) + timingError / (16 - 4 * delayRatio)
       // 小さな補正はまとめ、目標の位置が許容幅に収まるように丸める。
       val adjustment = when {
-        abs(delta) < 2.25 - 0.25 * delayRatio -> 0
+        abs(delta) < 2.25 + 0.25 * delayRatio -> 0
         delta > 0 -> 1
         else -> -1
       }

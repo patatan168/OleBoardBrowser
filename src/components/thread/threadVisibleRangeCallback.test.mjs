@@ -5,8 +5,10 @@ import vm from "node:vm";
 import ts from "typescript";
 import {
   areRangesEqual,
+  calculateVirtualizedRenderRange,
   getAdaptiveVirtualizedDrawDistance,
   getThreadVirtualizedWindowMinimumReserve,
+  resolveVirtualizedWindowRange,
   trimVirtualizedRenderRange,
 } from "../../functions/thread/virtualizedRenderRange.ts";
 
@@ -36,6 +38,7 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
   let preparationRevision = 0;
   let viewport = { start: 10, end: 17 };
   let mediaPriorityRange = { start: 0, end: -1 };
+  let mediaActiveRange = { start: 0, end: -1 };
   const windows = [];
   const noop = () => {};
   const visibleRangeRef = { current: { start: 0, end: 4 } };
@@ -58,7 +61,7 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
     endpointJumpRenderRef: { current: null },
     continuousProgrammaticScrollRef: { current: false },
     getLogicalOffset: () => logicalOffset,
-    getMediaRange: (range) => trimVirtualizedRenderRange(range, (index) => [11, 15, 18].includes(index)),
+    getMediaRange: (range) => trimVirtualizedRenderRange(range, (index) => [8, 11, 15, 18, 23].includes(index)),
     mayRenderItemMedia: () => true,
     retainedItemsResetPendingRef: { current: false },
     preparationRequestRef: { current: { range: { start: 0, end: -1 }, direction: 0, modelId: -1 } },
@@ -73,7 +76,7 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
           itemKeyReads += 1;
           return undefined;
         },
-        heights: [],
+        heights: Array(4000).fill(100),
       },
     },
     viewportHeightRef: { current: 712 },
@@ -98,7 +101,9 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
     MAX_RENDERED_ITEMS: 96,
     areRangesEqual,
     setVisibleRange: noop,
-    setMediaActiveRange: noop,
+    setMediaActiveRange: (update) => {
+      mediaActiveRange = update(mediaActiveRange);
+    },
     mediaPriorities: {
       update: (range) => {
         mediaPriorityRange = range;
@@ -138,4 +143,35 @@ test("配置窓のcommit後も移動callbackの参照を保ち、判定には最
   prepare();
   prepare();
   assert.equal(preparationRevision, 1, "反転前から直前の長文の準備を一度だけ要求する");
+
+  // 進行方向の余白が十分な間は、先読み候補が動いても配置窓にある画像を維持する。
+  context.nativeRebasePendingRef = { current: false };
+  context.continuousProgrammaticScrollRef.current = "autoScroll";
+  context.calculateVirtualizedRenderRange = calculateVirtualizedRenderRange;
+  context.resolveVirtualizedWindowRange = resolveVirtualizedWindowRange;
+  context.setVisibleRange = (update) => {
+    visibleRangeRef.current = update(visibleRangeRef.current);
+  };
+  context.viewportHeightRef.current = 300;
+  context.scrollMotionRef.current.velocity = 0.5;
+  logicalOffset = 1210;
+  const active = mediaActiveRange;
+  prepare();
+  assert.equal(mediaActiveRange, active);
+  assert.deepEqual(mediaPriorityRange, { start: 15, end: 15 });
+  context.continuousProgrammaticScrollRef.current = false;
+  prepare();
+  assert.equal(mediaActiveRange, active, "手動移動中も配置窓を維持する");
+  context.continuousProgrammaticScrollRef.current = "navigation";
+  prepare();
+  assert.deepEqual(mediaActiveRange, { start: 11, end: 15 });
+
+  context.continuousProgrammaticScrollRef.current = false;
+  context.scrollMotionRef.current.velocity = 4;
+  prepare();
+  assert.deepEqual(mediaActiveRange, { start: 11, end: 23 }, "急加速で前方の余白が不足したら画像も先へ広げる");
+  context.scrollMotionRef.current.velocity = -2;
+  prepare();
+  assert.deepEqual(mediaActiveRange, { start: 8, end: 15 }, "反転で後方の余白が不足したら画像も直ちに切り替える");
+  assert.deepEqual(mediaPriorityRange, { start: 15, end: 15 });
 });

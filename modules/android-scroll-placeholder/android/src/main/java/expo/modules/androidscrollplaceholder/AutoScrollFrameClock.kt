@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /** 単発の描画遅延による跳ねを抑え、余った時間を後続のフレームに分配する。 */
 internal class AutoScrollFrameClock {
-  private val smoothingPeriod = 42
+  private val smoothingPeriod = 46
   private var lastDuration = 0L
   private var previous = Long.MAX_VALUE
   private var older = Long.MAX_VALUE

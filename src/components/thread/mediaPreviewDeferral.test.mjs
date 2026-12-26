@@ -19,10 +19,14 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
     ts.ScriptKind.TSX,
   );
   let initializer;
-  let eligible;
+  const helpers = [];
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(ast) === component) initializer = node.initializer;
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "canShowScrollingThumbnails") eligible = node;
+    if (
+      ts.isFunctionDeclaration(node) &&
+      ["canShowScrollingThumbnails", "useThumbnailCachePolicy"].includes(node.name?.text)
+    )
+      helpers.push(node.getText(ast));
     if (ts.isFunctionDeclaration(node) && node.name?.text === component) initializer = node;
     ts.forEachChild(node, visit);
   };
@@ -31,7 +35,7 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
   const slots = [];
   let cursor = 0;
   let effects = [];
-  const code = ts.transpileModule(`${eligible?.getText(ast) ?? ""}\n(${initializer.getText(ast)})`, {
+  const code = ts.transpileModule(`${helpers.join("\n")}\n(${initializer.getText(ast)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
   const render = vm.runInNewContext(code, {
@@ -161,6 +165,33 @@ test("キャッシュ確認中と取得待ちの可視変更を再描画なし�
   assert.deepEqual(started, ["5"]);
   assert.deepEqual(notifications, [false, true]);
   for (const cleanup of cleanups) cleanup();
+});
+
+test("Androidの通常一覧だけ初回と再表示でメモリキャッシュを省き、表示中の方針は変えない", () => {
+  for (const OS of ["android", "ios", "web"]) {
+    const options = {
+      Platform: { OS },
+      nativeAdaptiveThumbnailFit: "adaptive",
+      isAnimatedImageUrl: () => false,
+      useMediaPreviewCacheReady: () => true,
+      getMediaPreviewImageSource: (url) => url,
+      loadedImageDimensionsCache: new Map(),
+      CachedMediaImage: "CachedMediaImage",
+      Image: "Image",
+    };
+    for (const component of ["LoadingMediaThumbnail", "CachedThumbnail"]) {
+      const props = { url: "image.jpg" };
+      const priorities = new MediaPreviewPriorities();
+      const settings = { ...options, useContext: () => ({ priorities }) };
+      const render = createRenderer(component, settings);
+      const policy = OS === "android" ? "disk" : "memory-disk";
+      assert.equal(render(props).props.cachePolicy, policy);
+      priorities.navigation = true;
+      assert.equal(render(props).props.cachePolicy, policy);
+      assert.equal(createRenderer(component, settings)(props).props.cachePolicy, "memory-disk");
+      assert.equal(createRenderer(component, options)(props).props.cachePolicy, "memory-disk");
+    }
+  }
 });
 
 test("再表示する静止画は成功を一度だけ通知し、失敗時は通常の取得処理へ戻す", () => {

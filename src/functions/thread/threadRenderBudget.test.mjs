@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getThreadDrawDistance } from "./threadRenderBudget.ts";
+import { getThreadDrawDistance, getThreadMediaReserve } from "./threadRenderBudget.ts";
 import { calculateVirtualizedRenderRange } from "./virtualizedRenderRange.ts";
 
 const GiB = 1024 ** 3;
@@ -26,19 +26,30 @@ test("初回の未確定高や不正な高さで描画距離が不正になら�
   }
 });
 
-test("拡大後も短いレスの描画件数上限と可視範囲を維持する", () => {
+test("画像の準備範囲は未計測時に広げず、画面高と端末の描画予算の両方で制限する", () => {
+  assert.equal(getThreadMediaReserve(1200, 0), 0);
+  assert.equal(getThreadMediaReserve(1200, Number.NaN), 0);
+  assert.equal(getThreadMediaReserve(0, 750), 0);
+  assert.equal(getThreadMediaReserve(1200, 1000), 3600);
+  assert.equal(getThreadMediaReserve(1800, 750), 3375);
+});
+
+test("通常時も画像の先読みを広げた時も短いレスの描画件数上限と可視範囲を維持する", () => {
   for (const memory of [null, 4 * GiB, 8 * GiB]) {
-    const range = calculateVirtualizedRenderRange({
-      beforeItemLimit: 56,
-      drawDistance: getThreadDrawDistance(750, memory),
-      indexAtOffset: (offset) => Math.min(999, Math.floor(offset / 40)),
-      itemCount: 1000,
-      logicalOffset: 12000,
-      maxRenderedItems: 96,
-      viewportHeight: 750,
-    });
-    assert.ok(range.rendered.end - range.rendered.start + 1 <= 96);
-    assert.ok(range.rendered.start <= range.visible.start);
-    assert.ok(range.rendered.end >= range.visible.end);
+    const drawDistance = getThreadDrawDistance(750, memory);
+    for (const distance of [drawDistance, getThreadMediaReserve(drawDistance, 750)]) {
+      const range = calculateVirtualizedRenderRange({
+        beforeItemLimit: 56,
+        drawDistance: distance,
+        indexAtOffset: (offset) => Math.min(999, Math.floor(offset / 40)),
+        itemCount: 1000,
+        logicalOffset: 12000,
+        maxRenderedItems: 96,
+        viewportHeight: 750,
+      });
+      assert.ok(range.rendered.end - range.rendered.start + 1 <= 96);
+      assert.ok(range.rendered.start <= range.visible.start);
+      assert.ok(range.rendered.end >= range.visible.end);
+    }
   }
 });

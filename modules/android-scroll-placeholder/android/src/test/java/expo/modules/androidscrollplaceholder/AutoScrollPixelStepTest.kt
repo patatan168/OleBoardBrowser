@@ -116,7 +116,7 @@ class AutoScrollPixelStepTest {
     val steps = durations.map { pixels.advance(clock.advance(it) * scale, it * scale, clock.delayRatio) }
     val changes = steps.zipWithNext { a, b -> abs(a - b) }
     assertTrue(steps.all { it > 0 })
-    assertTrue("changes: ${changes.count { it > 0 }}", changes.count { it > 0 } <= steps.size / 16)
+    assertTrue("changes: ${changes.count { it > 0 }}", changes.count { it > 0 } <= steps.size / 30)
     val rms = rollingSpeedError(steps, durations, 2.625, 600.0)
     assertTrue("16-frame speed error: $rms dp/s", rms < 30.3)
     assertTrue(changes.all { it <= 1 })
