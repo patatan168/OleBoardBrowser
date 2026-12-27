@@ -123,6 +123,7 @@ export type ThreadActivityScrollbarHandle = {
 
 type Props = {
   width: number;
+  autoScrolling?: boolean;
   side: ThreadScrollbarSide;
   positionKey: string;
   positionReady: boolean;
@@ -184,6 +185,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
   function ThreadActivityScrollbar(
     {
       width,
+      autoScrolling = false,
       side,
       positionKey,
       positionReady,
@@ -308,6 +310,13 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
           const pixel = Math.round(nextThumbTop * PixelRatio.get());
           if (smooth && !heightChanged && !resolvesInitialPosition && lastThumbPixel.current === pixel) return;
           lastThumbPixel.current = pixel;
+          // 自走中に1pxの移動をさらに分割すると、つまみの合成で本文の描画も遅れる。
+          // 指で動かす座標と短いスレッドのばね追従は変えず、表示位置だけを画素に揃える。
+          if (autoScrolling && smooth && metricsRef.current.totalCount > SMALL_THREAD_SMOOTHING_MAX_RESPONSES) {
+            cancelAnimation(thumbTop);
+            thumbTop.set(Math.min(maximumTravel, pixel / PixelRatio.get()));
+            return;
+          }
         }
 
         // 初回表示は確定座標へ即時配置し、非表示解除後に初期値から追従する動きを見せない。
@@ -336,7 +345,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
           thumbTop.set(nextThumbTop);
         }
       },
-      [maximumThumbTravel, thumbTop],
+      [autoScrolling, maximumThumbTravel, thumbTop],
     );
 
     useLayoutEffect(() => {
@@ -1030,6 +1039,8 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
     );
 
     const visibleRange = rangeHeight !== null && <ScrollbarVisibleRange height={rangeHeight} isDark={isDark} />;
+    // 短文が続くと可視範囲の帯が大きくなり、自走中に頻繁に動く。帯がつまみの半分以上なら直接描く。
+    const cacheThumb = rangeHeight !== null && (!autoScrolling || rangeHeight < MIN_THUMB_VISUAL_HEIGHT / 2);
     const thumbStyle = [
       styles.thumb,
       getScrollbarThumbStyle(isDark, rangeHeight !== null),
@@ -1082,7 +1093,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
         {thumbPositionResolved &&
           (AndroidThreadThumb ? (
             <AndroidThreadThumb
-              renderToHardwareTextureAndroid={rangeHeight !== null}
+              renderToHardwareTextureAndroid={cacheThumb}
               animatedProps={androidThumbProps}
               onDragStart={(event) => beginNativeThumbDrag(event.nativeEvent.top)}
               onDragMove={({ nativeEvent: { tag, generation, top } }) => {

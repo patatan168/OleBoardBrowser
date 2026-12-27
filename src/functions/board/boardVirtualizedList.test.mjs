@@ -12,6 +12,7 @@ const {
   getBoardScrollbarMetrics,
   getBoardVirtualizedWindowMinimumReserve,
   getBoardVirtualizedRange,
+  isFastBoardScroll,
   estimateThreadListRowHeight,
   resolveBoardVirtualizedWindowRange,
   resolveBoardHeightCorrection,
@@ -58,6 +59,17 @@ test("板一覧は実測高を優先して可変高の配置を作る", () => {
 test("板一覧は表示領域の前後だけを描画対象にする", () => {
   const layout = createBoardVirtualizedLayout(["a", "b", "c", "d", "e"], new Map(), () => 50);
   assert.deepEqual(JSON.parse(JSON.stringify(getBoardVirtualizedRange(layout, 100, 50, 25))), { start: 1, end: 4 });
+});
+
+test("一覧の高速判定は向きに依存せず、表示領域を100ms未満で通過するときだけ先読みを広げる", () => {
+  for (const direction of [-1, 1]) {
+    assert.equal(isFastBoardScroll(direction * 6, 600), false);
+    assert.equal(isFastBoardScroll(direction * 6.1, 600), true);
+    assert.equal(isFastBoardScroll(direction * 6.1, 900), false);
+  }
+  assert.equal(isFastBoardScroll(10, 0), false);
+  assert.equal(isFastBoardScroll(Number.NaN, 600), false);
+  assert.equal(isFastBoardScroll(Infinity, 600), false);
 });
 
 test("板一覧は速度予測に応じて進行方向の1〜3画面を通常優先度の配置対象にする", () => {

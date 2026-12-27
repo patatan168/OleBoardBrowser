@@ -15,6 +15,7 @@ import { renderSearchHighlightedText } from "@/components/common/SearchHighlight
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { HomeVirtualizedList } from "@/components/home/BoardVirtualizedList";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
+import type { NativeHomePreviewRow } from "@/components/thread/nativeTextPreview";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import type { BoardListItem } from "@/functions/board/boardListItems";
@@ -195,6 +196,30 @@ export const HomeBoardLists = memo(function HomeBoardLists({
     () => new Set(favoriteBoards.map((item) => getFavoriteBoardKey(item.url))),
     [favoriteBoards],
   );
+  const boardPreview = useCallback(
+    (item: BoardListItem | { board: Board }): NativeHomePreviewRow => {
+      if (!("board" in item)) return ["category", item.name, "", "", "", false, false, false];
+      const key = getFavoriteBoardKey(item.board.url);
+      return ["board", item.board.name, "", "", "", visitedBoardKeys.has(key), false, favoriteBoardKeys.has(key)];
+    },
+    [visitedBoardKeys, favoriteBoardKeys],
+  );
+  const threadPreview = useCallback(
+    (item: Thread): NativeHomePreviewRow => {
+      const history = getThreadListHistoryState(item.responseCount, threadHistoryByUrl.get(item.url));
+      return [
+        "thread",
+        item.title,
+        `勢い ${formatThreadMomentum(getThreadMomentum(item, threadMomentumNow))}`,
+        `${item.responseCount} レス`,
+        history.newResponseCount > 0 ? `新着 +${history.newResponseCount}` : "",
+        history.visited,
+        backgroundDatTargetThreadUrls.has(item.url),
+        false,
+      ];
+    },
+    [threadHistoryByUrl, threadMomentumNow, backgroundDatTargetThreadUrls],
+  );
   const boardListResetKey = `${boardListView}:${activeSource?.id ?? "none"}`;
   const listSearchIdentity = JSON.stringify([query, searchOrMode]);
   const refreshColors = [customColorsEnabled ? palette.link : isDark ? "#93c5fd" : "#2563eb"];
@@ -226,6 +251,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
           key={boardListResetKey}
           scrollToStartKey={listSearchIdentity}
           items={favoriteBoardItems}
+          getPreviewRow={applySurfaceTheme || query ? undefined : boardPreview}
           scrollbarSettings={interactionSettings}
           estimateItemHeight={estimateFavoriteBoardHeight}
           renderItem={({ board: item }, cell) => (
@@ -262,6 +288,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
           key={boardListResetKey}
           scrollToStartKey={listSearchIdentity}
           items={filteredBoardItems}
+          getPreviewRow={applySurfaceTheme || query ? undefined : boardPreview}
           scrollbarSettings={interactionSettings}
           refreshing={refreshing}
           onRefresh={onRefreshBoards}
@@ -382,6 +409,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
             prepareItemHeights={prepareThreadHeights}
             getPreparedHeightIdentity={getThreadHeightIdentity}
             items={filteredThreads}
+            getPreviewRow={applySurfaceTheme || query ? undefined : threadPreview}
             refreshing={refreshing}
             onRefresh={onRefreshThreads}
             refreshColors={refreshColors}

@@ -99,7 +99,7 @@ function fixture(props, refreshHook, requests = null) {
       },
     },
     "@/components/common/useWindowDimensions": {
-      useWindowDimensions: () => ({ width: 400, scale: props.scale ?? 2.625 }),
+      useWindowDimensions: () => ({ width: props.windowWidth ?? 400, scale: props.scale ?? 2.625 }),
     },
     "react-native": {
       ...dependencies["react-native"],
@@ -178,6 +178,10 @@ function fixture(props, refreshHook, requests = null) {
     videoCacheChecks,
     blankTargets() {
       return nodes.filter((node) => node.type === ResponseLongPressSurface).map((node) => node.type(node.props).props);
+    },
+    rowTexture() {
+      const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
+      return row.type(row.props).props.children.props.renderToHardwareTextureAndroid;
     },
     cardContainer() {
       const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
@@ -480,7 +484,7 @@ test("携帯回線に切り替えても失敗した動画は未操作の動画�
   assert.deepEqual(retries, [video.url]);
 });
 
-test("Androidの描画キャッシュは対象範囲内の単独画像に絞り、解放時や大きな画像では使わない", () => {
+test("Androidのカード単位の描画キャッシュは対象範囲内の単独画像に絞り、解放時や大きな画像では使わない", () => {
   const mediaLinks = [image("one")];
   const props = { mediaLinks, cacheDrawing: true };
   assert.equal(fixture({ mediaLinks }).card(0).renderToHardwareTextureAndroid, false);
@@ -491,6 +495,28 @@ test("Androidの描画キャッシュは対象範囲内の単独画像に絞り�
   assert.equal(fixture({ ...props, scale: 6 }).card(0).renderToHardwareTextureAndroid, false);
   const multiple = fixture({ ...props, mediaLinks: [...mediaLinks, image("two")] });
   assert.equal(multiple.card(0).renderToHardwareTextureAndroid, false);
+});
+
+test("Androidの複数サムネイルは表示範囲だけをまとめてキャッシュし、単独カードと重複しない", () => {
+  const mediaLinks = [image("one"), video, image("two")];
+  const props = { mediaLinks, cacheDrawing: true };
+  const row = fixture(props);
+  assert.equal(row.rowTexture(), true);
+  assert.equal(row.card(0).renderToHardwareTextureAndroid, false);
+  assert.equal(row.card(1).renderToHardwareTextureAndroid, false);
+  props.windowWidth = 1200;
+  row.render();
+  assert.equal(row.rowTexture(), false);
+  props.windowWidth = 400;
+  row.render();
+  assert.equal(row.rowTexture(), true);
+  row.render({ suspendPreviews: true });
+  assert.equal(row.rowTexture(), false);
+  row.render({ suspendPreviews: false, releasePreviews: true });
+  assert.equal(row.rowTexture(), false);
+  assert.equal(fixture({ mediaLinks }).rowTexture(), false);
+  assert.equal(fixture({ ...props, scale: 5 }).rowTexture(), false);
+  assert.equal(fixture({ ...props, mediaLinks: [image("one")] }).rowTexture(), false);
 });
 
 test("Androidでは本文幅に収まる単独カードだけ横スクロールを省き、操作は維持する", () => {

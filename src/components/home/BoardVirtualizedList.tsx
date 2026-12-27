@@ -29,7 +29,9 @@ import {
   supportsNativeMomentumStop,
   supportsNativeMountedCellCoverage,
   supportsNativeScrollCorrection,
+  supportsNativeTextPreview,
 } from "@/components/thread/NativeThreadScrollPlaceholder";
+import type { NativeHomePreviewRow } from "@/components/thread/nativeTextPreview";
 import type { ItemLayoutMeasurement } from "@/components/thread/StabilizedItemContainer";
 import {
   type LaidOutCoverageSource,
@@ -49,6 +51,7 @@ import {
   getBoardVirtualizedRange,
   getBoardVirtualizedWindowMinimumReserve,
   HOME_SCROLL_RESERVE_VIEWPORTS,
+  isFastBoardScroll,
   mergeBoardVirtualizedRanges,
   resolveBoardHeightCorrection,
   resolveBoardVirtualizedWindowRange,
@@ -64,6 +67,7 @@ import {
   updateRetainedItemKeys,
 } from "@/functions/thread/virtualizedRenderRange";
 import { HomeVirtualizedCell } from "./HomeVirtualizedCell";
+import { createHomeListPreview, encodeHomeListGeometry } from "./homeListPreview";
 import { usePreparedHomeHeights } from "./usePreparedHomeHeights";
 import { usePreparedHomeScrollbar } from "./usePreparedHomeScrollbar";
 
@@ -86,6 +90,7 @@ export type HomeVirtualizedCellRenderProps = {
 
 type Props<Item extends HomeVirtualizedItem> = {
   items: readonly Item[];
+  getPreviewRow?: (item: Item) => NativeHomePreviewRow;
   /** 検索条件の変更時に、先頭の描画とスクロールを同じcommitへ揃える。 */
   scrollToStartKey?: string;
   /** 同じ表示条件で項目を差し替えるときに、表示中の行を保持する。 */
@@ -132,6 +137,7 @@ function countBoardVirtualizedItems(ranges: readonly Readonly<{ start: number; e
 /** 可変高のホーム一覧を表示範囲周辺だけ描画し、共通スクロールバーを提供する。 */
 export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   items,
+  getPreviewRow,
   scrollToStartKey,
   preservePositionKey,
   stabilizeItemHeight = false,
@@ -151,6 +157,7 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const { isDark } = useAppTheme();
   const historySwipeEnabled = Boolean(useContext(IgnoreHistorySwipeContext));
   const { width: windowWidth, fontScale } = useWindowDimensions();
+  const mountedCellContainerRef = useRef<React.ComponentRef<typeof View>>(null);
   const scrollRef = useAnimatedRef<React.ComponentRef<typeof ScrollViewType>>();
   const scrollOffsetRef = useRef(0);
   const physicalScrollOffsetRef = useRef(0);
@@ -271,6 +278,14 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const layout = useMemo(
     () => createBoardVirtualizedLayout(itemKeys, measuredHeights, (index) => estimatedHeights[index]),
     [estimatedHeights, itemKeys, measuredHeights],
+  );
+  const textPreview = useMemo(
+    () => (supportsNativeTextPreview && getPreviewRow ? createHomeListPreview(items, getPreviewRow) : undefined),
+    [items, getPreviewRow],
+  );
+  const previewGeometry = useMemo(
+    () => (textPreview ? encodeHomeListGeometry(renderModelId, layout.heights, correctionDebt) : undefined),
+    [renderModelId, layout.heights, correctionDebt, textPreview],
   );
   const measurementBatchRef = useRef<ReturnType<typeof createBoardMeasurementBatch> | null>(null);
   const measurementFlushQueuedRef = useRef(false);
@@ -397,9 +412,14 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     priorityAheadDistance,
   );
   const normalScroll = Platform.OS === "android" && scrollActiveRef.current && !nativeDragging.get();
+  // 高速フリック中も一度に追加する行数は16件まで。進行方向の高さ予算だけを最大3画面へ広げる。
+  const fastScroll =
+    normalScroll && !scrollbarBusy && isFastBoardScroll(scrollMotionRef.current.velocity, viewportHeight);
+  const preparationHeight = fastScroll ? priorityAheadDistance : viewportHeight;
   const visibleMountRange = { start: visibleRange.start, end: visibleRange.end - 1 };
   const urgentPreparation =
     scrollbarBusy ||
+    fastScroll ||
     (normalScroll &&
       needsVirtualizedPreparation({
         laidOutRange: laidOutCoverageRef.current?.getLaidOutRange(visibleMountRange, renderModelId) ?? null,
@@ -423,7 +443,7 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
           scrollOffsetRef.current,
           viewportHeight,
           adaptiveDistance.direction,
-          viewportHeight,
+          preparationHeight,
         )
       : null;
   // 先頭で静止中は画面外の行を1件ずつ追加し、低優先度の再描画を待たずに次のフレームで進める。
@@ -441,7 +461,7 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     Number.POSITIVE_INFINITY,
     adaptiveDistance.direction,
     {
-      height: Math.max(1, viewportHeight),
+      height: Math.max(1, preparationHeight),
       cost: prepareSingleRow ? 1 : 16,
       getHeight: (index) => layout.heights[index] ?? 1,
       getCost: () => 1,
@@ -770,7 +790,15 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
           visibleStart: visible.start,
         });
         setScrollRevision((revision) => revision + 1);
-        retainVisibleItems(visible);
+        // 通過中の行を毎回保持すると、描画帯の更新と競合する。停止時は通常どおり現在の行を残す。
+        if (
+          Platform.OS !== "android" ||
+          scrollbarBusyRef.current ||
+          !scrollActiveRef.current ||
+          !isFastBoardScroll(velocity, viewportHeight)
+        ) {
+          retainVisibleItems(visible);
+        }
       }
     },
     [coverageSource, items.length, layout, nativeDragging, retainVisibleItems, viewportHeight],
@@ -978,6 +1006,11 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
         {Platform.OS === "android" ? (
           <LaidOutScrollPlaceholder
             scrollViewRef={scrollRef}
+            mountedCellContainerRef={mountedCellContainerRef}
+            useMountedCellCoverage={fastScroll && supportsNativeMountedCellCoverage}
+            textPreview={textPreview}
+            previewModelKey={renderModelId}
+            previewGeometry={previewGeometry}
             source={coverageSource}
             resolveCoverage={resolvePlaceholderCoverage}
             nativeOffset={nativeScrollOffset}
@@ -1044,7 +1077,11 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
             Platform.OS === "web" && historySwipeEnabled ? WEB_HISTORY_SWIPE_SCROLL_STYLE : undefined
           }
         >
-          <View style={{ height: Math.max(viewportHeight, layout.totalHeight - correctionDebt) }}>
+          <View
+            ref={supportsNativeMountedCellCoverage ? mountedCellContainerRef : undefined}
+            collapsable={supportsNativeMountedCellCoverage ? false : undefined}
+            style={{ height: Math.max(viewportHeight, layout.totalHeight - correctionDebt) }}
+          >
             {renderRanges.flatMap((renderRange) =>
               items.slice(renderRange.start, renderRange.end).map((item, relativeIndex) => {
                 const index = renderRange.start + relativeIndex;

@@ -499,3 +499,67 @@ test("実つまみは一覧のスクロール通知後だけ次の配信を早�
   scheduleScrollIndex(160);
   assert.equal(timers.length, 1);
 });
+
+test("Androidの長いスレッドは自走時だけつまみの描画を画素に揃え、操作用の精度は保つ", () => {
+  const values = [];
+  const context = vm.createContext({
+    useCallback: (callback) => callback,
+    trackHeightRef: { current: 105 },
+    metricsRef: { current: { contentHeight: 1050, viewportHeight: 100, totalCount: 500 } },
+    hasResolvedThumbMetrics: () => true,
+    getThreadScrollbarThumbHeight: () => 25,
+    getThreadScrollbarThumbProgress: () => 0.007,
+    MIN_THUMB_VISUAL_HEIGHT: 20,
+    SMALL_THREAD_SMOOTHING_MAX_RESPONSES: 50,
+    THUMB_FOLLOW_DURATION: 65,
+    rangeHeightRef: { current: null },
+    thumbHeightRef: { current: 25 },
+    thumbTopRef: { current: 0 },
+    lastMaximumTravel: { current: 80 },
+    maximumThumbTravel: {},
+    positionReadyRef: { current: false },
+    lastThumbPixel: { current: null },
+    Platform: { OS: "android" },
+    PixelRatio: { get: () => 2.625 },
+    autoScrolling: true,
+    cancelAnimation: () => {},
+    thumbTop: { set: (value) => values.push(value) },
+    withTiming: () => "timing",
+    withSpring: () => "spring",
+  });
+  const update = vm.runInContext(
+    ts.transpileModule(`(${initializers.get("updateThumb")})`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    context,
+  );
+  update(true);
+  update(true);
+  assert.deepEqual(values, [1 / 2.625]);
+  assert.equal(context.thumbTopRef.current, 0.56);
+  context.getThreadScrollbarThumbProgress = () => 0.1;
+  context.autoScrolling = false;
+  update(true);
+  assert.equal(values.at(-1), "timing");
+  context.autoScrolling = true;
+  context.metricsRef.current.totalCount = 10;
+  context.getThreadScrollbarThumbProgress = () => 0.2;
+  update(true);
+  assert.equal(values.at(-1), "spring");
+  context.metricsRef.current.totalCount = 500;
+  context.Platform.OS = "ios";
+  update(true);
+  assert.equal(values.at(-1), "timing");
+});
+
+test("自走中だけ大きな可視範囲の帯を直接描き、手動では従来のキャッシュを保つ", () => {
+  const cacheThumb = new vm.Script(initializers.get("cacheThumb"));
+  const cached = (rangeHeight, autoScrolling) =>
+    cacheThumb.runInNewContext({ rangeHeight, autoScrolling, MIN_THUMB_VISUAL_HEIGHT: 24 });
+  assert.equal(cached(null, false), false);
+  assert.equal(cached(null, true), false);
+  assert.equal(cached(1, true), true);
+  assert.equal(cached(12, true), false);
+  assert.equal(cached(18, true), false);
+  assert.equal(cached(18, false), true);
+});

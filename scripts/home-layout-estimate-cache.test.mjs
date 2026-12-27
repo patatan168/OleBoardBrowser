@@ -17,7 +17,9 @@ const declarations = new Map();
 function visit(node) {
   if (
     ts.isVariableDeclaration(node) &&
-    ["estimatedHeights", "layout", "scrollContent", "prepareSingleRow"].includes(node.name.getText(source))
+    ["estimatedHeights", "layout", "scrollContent", "prepareSingleRow", "fastScroll", "preparationHeight"].includes(
+      node.name.getText(source),
+    )
   )
     declarations.set(node.name.getText(source), node.initializer.getText(source));
   if (ts.isCallExpression(node) && node.expression.getText(source) === "usePrioritizedMountRanges") {
@@ -81,6 +83,12 @@ test("取得中にスクロール領域を先に置き、取得完了後に0件�
       Reanimated: { ScrollView: "ScrollView" },
       Platform: { OS: "android" },
       LaidOutScrollPlaceholder: "Placeholder",
+      mountedCellContainerRef: {},
+      fastScroll: false,
+      supportsNativeMountedCellCoverage: true,
+      textPreview: undefined,
+      renderModelId: 1,
+      previewGeometry: undefined,
       coverageSource: {},
       resolvePlaceholderCoverage: null,
       nativeScrollOffset: {},
@@ -107,12 +115,13 @@ test("取得中にスクロール領域を先に置き、取得完了後に0件�
 
 test("画面外の追加を1行に絞るのは先頭で静止中のスレッド一覧だけ", () => {
   const run = new vm.Script(
-    `const prepareSingleRow = ${declarations.get("prepareSingleRow")}; (${declarations.get("budget")})`,
+    `const preparationHeight = ${declarations.get("preparationHeight")}; const prepareSingleRow = ${declarations.get("prepareSingleRow")}; (${declarations.get("budget")})`,
   );
   const limit = (options) => {
     const budget = run.runInNewContext({
       viewportHeight: 600,
       stabilizeItemHeight: true,
+      fastScroll: false,
       renderOffset: 0,
       scrollActiveRef: { current: false },
       scrollbarBusy: false,
@@ -125,4 +134,29 @@ test("画面外の追加を1行に絞るのは先頭で静止中のスレッド�
   assert.equal(limit({ renderOffset: 180 }), 16);
   assert.equal(limit({ scrollActiveRef: { current: true } }), 16);
   assert.equal(limit({ scrollbarBusy: true }), 16);
+});
+
+test("高速の本文操作だけ進行先を3画面に広げ、つまみ操作と低速時は1画面を保つ", () => {
+  const run = new vm.Script(
+    `const fastScroll = ${declarations.get("fastScroll")};
+     const preparationHeight = ${declarations.get("preparationHeight")};
+     const prepareSingleRow = false;
+     (${declarations.get("budget")})`,
+  );
+  const budget = (velocity, options = {}) =>
+    run.runInNewContext({
+      normalScroll: true,
+      scrollbarBusy: false,
+      isFastBoardScroll: boardLayout.isFastBoardScroll,
+      scrollMotionRef: { current: { velocity } },
+      viewportHeight: 600,
+      priorityAheadDistance: 1800,
+      ...options,
+    });
+  assert.equal(budget(14).height, 1800);
+  assert.equal(budget(-14).height, 1800);
+  assert.equal(budget(14).cost, 16);
+  assert.equal(budget(3).height, 600);
+  assert.equal(budget(14, { scrollbarBusy: true }).height, 600);
+  assert.equal(budget(14, { normalScroll: false }).height, 600);
 });

@@ -173,6 +173,9 @@ function MediaGestureScrollView({
 
 const THUMBNAIL_LONG_PRESS_GUARD = 750;
 const THUMBNAIL_GAP = 10;
+// RGBA換算で単独画像は1MiB、横並びの表示領域は2MiBまで。
+const MAX_CARD_TEXTURE_PIXELS = 256 * 1024;
+const MAX_ROW_TEXTURE_PIXELS = 2 * MAX_CARD_TEXTURE_PIXELS;
 const EMPTY_CACHE_CHECK_URLS: readonly string[] = [];
 
 /** 設定からサムネイル帯の確定寸法を返し、測定セルと通常セルの高さを一致させる。 */
@@ -267,6 +270,15 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const previewViewportWidth = previewViewportWidthRef.current;
   // 1枚なら余白の開始位置が確定しているため、実測幅による再描画を省く。
   const singleAndroidCard = Platform.OS === "android" && mediaLinks.length === 1;
+  // 複数枚の角丸を毎フレーム合成せず、横スクロールの表示領域だけを1枚にまとめる。
+  // カード数が変わらないリサイズでも上限を再判定できるよう、幅はウィンドウ全体で見積もる。
+  const cachePreviewRow =
+    cacheDrawing &&
+    Platform.OS === "android" &&
+    mediaLinks.length > 1 &&
+    !releasePreviews &&
+    !suspendPreviews &&
+    Math.ceil(windowWidth * scale) * Math.ceil(height * scale) <= MAX_ROW_TEXTURE_PIXELS;
   const mediaBlankTargetWidth = getMediaBlankTargetWidth(previewViewportWidth, mediaLinks.length, width, THUMBNAIL_GAP);
   const mediaPreviewWindow = getMediaPreviewWindow(
     firstVisiblePreviewIndex,
@@ -443,6 +455,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
           onScrollBeginDrag={horizontalScrollStarted ? undefined : () => setHorizontalScrollStarted(true)}
           onScroll={mediaLinks.length > 1 ? handlePreviewScroll : undefined}
           scrollEventThrottle={16}
+          renderToHardwareTextureAndroid={cachePreviewRow}
           style={[styles.scroller, { height }]}
           contentContainerStyle={styles.content}
         >
@@ -534,7 +547,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   !hidden &&
                   !releasePreviews &&
                   !suspendPreviews &&
-                  width * height * scale * scale <= 256 * 1024
+                  width * height * scale * scale <= MAX_CARD_TEXTURE_PIXELS
                 }
                 style={[styles.card, { width, height }]}
               >

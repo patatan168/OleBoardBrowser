@@ -55,9 +55,13 @@ internal class NativeAutoScroll : Choreographer.FrameCallback {
       val elapsed = clock.advance(frameDuration, callback - lastCallback)
       val scale = pixelsPerSecond / 1_000_000_000.0
       val step = pixels.advance(elapsed * scale, minOf(frameDuration, 50_000_000L) * scale, clock.delayRatio)
-      val next = position + minOf(step, limit - position)
-      position = next
-      if (next != view.scrollY) view.scrollTo(view.scrollX, next)
+      position += minOf(step, limit - position)
+    }
+    if (position != view.scrollY) {
+      view.scrollTo(view.scrollX, position)
+    } else {
+      // 初回と端数を貯めるフレームでも描画を予約し、次の2回分が一度に表示されるのを防ぐ。
+      view.postInvalidateOnAnimation()
     }
     lastCallback = callback
     lastFrame = frameTimeNanos

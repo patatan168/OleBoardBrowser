@@ -177,6 +177,11 @@ export function getBoardListReplacementOffset(
   return Math.min(maxOffset, offset);
 }
 
+/** 100ms未満で1画面を通過する場合、配置通知を待たずに進行方向の行を補充する。 */
+export function isFastBoardScroll(velocity: number, viewportHeight: number) {
+  return viewportHeight > 0 && Number.isFinite(velocity) && Math.abs(velocity) * 100 > viewportHeight;
+}
+
 /** 速度予測距離を、通常優先度で安全に配置できる1〜3画面へ収める。 */
 export function getBoardPriorityAheadDistance(viewportHeight: number, requestedDistance: number) {
   const viewport = Number.isFinite(viewportHeight) ? Math.max(0, viewportHeight) : 0;

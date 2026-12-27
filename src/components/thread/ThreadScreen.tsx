@@ -709,6 +709,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
               {interactionSettings.threadScrollbarEnabled ? (
                 <ThreadResponseScrollbar
                   ref={activityScrollbarRef}
+                  autoScrolling={autoScroll.enabled && !autoScroll.waiting}
                   width={interactionSettings.threadScrollbarWidth}
                   side={interactionSettings.threadScrollbarSide}
                   positionKey={url}
