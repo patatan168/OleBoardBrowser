@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import * as reader from "../common/readResponseBytes.ts";
 import * as html from "./snsPasteHtml.ts";
 import * as metadata from "./snsPasteMetadata.ts";
 import * as urls from "./snsPasteUrl.ts";
@@ -24,6 +25,7 @@ function setup(os, upstream, timers = {}) {
     clearTimeout,
     ...timers,
     require: (name) => {
+      if (name === "@/functions/common/readResponseBytes") return reader;
       if (name === "react-native") return { Platform: { OS: os } };
       if (name.endsWith("/snsPasteHtml")) return html;
       if (name.endsWith("/snsPasteMetadata")) return metadata;
@@ -38,7 +40,7 @@ function setup(os, upstream, timers = {}) {
       assert.equal(request.startsWith("/proxy?"), os === "web");
       const url = os === "web" ? new URL(request, "https://local").searchParams.get("url") : request;
       requests.push(url);
-      assert.equal(options.redirect, "manual");
+      assert.equal(options.redirect, os === "web" ? "follow" : "manual");
       assert.ok(options.signal);
       return upstream(url, options);
     },

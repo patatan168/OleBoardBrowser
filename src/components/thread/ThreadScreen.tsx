@@ -243,7 +243,6 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   } = scrollController;
   // 保存位置も移動先の指定もない初回は、描画済みの先頭レスを全文の解析前に表示できる。
   const canRevealInitialPreview =
-    Platform.OS === "android" &&
     (initialCacheAbsent === true || props.offlineDatText !== undefined) &&
     initialResponseNumber === undefined &&
     initialReadBoundaryResponseNumber === undefined &&

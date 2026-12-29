@@ -63,7 +63,7 @@ test("画面を閉じた後に元の送信が失敗しても、次のサービ�
   const pending = f.uploadImage(f.input, f.settings, () => active);
   active = false;
   failFirst(Error("synthetic failure"));
-  await assert.rejects(pending, /synthetic failure/u);
+  await assert.rejects(pending, (err) => !err.message.includes("synthetic failure"));
   assert.equal(calls.length, 1);
   assert.equal(f.timers.size, 0);
 });
@@ -213,4 +213,30 @@ test("Web中継はGyazoの応答本文を256KiBまで受け付ける", async () 
     assert.equal(response.status, status);
     if (status === 200) assert.equal((await response.arrayBuffer()).byteLength, size);
   }
+});
+
+test("直接送信は転送・Cookieを無効化し、応答や例外の秘密をエラー表示に含めない", async () => {
+  for (const mode of ["error", "oversize", "failure"]) {
+    let options;
+    const f = fixture(async (_url, init) => {
+      options = init;
+      if (mode === "failure") throw new Error("API_KEY_TEST");
+      if (mode === "oversize") return new Response(`https://files.catbox.moe/${"x".repeat(256 * 1024)}`);
+      return new Response("API_KEY_TEST", { status: 400 });
+    });
+    await assert.rejects(
+      f.uploadImage(f.input, { ...f.settings, service: "catbox" }),
+      (err) => !err.message.includes("API_KEY_TEST"),
+    );
+    assert.equal(options.redirect, "error");
+    assert.equal(options.credentials, "omit");
+  }
+});
+
+test("Webで選択時の申告より実ファイルが大きい場合も送信前に拒否する", async () => {
+  const f = fixture(async () => assert.fail("送信不可"), "web");
+  await assert.rejects(
+    f.uploadImage({ ...f.input, fileSize: 1, file: { size: 21 * 1024 * 1024 } }, f.settings),
+    /20MB/,
+  );
 });

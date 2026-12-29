@@ -17,6 +17,7 @@ import { createShitarabaPostRequest } from "@/functions/board/shitaraba";
 import { decodeHtmlEntities } from "@/functions/common/decodeHtmlEntities";
 import { encodeLegacyText } from "@/functions/common/encodeLegacyText";
 import { parseExternalHttpUrl } from "@/functions/common/externalUrlPolicy";
+import { MAX_PAGE_BYTES, readResponseBytes, readResponseText } from "@/functions/common/readResponseBytes";
 import { deleteSensitiveValue, loadSensitiveValue, saveSensitiveValue } from "@/functions/common/sensitiveStorage";
 import { fetchDat } from "@/functions/dat/fetchDat";
 import {
@@ -216,7 +217,7 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
         siteUrl: haruhiRequest.referer,
       };
     }
-    const responseText = await response.text();
+    const responseText = await readResponseText(response);
     const message = extractMessage(responseText);
     const requiresAuthentication = /同意鍵|投稿前確認|WrtAgreementKey|認証が必要/u.test(message);
     if (requiresAuthentication) {
@@ -230,7 +231,7 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
     }
     const hasError =
       POST_REJECTION_MESSAGE.test(message) || /ＥＲＲＯＲ|ERROR|エラー|拒否|禁止|失敗|不正|invalid/iu.test(message);
-    const ok = response.status < 400 && !hasError;
+    const ok = response.ok && !hasError;
     return {
       ok,
       message: ok ? "投稿を受け付けました" : message,
@@ -309,13 +310,17 @@ export async function postBbs(input: PostInput): Promise<PostResult> {
 
   /** 応答本文とCookie更新を読み取り、次の確認再送へ引き継ぐ。 */
   const consumeResponse = async (response: Response) => {
+    if (response.status === 307 || response.status === 308 || response.type === "opaqueredirect") {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error("投稿結果を確認できませんでした。再投稿の前に投稿状況を確認してください");
+    }
+    const buffer = Buffer.from(await readResponseBytes(response, undefined, undefined, undefined, MAX_PAGE_BYTES));
     const nextCookie = mergeBbsSetCookieHeaders(cookie, getResponseSetCookieHeaders(response.headers));
     if (nextCookie !== cookie) {
       cookie = nextCookie;
       if (cookie) await saveSensitiveValue(cookieKey, cookie);
       else await deleteSensitiveValue(cookieKey);
     }
-    const buffer = Buffer.from(await response.arrayBuffer());
     const declared = getDeclaredEncoding(response.headers.get("content-type"));
     const guessed = declared ?? resolveBoardEncoding(buffer, "auto");
     return { response, body: decodeTextBuffer(buffer, declared ?? (guessed === "Shift_JIS" ? formEncoding : guessed)) };

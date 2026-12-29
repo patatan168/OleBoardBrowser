@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import * as reader from "../common/readResponseBytes.ts";
 import * as parser from "./xPostPaste.ts";
 
 const code = ts.transpileModule(readFileSync(new URL("./fetchXPostPaste.ts", import.meta.url), "utf8"), {
@@ -23,6 +24,7 @@ function setup({ os = "android", images = ["First.webp"], pageHtml, pageStatus =
     clearTimeout,
     ...timers,
     require: (name) => {
+      if (name === "@/functions/common/readResponseBytes") return reader;
       if (name === "react-native") return { Platform: { OS: os } };
       assert.equal(name, "@/functions/post/xPostPaste");
       return parser;

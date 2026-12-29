@@ -1,6 +1,18 @@
 import { createResponseAbortError, runResponseRequest } from "./responseRequest.ts";
 
-type ReadableResponse = Pick<Response, "arrayBuffer" | "body">;
+type ReadableResponse = Pick<Response, "arrayBuffer" | "body"> & Partial<Pick<Response, "headers">>;
+
+// 板一覧・DAT・read.cgiの通常取得。圧縮された通信でも展開後の実バイト数で制限する。
+const MAX_BOARD_RESPONSE_BYTES = 32 * 1024 * 1024;
+export const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+
+/** 受信上限を超えた本文を解析・先行表示へ渡さない。 */
+function checkBodySize(size: number, maximum: number, body?: ReadableResponse["body"]) {
+  if (size > maximum) {
+    void body?.cancel().catch(() => undefined);
+    throw new Error("応答本文のサイズが上限を超えています");
+  }
+}
 
 export type ResponseBytesChunkObserver = (chunk: Uint8Array, receivedByteLength: number) => void;
 
@@ -23,6 +35,7 @@ function createInactivityTimeoutError(inactivityTimeoutMs: number) {
  * @param signal 呼び出し元の中断シグナル。
  * @param inactivityTimeoutMs chunk間の無通信を待つ時間。DAT・板本文では既定60秒。
  * @param onChunk ストリーム受信ごとに、新しいバイト列と累積受信量を通知する処理。
+ * @param maximumBytes 受信を許可する最大バイト数。
  * @returns 応答本文のバイト列。
  * @throws 通信、ストリーム、または中断エラー。
  */
@@ -31,8 +44,11 @@ export async function readResponseBytes(
   signal?: AbortSignal,
   inactivityTimeoutMs = RESPONSE_BODY_INACTIVITY_TIMEOUT_MS,
   onChunk?: ResponseBytesChunkObserver,
+  maximumBytes = MAX_BOARD_RESPONSE_BYTES,
 ): Promise<Uint8Array> {
   if (signal?.aborted) throw createResponseAbortError();
+  const declared = Number(response.headers?.get("content-length"));
+  checkBodySize(declared, maximumBytes, response.body);
   const readTimeoutMs =
     Number.isFinite(inactivityTimeoutMs) && inactivityTimeoutMs > 0
       ? inactivityTimeoutMs
@@ -43,6 +59,7 @@ export async function readResponseBytes(
   if (!reader) {
     const bytes = new Uint8Array(await runResponseRequest({ ...options, start: () => response.arrayBuffer() }));
     if (signal?.aborted) throw createResponseAbortError();
+    checkBodySize(bytes.byteLength, maximumBytes);
     if (bytes.byteLength) onChunk?.(bytes, bytes.byteLength);
     if (signal?.aborted) throw createResponseAbortError();
     return bytes;
@@ -57,8 +74,9 @@ export async function readResponseBytes(
       const result = await reader.read();
       if (stopped || result.done) return;
       if (!result.value.byteLength) continue;
-      chunks.push(result.value);
       totalByteLength += result.value.byteLength;
+      checkBodySize(totalByteLength, maximumBytes);
+      chunks.push(result.value);
       onChunk?.(result.value, totalByteLength);
       lastProgress = performance.now();
     }
@@ -90,4 +108,10 @@ export async function readResponseBytes(
     writeOffset += chunk.byteLength;
   }
   return bytes;
+}
+
+/** 公開ページ・認証・APIのUTF-8応答を、上限内で受信し終わってから復号する。 */
+export async function readResponseText(response: Response, signal?: AbortSignal, maximumBytes = MAX_PAGE_BYTES) {
+  const bytes = await readResponseBytes(response, signal, undefined, undefined, maximumBytes);
+  return new TextDecoder().decode(bytes);
 }

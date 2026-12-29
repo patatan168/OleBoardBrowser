@@ -349,4 +349,31 @@ class StandardDatParserTest {
     assertTrue(json.contains("],\"initialLayoutHintSchemaVersion\":1,"))
     assertTrue(json.contains(",[55,210,0,0,0,220,0],[],null]]"))
   }
+
+  @Test
+  fun compactRowsRestoreTheSameBodiesAndHashesAcrossWorkers() {
+    val longText = "日本語😀と結合文字が".repeat(10)
+    val lines = listOf(
+      "名前😀<><>日付<> $longText <>題名",
+      "名前<><>日付<> &gt;&gt;123$longText<br>末尾&amp;続き <>",
+      "名前<><>日付<> 長文&amp;$longText <>",
+      "名前<><>日付<> 短文 <>",
+      "37<>名前<>sage<>2026/01/01<>$longText<>題名<>ID"
+    )
+    val dat = List(600) { lines[it % lines.size] }.joinToString("\r\n\n")
+    val compact = parseDatNative(dat, 31, useBodySources = true)
+    val legacy = parseDatNative(dat, 31)
+    assertEquals(legacy, compact.map { it.copy(bodySource = null) })
+    assertEquals(null, compact[2].bodySource)
+    assertEquals(null, compact[3].bodySource)
+    assertEquals(360, compact.count { it.bodySource != null })
+    for (post in compact) {
+      val source = post.bodySource ?: continue
+      assertEquals(post.body, source.prefix + dat.substring(source.start, source.end) + source.suffix)
+    }
+    val json = parseDatNativeJson(lines[1], 31, useBodySources = true)
+    val ref = parseDatNative(lines[1], 31, useBodySources = true).single().bodySource!!
+    assertTrue(json.contains("[${ref.start},${ref.end},\">>\",\"\\n末尾&続き\"]"))
+    assertTrue(parseDatNativeJson(lines[1], 31).contains(longText))
+  }
 }

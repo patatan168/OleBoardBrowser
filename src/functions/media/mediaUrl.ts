@@ -353,9 +353,14 @@ export function isMediaLayoutHint(value: unknown): value is MediaLayoutHint {
  * nativeが抽出したUTF-16範囲だけを既存のURL分類へ渡し、本文全体の正規表現走査を省く。
  * @param body 表示用に整形済みのレス本文。
  * @param ranges URLの開始位置と終了直後を交互に並べた配列。
+ * @param knownImages 同じDAT内で画像と確定したURLの再利用先。本文側の境界は毎回確認する。
  * @returns URL範囲が正しければメディア要約、不正ならnull。
  */
-export function summarizeMediaLinksFromRanges(body: string, ranges: readonly number[]): MediaLinkSummary | null {
+export function summarizeMediaLinksFromRanges(
+  body: string,
+  ranges: readonly number[],
+  knownImages?: Set<string>,
+): MediaLinkSummary | null {
   if (ranges.length % 2 !== 0) return null;
   let hasMedia = false;
   let previousEnd = 0;
@@ -374,16 +379,18 @@ export function summarizeMediaLinksFromRanges(body: string, ranges: readonly num
     ) {
       return null;
     }
-    const { url: candidate, suffix } = splitHttpUrlSuffix(body.slice(start, end));
+    const raw = body.slice(start, end);
+    const isolated = start === 0 || URL_SEPARATOR_PATTERN.test(body.charAt(start - 1));
+    if (isolated && knownImages?.has(raw)) return { hasImage: true, hasMedia: true };
+    const { url: candidate, suffix } = splitHttpUrlSuffix(raw);
     if (!EXACT_ASCII_HTTP_URL_PATTERN.test(candidate) && !EXACT_URL_PATTERN.test(candidate)) return null;
     // nativeの広い範囲が複数URLを含む場合は、本文側で括弧を区切って再抽出する。
     if (suffix.includes("://")) return null;
     const mediaType = classifyMediaUrlType(candidate);
     if (mediaType === "image") {
       // 区切り直後の画像は、手前のスキーム省略URLの一部にはならない。
-      if (start > 0 && !URL_SEPARATOR_PATTERN.test(body.charAt(start - 1)) && containsSchemeLessHttpUrl(body)) {
-        return null;
-      }
+      if (!isolated && containsSchemeLessHttpUrl(body)) return null;
+      if (knownImages && knownImages.size < 64 && raw.length <= 512) knownImages.add(raw);
       return { hasImage: true, hasMedia: true };
     }
     if (mediaType) hasMedia = true;

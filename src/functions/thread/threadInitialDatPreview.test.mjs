@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createCompleteDatPreview,
   createInitialDatPreview,
   createInlineInitialDatPreview,
   resolveInitialDatPreviewResponseCount,
@@ -45,4 +46,11 @@ test("受信プレビューは文字数上限内の完全な行だけを先行�
     shortened: false,
   });
   assert.equal(createInlineInitialDatPreview(`${"長".repeat(4095)}\n`.repeat(64)), null);
+});
+
+test("一括受信の長文は文字数上限の完全な行までを表示し、短いDATと先頭行の途中では分割しない", () => {
+  const line = `${"長".repeat(4095)}\n`;
+  assert.equal(createCompleteDatPreview(line.repeat(16)), line.repeat(4));
+  assert.equal(createCompleteDatPreview(line.repeat(15)), null);
+  assert.equal(createCompleteDatPreview(`${"長".repeat(16384)}\n${line.repeat(16)}`), null);
 });

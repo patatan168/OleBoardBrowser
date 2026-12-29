@@ -171,7 +171,9 @@ function readDatResponseBytes(response: Response, signal?: AbortSignal, onChunk?
     getDatTransferMetadata(response)?.contentEncoding === "identity" &&
     getDatTransferProgress(response)?.complete;
   // 圧縮本文や通信中の応答は、chunk単位の無通信期限・展開失敗の検出を維持する。
-  const readable = canReadCompletedBuffer ? { body: null, arrayBuffer: () => response.arrayBuffer() } : response;
+  const readable = canReadCompletedBuffer
+    ? { headers: response.headers, body: null, arrayBuffer: () => response.arrayBuffer() }
+    : response;
   return readResponseBytes(readable, signal, undefined, onChunk);
 }
 

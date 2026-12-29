@@ -1,5 +1,7 @@
 /** 共有URLをSNS本文または動画・配信形式へ変換し、取得失敗時は投稿下書きを変更させない。 */
+
 import { Platform } from "react-native";
+import { readResponseText } from "@/functions/common/readResponseBytes";
 import { fetchXPostForPaste } from "@/functions/post/fetchXPostPaste";
 import { asMetadataRecord, readMetadataUrl } from "@/functions/post/snsPasteHtml";
 import { extractSnsPasteMetadata, formatSnsPaste, type SnsPasteMetadata } from "@/functions/post/snsPasteMetadata";
@@ -9,8 +11,6 @@ import {
   parseSnsPasteUrl,
   type SnsPasteTarget,
 } from "@/functions/post/snsPasteUrl";
-
-const MAX_PAGE_LENGTH = 4 * 1024 * 1024;
 
 /** 取得ページのURL・本文を返す。リダイレクトごとに同じサービスの許可先か検証する。 */
 async function fetchPublicMetadata(
@@ -23,7 +23,8 @@ async function fetchPublicMetadata(
     if (!isAllowedSnsPasteFetchUrl(new URL(currentUrl))) throw new Error("対応していない取得先です");
     const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(currentUrl)}` : currentUrl;
     const response = await fetch(requestUrl, {
-      redirect: "manual",
+      credentials: "omit",
+      redirect: Platform.OS === "web" ? "follow" : "manual",
       signal,
       headers: { Accept: "text/html, application/json", "Accept-Language": "en-US,en;q=0.8" },
     });
@@ -43,10 +44,7 @@ async function fetchPublicMetadata(
       currentUrl = finalTarget.canonicalUrl;
     }
     if (!response.ok) throw new Error("公開投稿・動画の情報を取得できませんでした");
-    if (Number(response.headers.get("content-length")) > MAX_PAGE_LENGTH)
-      throw new Error("投稿情報のサイズが上限を超えています");
-    const body = await response.text();
-    if (body.length > MAX_PAGE_LENGTH) throw new Error("投稿情報のサイズが上限を超えています");
+    const body = await readResponseText(response, signal);
     return { body, target: parseSnsPasteUrl(currentUrl) };
   }
   throw new Error("共有URLの転送が多すぎるため取得できませんでした");

@@ -46,15 +46,16 @@ export async function deleteUploadedImage(entry: UploadHistoryEntry, settings: U
   const imageId = getGyazoImageId(entry);
   if (!imageId) return false;
 
+  const request = { method: "DELETE", credentials: "omit", redirect: "error" } as const;
   let response: Response;
   if (Platform.OS === "web") {
     const form = new FormData();
     form.append("credential", settings.gyazoAccessToken.trim());
     form.append("imageId", imageId);
-    response = await fetch("/upload?service=gyazo", { method: "DELETE", body: form });
+    response = await fetch("/upload?service=gyazo", { ...request, body: form });
   } else {
     response = await fetch(`https://api.gyazo.com/api/images/${encodeURIComponent(imageId)}`, {
-      method: "DELETE",
+      ...request,
       headers: { Authorization: `Bearer ${settings.gyazoAccessToken.trim()}` },
     });
   }

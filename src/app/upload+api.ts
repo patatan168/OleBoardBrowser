@@ -2,6 +2,7 @@ import {
   createServerUploadForm,
   getDirectUploadEndpoint,
   MAX_UPLOAD_IMAGE_SIZE,
+  MAX_UPLOAD_RESPONSE_SIZE,
 } from "@/functions/upload/uploadProvider";
 import type { UploadServiceId } from "@/functions/upload/uploadSettings";
 import { BodyTooLargeError, readLimitedBody } from "../functions/common/readLimitedBody.ts";
@@ -9,7 +10,6 @@ import { isSameOriginRequest } from "../functions/common/sameOriginRequest.ts";
 
 const SERVER_UPLOAD_SERVICE: UploadServiceId = "gyazo";
 const MAX_MULTIPART_OVERHEAD = 1024 * 1024;
-const MAX_UPLOAD_RESPONSE_SIZE = 256 * 1024;
 const MAX_DELETE_FORM_SIZE = 16 * 1024;
 const UPSTREAM_TIMEOUT_MS = 60_000;
 const SAFE_RESPONSE_HEADERS = {

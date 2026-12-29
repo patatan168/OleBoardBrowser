@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import {
   hasSameThreadIdentityResponseSequence,
   hasSameThreadPresentationResponseSequence,
@@ -50,4 +51,15 @@ test("識別子索引は同じレス列への末尾追加だけを差分更新�
   assert.equal(hasThreadIdentityResponsePrefix(cached, appended), true);
   assert.equal(hasThreadIdentityResponsePrefix(cached, [cached[0], { ...cached[1], hash: "changed" }]), false);
   assert.equal(hasThreadIdentityResponsePrefix(cached, cached), false);
+});
+
+test("読み込み中は空の集計を返し、再表示時には同一スレッドの集計を引き継ぐ", () => {
+  const { getOrCreateThreadPresentationContentModels: get } = loadProjectModule(
+    new URL("./threadPresentationContentModels.ts", import.meta.url),
+  );
+  const posts = [{ index: 1, hash: "a", name: "名前", id: "A", date: "2026/12/01", body: "本文", anchorTargets: null }];
+  const before = get("test", posts, null, 10);
+  assert.equal(get("test", [], null, 10).responseIdentityIndex.ids.size, 0);
+  assert.equal(get("test", posts, null, 10), before);
+  assert.notEqual(get("test", posts, null, 5), before);
 });

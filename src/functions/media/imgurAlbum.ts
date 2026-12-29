@@ -1,6 +1,7 @@
 /** 公開アルバムの本文メディアを解決し、サムネイルとビューアーで取得結果を共有する。 */
 
 import { Platform } from "react-native";
+import { readResponseText } from "@/functions/common/readResponseBytes";
 import { isManualRetryStatus } from "@/functions/media/mediaHttpFailure";
 import { rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
 import { setRecentEntry } from "../common/setRecentEntry.ts";
@@ -170,6 +171,7 @@ async function loadImgurAlbum(albumUrl: string): Promise<AlbumData> {
   const fetchOnce = async (retry: boolean): Promise<AlbumData | null> => {
     try {
       const response = await fetch(requestUrl, {
+        credentials: "omit",
         headers: { Accept: "text/html" },
         cache: retry ? "reload" : undefined,
       });
@@ -178,7 +180,7 @@ async function loadImgurAlbum(albumUrl: string): Promise<AlbumData> {
         return null;
       }
       if (!response.ok) return empty;
-      const html = await response.text();
+      const html = await readResponseText(response);
       const mediaItems = extractImgurAlbumMedia(html, albumId);
       const previewUrl =
         extractImgurAlbumPreviewUrl(html) ?? mediaItems.find((item) => item.type === "image")?.previewUrl ?? null;

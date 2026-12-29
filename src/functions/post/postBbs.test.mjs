@@ -439,3 +439,16 @@ test("Web・Androidの投稿バイト列を各charsetで読み、絵文字とJIS
     }
   }
 });
+
+test("中継から返る307・308は成功扱いせずCookieも更新しない", async () => {
+  for (const status of [307, 308]) {
+    const f = fixture(
+      [{ status, headers: { "x-ore-location": "https://example.invalid/", "x-ore-set-cookie": "sid=other" } }],
+      "web",
+    );
+    await assert.rejects(f.postBbs(input), /投稿結果/);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].redirect, undefined);
+    assert.equal(f.saved.size, 0);
+  }
+});

@@ -209,3 +209,32 @@ test("一括取得の開始中と通知中の中断も成功扱いしない", as
     assert.equal(calls, atStart ? 0 : 1);
   }
 });
+
+test("応答サイズは申告値・ストリーム実測・一括読込で検証し、超過した断片を通知しない", async () => {
+  const read = (response, notify) => readResponseBytes(response, undefined, undefined, notify, 3);
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(Uint8Array.of(1, 2));
+      c.enqueue(Uint8Array.of(3, 4));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const sizes = [];
+  await assert.rejects(
+    read(new Response(body, { headers: { "content-length": "1" } }), (_, n) => sizes.push(n)),
+    /上限/,
+  );
+  assert.equal(cancelled, true);
+  assert.deepEqual(sizes, [2]);
+  assert.equal(body.locked, false);
+  const buffered = { body: null, arrayBuffer: async () => new ArrayBuffer(4) };
+  await assert.rejects(read(buffered), /上限/);
+  await assert.rejects(
+    read({ ...buffered, headers: new Headers({ "content-length": "4" }), arrayBuffer: () => assert.fail() }),
+    /上限/,
+  );
+  assert.equal((await read(new Response("あ"))).byteLength, 3);
+});

@@ -110,3 +110,12 @@ test("破損した固定順配列は復元しない", () => {
   assert.equal(normalizeStoredPostRows([[...rows[0].slice(0, 14), [1], rows[0][15]]]), undefined);
   assert.equal(normalizeStoredPostRows([[...rows[0].slice(0, 16), 3]]), undefined);
 });
+
+test("復元時は一致するヘッダー幅だけを共有し、旧ヒントは復活させない", () => {
+  const rows = encodeStoredPostRows([1, 2, 3].map(createPost));
+  rows[2][14][6]++;
+  const posts = normalizeStoredPostRows(rows);
+  assert.equal(posts[0].headerLayoutHint, posts[1].headerLayoutHint);
+  assert.notEqual(posts[1].headerLayoutHint, posts[2].headerLayoutHint);
+  assert.equal(normalizeStoredPostRows(rows, 4, false)[1].headerLayoutHint, undefined);
+});

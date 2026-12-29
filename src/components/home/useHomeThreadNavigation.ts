@@ -13,7 +13,7 @@ import type { BoardResponseSearchResult } from "@/functions/thread/boardResponse
 import { fetchThreads, type Thread } from "@/functions/thread/fetchThreads";
 import { startInitialThreadDatRequest } from "@/functions/thread/initialThreadDatRequest";
 import type { BulletinBoardDestination } from "@/functions/thread/responseUrl";
-import type { ThreadHistoryEntry } from "@/functions/thread/threadCache";
+import { loadThreadParsedCache, type ThreadHistoryEntry } from "@/functions/thread/threadCache";
 import { runThreadDatUpdateExclusive } from "@/functions/thread/threadDatUpdateCoordinator";
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { updateThreadListResponseCount } from "@/functions/thread/threadListHistory";
@@ -155,7 +155,8 @@ export function useHomeThreadNavigation({
   /** 未取得DATと閲覧位置をタップ時に取得開始し、更新の排他権ごと初回ローダーへ引き継ぐ。 */
   const presentOnlineThread = useCallback(
     (nextThread: OpenedThread) => {
-      const initialCacheAbsent = threadHistoryResolved && threadHistoryByUrl.get(nextThread.url)?.hasCache !== true;
+      const hasCache = threadHistoryByUrl.get(nextThread.url)?.hasCache === true;
+      const initialCacheAbsent = threadHistoryResolved && !hasCache;
       traceThreadLayout("thread-open-request", { initialCacheAbsent });
       const sameThread = thread?.url === nextThread.url;
       const pendingRequest = initialDatRequestRef.current;
@@ -177,6 +178,10 @@ export function useHomeThreadNavigation({
               })
             : undefined;
       initialDatRequestRef.current = initialDatRequest;
+      // 保存済みレスの非同期読込を画面準備と重ねる。ローダーは同じ進行中の読込か検証済み結果を使う。
+      if (hasCache && !sameThread && !nextThread.archivedContent) {
+        void loadThreadParsedCache(nextThread.url).catch(() => undefined);
+      }
       void loadThreadReadPosition(nextThread.url).catch(() => undefined);
       // スレッド間の移動では前面を維持し、タイトルの再計測中に背面の一覧を見せない。
       if (!threadOpen) setThreadPresentationReady(false);

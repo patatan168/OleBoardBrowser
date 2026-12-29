@@ -77,7 +77,7 @@ test("サムネイルとビューアーは正規化した同じアルバム取�
   const requests = [];
   const api = load(async (url) => {
     requests.push(url);
-    return { ok: true, text: async () => htmlFor(urls.map((url) => ({ url }))) };
+    return new Response(htmlFor(urls.map((url) => ({ url }))));
   });
   const [preview, items] = await Promise.all([
     api.loadImgurAlbumPreviewUrl("http://m.imgur.com/a/abcde.png"),
@@ -124,7 +124,7 @@ test("2回失敗したら終了し、同じアルバムを開き直したとき�
 test("動画だけのアルバムでも静止画サムネイルと動画一覧を別々に保持する", async () => {
   const previewUrl = "https://i.imgur.com/cover.jpg";
   const html = `<meta property="og:image" content="${previewUrl}">${htmlFor([{ url: urls[2] }])}`;
-  const api = load(async () => ({ ok: true, text: async () => html }));
+  const api = load(async () => new Response(html));
   assert.equal(await api.loadImgurAlbumPreviewUrl(albumUrl), previewUrl);
   const items = await api.loadImgurAlbumMedia(albumUrl);
   assert.equal(items.length, 1);
@@ -140,7 +140,7 @@ for (const os of ["android", "web"]) {
     const html = `<meta property="og:image" content="${previewUrl}"><meta property="og:video" content="${videoUrl}"><meta property="og:video:secure_url" content="${videoUrl}">`;
     const api = load(async (url) => {
       requests.push(url);
-      return { ok: true, text: async () => html };
+      return new Response(html);
     }, os);
     const viewer = loadTypeScriptModule(new URL("./mediaViewerItems.ts", import.meta.url), {
       "./imgurAlbum": api,

@@ -6,11 +6,21 @@ const INITIAL_PREVIEW_LOOKAHEAD_RESPONSE_COUNT = 8;
 const INITIAL_PREVIEW_MAX_DAT_FRACTION = 0.25;
 const INLINE_DAT_PREVIEW_MAX_LENGTH = 16 * 1024;
 
-/** 全文が揃った場合は先頭64件が十分小さいときだけ先行表示し、短いDATの二重描画を防ぐ。 */
+/** 一括受信時は先頭64件までを先行表示する。短いDATは二重描画を避ける。 */
 export function createCompleteDatPreview(datText: string) {
   if (datText.length < INLINE_DAT_PREVIEW_MAX_LENGTH * 4) return null;
-  const first = createInitialDatPreview(datText, INITIAL_PREVIEW_MIN_RESPONSE_COUNT);
-  return first && first.length <= INLINE_DAT_PREVIEW_MAX_LENGTH ? first : null;
+  return getBoundedDatPrefix(datText);
+}
+
+/** JSで一度に扱える文字数と件数の両方に収まる完全な行だけを切り出す。 */
+function getBoundedDatPrefix(datText: string) {
+  let end = 0;
+  for (let index = 0; index < INITIAL_PREVIEW_MIN_RESPONSE_COUNT; index += 1) {
+    const newline = datText.indexOf("\n", end);
+    if (newline < 0 || newline >= INLINE_DAT_PREVIEW_MAX_LENGTH) break;
+    end = newline + 1;
+  }
+  return end ? datText.slice(0, end) : null;
 }
 
 /**
@@ -24,13 +34,8 @@ export function createInlineInitialDatPreview(datText: string): { datText: strin
     const end = preferred.lastIndexOf("\n") + 1;
     return end > 0 ? { datText: preferred.slice(0, end), shortened: false } : null;
   }
-  let end = 0;
-  for (let index = 0; index < INITIAL_PREVIEW_MIN_RESPONSE_COUNT; index += 1) {
-    const newline = preferred.indexOf("\n", end);
-    if (newline < 0 || newline >= INLINE_DAT_PREVIEW_MAX_LENGTH) break;
-    end = newline + 1;
-  }
-  const prefix = preferred.slice(0, end);
+  const prefix = getBoundedDatPrefix(preferred);
+  if (!prefix) return null;
   return prefix.includes("://") || containsSchemeLessHttpUrl(prefix) ? { datText: prefix, shortened: true } : null;
 }
 

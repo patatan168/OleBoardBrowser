@@ -326,3 +326,10 @@ test("ぷにぷに板で名無しに付くステータスを省略し、投稿�
   assert.equal(getResponseDisplayName(posts[0], true, null), "レタス 🐥  (R)");
   assert.equal(posts[0].wacchoi, "ﾐｯｷｰ abcd-efgh");
 });
+
+test("同じヘッダー幅を共有し、レス番号の桁数が変わったときは新しい幅に切り替える", async () => {
+  const { parseDat } = loadProjectModule(new URL("./parseDat.ts", import.meta.url));
+  const [eight, nine, ten] = await parseDat(line.repeat(3), 7, { includeInitialLayoutHints: true });
+  assert.equal(eight.headerLayoutHint, nine.headerLayoutHint);
+  assert.notEqual(nine.headerLayoutHint[0], ten.headerLayoutHint[0]);
+});

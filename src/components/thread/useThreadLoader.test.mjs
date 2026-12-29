@@ -1111,3 +1111,35 @@ test("途中通知のないAndroidのHTTP全文でも受信後に先頭64件を�
   assert.equal(await f.loadThread(), 400);
   assert.deepEqual(Array.from(f.state.posts), rows);
 });
+
+test("Webの長文DATは先頭の描画を待ち、表示通知が来なくても未解析部分だけで全文を完成する", async () => {
+  const url = "web-preview";
+  const line = `${"長".repeat(4095)}\n`;
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...posts[0], index: i + 1, hash: String(i) }));
+  for (const visible of [true, false]) {
+    const f = fixture(async () => null, true, undefined, undefined, {
+      url,
+      platform: "web",
+      initialCacheAbsent: true,
+      storedReadPositionRef: { current: { url, position: null } },
+    });
+    f.state.parseDat = async (text, start) => {
+      if (!start) {
+        assert.equal(text, line.repeat(4));
+        if (visible)
+          setImmediate(() => {
+            f.runtime.initialContentVisibleUrlRef.current = url;
+          });
+        return rows.slice(0, 4);
+      }
+      assert.equal(start, 4);
+      assert.equal(f.state.posts.length, 4);
+      assert.equal(text, line.repeat(16));
+      assert.ok(visible ? f.state.requestedFrames === 1 : f.state.requestedFrames > 1);
+      return rows.slice(start);
+    };
+    f.state.respond = async () => ({ mode: "full", datText: line.repeat(20), byteLength: 245720 });
+    assert.equal(await f.loadThread(), rows.length);
+    assert.deepEqual(Array.from(f.state.posts), rows);
+  }
+});

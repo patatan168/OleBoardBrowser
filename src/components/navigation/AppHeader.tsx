@@ -103,7 +103,7 @@ export function AppHeader({
   const [titleMeasurement, setTitleMeasurement] = useState<TitleMeasurement>({ title });
   const { base, compact, small } = titleMeasurement.title === title ? titleMeasurement : {};
   // Androidの固定行高では、フォールバックフォントの字形が行の下端からはみ出すことがある。
-  const useNaturalTitleLineHeight = reduceTitleFontSize && Platform.OS === "android";
+  const useNaturalTitleLineHeight = Platform.OS === "android";
   const titleMeasurementReady = Boolean(base && compact && (!useNaturalTitleLineHeight || small));
   const fitOneLine = fitShortTitleWrap && base?.lineCount === 2 && base.shortTail;
   const compactTitle = fitOneLine || (base !== undefined && base.lineCount > Math.min(2, base.fittingLineCount));

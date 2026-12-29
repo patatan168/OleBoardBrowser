@@ -91,23 +91,52 @@ test("カテゴリ移動を指定したヘッダーだけ検索の左に操作�
   assert.deepEqual(calls, ["category"]);
 });
 
+/** 同じ計測結果を保持してタイトル領域を再描画する。 */
+function renderTitleArea(options) {
+  return renderHeader(360, 800, [], 48, undefined, options).props.children.find(
+    (child) => child?.type === "View" && child.props.children?.flat().some((c) => c?.props?.onTextLayout),
+  );
+}
+
 test("板一覧だけ末尾1〜2文字の折り返しを縮め、同じ2行でも3文字に増えたら戻す", () => {
   for (const fitShortTitleWrap of [true, false]) {
     const options = { fitShortTitleWrap };
-    const titleNodes = () =>
-      renderHeader(360, 800, [], 48, undefined, options)
-        .props.children.find(
-          (child) => child?.type === "View" && child.props.children?.flat().some((c) => c?.props?.onTextLayout),
-        )
-        .props.children.flat();
+    const titleNodes = () => renderTitleArea(options).props.children.flat();
     for (const tail of ["覧", "一覧", "板一覧"]) {
-      const [base, compact] = titleNodes();
-      base.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル" }, { text: tail }] } });
-      compact.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル" }] } });
+      const [base, compact, small] = titleNodes();
+      base.props.onTextLayout({
+        nativeEvent: {
+          lines: [
+            { text: "タイトル", y: 0, height: 25 },
+            { text: tail, y: 25, height: 25 },
+          ],
+        },
+      });
+      compact.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル", y: 0, height: 22 }] } });
+      small.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル", y: 0, height: 18 }] } });
       const shown = titleNodes().at(-1);
       const fit = fitShortTitleWrap && tail.length <= 2;
       assert.equal(shown.props.numberOfLines, fit ? 1 : 3);
       assert.equal(flatten(shown.props.style).fontSize, fit ? 14.4 : 18);
     }
+  }
+});
+
+test("Androidの掲示板名と板名はフォントの上下余白を含めて測り、最終行が収まる高さで表示する", () => {
+  for (const fitShortTitleWrap of [true, false]) {
+    const options = { fitShortTitleWrap };
+    const area = renderTitleArea(options);
+    assert.equal(flatten(area.props.style).alignSelf, "stretch");
+    const nodes = area.props.children.flat();
+    for (const node of nodes) {
+      const style = flatten(node.props.style);
+      assert.equal(style.includeFontPadding, true);
+      assert.equal(style.lineHeight, undefined);
+    }
+    for (const [i, height] of [26, 22, 19].entries()) {
+      const lines = [0, 1, 2].map((n) => ({ text: "掲示板", y: n * height, height }));
+      nodes[i].props.onTextLayout({ nativeEvent: { lines } });
+    }
+    assert.equal(renderTitleArea(options).props.children.flat().at(-1).props.numberOfLines, 2);
   }
 });

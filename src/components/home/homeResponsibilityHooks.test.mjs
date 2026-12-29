@@ -242,7 +242,8 @@ test("全選択でも保存側へ対象URLを渡し、履歴から戻るとき�
 function navigation(initial = {}, external = {}) {
   const requests = [],
     cancelled = [],
-    positions = [];
+    positions = [],
+    parsedReads = [];
   const catalog = fixture("useHomeCatalogRequests");
   const catalogRequests = catalog.render();
   const f = fixture(
@@ -277,6 +278,7 @@ function navigation(initial = {}, external = {}) {
           return { url, cancel: () => cancelled.push(url) };
         },
       },
+      "@/functions/thread/threadCache": { loadThreadParsedCache: async (url) => parsedReads.push(url) },
       "@/functions/thread/threadDatUpdateCoordinator": { runThreadDatUpdateExclusive: () => {} },
       "@/functions/thread/threadLayoutTrace": { traceThreadLayout: () => {} },
       "@/functions/thread/threadListHistory": { updateThreadListResponseCount: (items) => items },
@@ -284,7 +286,7 @@ function navigation(initial = {}, external = {}) {
       ...external,
     },
   );
-  return { ...f, requests, cancelled, positions };
+  return { ...f, requests, cancelled, positions, parsedReads };
 }
 
 /** 板URLの実際の遷移処理へ、通信を完了しない板一覧取得を渡す。 */
@@ -517,6 +519,7 @@ test("キャッシュありと履歴未解決では先行取得を始めず、�
     const f = navigation(initial);
     f.render().openOnlineThread({ url: "a" });
     assert.deepEqual(f.requests, []);
+    assert.deepEqual(f.parsedReads, initial.threadHistoryByUrl ? ["a"] : []);
   }
   const f = navigation();
   const content = { entry: { id: "saved", title: "saved", responseCount: 8 } };

@@ -183,7 +183,7 @@ function InitialLoadHost({ useThreadInitialLoad, ready, handler }) {
 }
 
 /** フックを実行し、入力のcommitとRAFを別々に進める。 */
-function listFixture({ androidAtomicPlacement = true } = {}) {
+function listFixture({ androidAtomicPlacement = true, platform = "android" } = {}) {
   const fixture = componentFixture();
   const layout = { revision: 0, observed: false, correctionPending: false };
   const frames = new Map();
@@ -194,7 +194,7 @@ function listFixture({ androidAtomicPlacement = true } = {}) {
     new URL("./useThreadInitialLoad.ts", import.meta.url),
     {
       react: { ...fixture.react, useLayoutEffect: fixture.react.useEffect },
-      "react-native": { Platform: { OS: "android" } },
+      "react-native": { Platform: { OS: platform } },
       "./NativeThreadScrollPlaceholder": { supportsNativeScrollCorrection: androidAtomicPlacement },
       "./StabilizedItemContainer": { REMOUNT_LAYOUT_STABILIZATION_MS: 120 },
     },
@@ -493,31 +493,32 @@ test("Androidの先頭固定時は全件実測と補正完了後の最初の静�
   assert.equal(f.notifications, 1);
 });
 
-test("Android先頭の実測commitは未準備の本文や補正を待ち、RAFと二重に通知しない", () => {
-  const f = listFixture();
-  f.layout.atStart = true;
-  f.schedule();
-  f.load.contentReadyCacheKeysRef.current.add("a");
-  f.load.checkCommittedStart();
-  f.layout.observed = true;
-  f.load.checkCommittedStart();
-  f.load.contentReadyCacheKeysRef.current.add("b");
-  f.layout.correctionPending = true;
-  f.load.checkCommittedStart();
-  f.layout.correctionPending = false;
-  f.commit(false);
-  f.load.checkCommittedStart();
-  assert.equal(f.notifications, 0);
-  f.commit(true);
-  f.load.checkCommittedStart();
-  assert.equal(f.notifications, 1);
-  f.load.checkCommittedStart();
-  f.frame();
-  f.frame();
-  assert.equal(f.notifications, 1);
-  assert.equal(f.pendingFrames, 0);
-});
-
+for (const platform of ["android", "web"]) {
+  test(`${platform}先頭の実測commitは未準備の本文や補正を待ち、RAFと二重に通知しない`, () => {
+    const f = listFixture({ platform, androidAtomicPlacement: platform === "android" });
+    f.layout.atStart = true;
+    f.schedule();
+    f.load.contentReadyCacheKeysRef.current.add("a");
+    f.load.checkCommittedStart();
+    f.layout.observed = true;
+    f.load.checkCommittedStart();
+    f.load.contentReadyCacheKeysRef.current.add("b");
+    f.layout.correctionPending = true;
+    f.load.checkCommittedStart();
+    f.layout.correctionPending = false;
+    f.commit(false);
+    f.load.checkCommittedStart();
+    assert.equal(f.notifications, 0);
+    f.commit(true);
+    f.load.checkCommittedStart();
+    assert.equal(f.notifications, 1);
+    f.load.checkCommittedStart();
+    f.frame();
+    f.frame();
+    assert.equal(f.notifications, 1);
+    assert.equal(f.pendingFrames, 0);
+  });
+}
 test("途中位置とnative補正がないときは実測commitで静止待ちを省略しない", () => {
   for (const androidAtomicPlacement of [true, false]) {
     const f = listFixture({ androidAtomicPlacement });

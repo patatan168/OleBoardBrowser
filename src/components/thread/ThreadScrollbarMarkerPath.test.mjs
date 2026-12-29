@@ -102,7 +102,7 @@ test("密集した静止点だけをまとめ、離れた点・別種の点・�
   );
 });
 
-test("三角は縁込みで丸の1.5倍の面積を保ち、移動中も同じ縁を一度だけ描く", () => {
+test("三角は先端を固定して本文側に広げ、移動中も縁込みの幅と高さを保つ", () => {
   for (const shape of ["left", "right"]) {
     const { draw, scheduled, nodes, frames } = fixture(shape);
     const points = (offset) =>
@@ -152,9 +152,11 @@ test("三角は縁込みで丸の1.5倍の面積を保ち、移動中も同じ�
         const width = Math.abs(dx);
         const outerWidth = width + halfStroke * (1 + Math.hypot(width, halfHeight) / halfHeight);
         const outerHalfHeight = (halfHeight * outerWidth) / width;
-        const circleArea = Math.PI * (motion.THREAD_MARKER_SIZE / 2) ** 2;
-        assert.ok(Math.abs(outerWidth * outerHalfHeight - circleArea * 1.5) < 1e-6);
-        assert.ok(Math.abs(base + direction * (outerWidth / 2 - halfStroke) - 10) < 1e-6);
+        const outerBase = base - direction * halfStroke;
+        const outerTip = outerBase + direction * outerWidth;
+        assert.ok(Math.abs(outerWidth - 5.25) < 1e-6);
+        assert.ok(Math.abs(2 * outerHalfHeight - 6.3) < 1e-6);
+        assert.ok(Math.abs(outerTip - (10 + direction * 2.1)) < 1e-6);
       }
     }
     assert.match(paths()[0], / 15l/);

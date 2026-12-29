@@ -1,5 +1,7 @@
 /** 公開投稿と添付画像の有効性を確認し、掲示板へ貼り付ける本文を取得する。 */
+
 import { Platform } from "react-native";
+import { readResponseText } from "@/functions/common/readResponseBytes";
 import {
   extractXPostPageMetadata,
   formatXPostForPaste,
@@ -32,7 +34,7 @@ async function resolveXImageUrl(value: string): Promise<string | null> {
     for (const format of new Set([extension, ...Object.keys(X_IMAGE_CONTENT_TYPES)])) {
       url.pathname = url.pathname.replace(/\.[a-z]+$/i, `.${format}`);
       // CDNはCORSに対応しているため、Webでも拡張子からMIMEを補うproxyを経由せず確認する。
-      const response = await fetch(url.href, { method: "HEAD", signal: controller.signal });
+      const response = await fetch(url.href, { credentials: "omit", method: "HEAD", signal: controller.signal });
       const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
       if (response.status === 200 && contentType === X_IMAGE_CONTENT_TYPES[format]) return url.href;
     }
@@ -62,7 +64,10 @@ function normalizeExpandedXUrl(value: string) {
 async function expandXShortUrl(shortUrl: string): Promise<string | null> {
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(shortUrl)}` : shortUrl;
   try {
-    const response = await fetch(requestUrl, { redirect: "manual" });
+    const response = await fetch(requestUrl, {
+      credentials: "omit",
+      redirect: Platform.OS === "web" ? "follow" : "manual",
+    });
     const location = response.headers.get(Platform.OS === "web" ? "x-ore-location" : "location");
     const resolved = location
       ? new URL(location, shortUrl)
@@ -82,9 +87,9 @@ async function expandXShortUrl(shortUrl: string): Promise<string | null> {
 async function fetchXPostPageMetadata(canonicalUrl: string, statusId: string) {
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(canonicalUrl)}` : canonicalUrl;
   try {
-    const response = await fetch(requestUrl, { headers: { Accept: "text/html" } });
+    const response = await fetch(requestUrl, { credentials: "omit", headers: { Accept: "text/html" } });
     if (!response.ok) return undefined;
-    return extractXPostPageMetadata(await response.text(), statusId);
+    return extractXPostPageMetadata(await readResponseText(response), statusId);
   } catch {
     return undefined;
   }
@@ -100,9 +105,9 @@ export async function fetchXPostForPaste(value: string): Promise<string> {
   endpoint.searchParams.set("omit_script", "true");
   endpoint.searchParams.set("dnt", "true");
   const requestUrl = Platform.OS === "web" ? `/proxy?url=${encodeURIComponent(endpoint.href)}` : endpoint.href;
-  const response = await fetch(requestUrl, { headers: { Accept: "application/json" } });
+  const response = await fetch(requestUrl, { credentials: "omit", headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error("Xの投稿を取得できませんでした");
-  const body = (await response.json()) as Partial<XOEmbedResponse>;
+  const body = JSON.parse(await readResponseText(response)) as Partial<XOEmbedResponse>;
   if (
     typeof body.author_name !== "string" ||
     typeof body.author_url !== "string" ||

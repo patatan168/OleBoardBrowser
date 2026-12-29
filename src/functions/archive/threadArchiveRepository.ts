@@ -3,6 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { parseStoredSettingsJson } from "@/functions/common/parseStoredSettingsJson";
 import { createSerialTaskQueue } from "@/functions/common/serialTaskQueue";
 import {
+  isArchiveId,
   normalizeThreadArchiveEntries,
   type ThreadArchiveContent,
   type ThreadArchiveEntry,
@@ -16,6 +17,11 @@ type DatStorage = {
   remove: (id: string) => Promise<void>;
   missingMessage: string;
 };
+
+/** 索引の復元を通らない直接操作でも、不正なIDは永続領域へ渡さない。 */
+function assertArchiveId(id: string) {
+  if (!isArchiveId(id)) throw new Error("アーカイブIDが正しくありません");
+}
 
 /** 保存済みの索引を読み込み、破損していればDAT本文を変更する前にエラーを返す。 */
 async function readArchiveEntries(): Promise<ThreadArchiveEntry[]> {
@@ -40,6 +46,7 @@ export function createThreadArchiveRepository(dat: DatStorage) {
   /** DAT本文の保存後に索引へ登録し、失敗時は本文を可能な範囲で元に戻す。 */
   const saveArchiveContent = ({ entry, datText }: ThreadArchiveContent) =>
     enqueue(async () => {
+      assertArchiveId(entry.id);
       const entries = await readArchiveEntries();
       const previousDat = entries.some((current) => current.id === entry.id) ? await dat.read(entry.id) : undefined;
       try {
@@ -55,6 +62,7 @@ export function createThreadArchiveRepository(dat: DatStorage) {
   /** 指定のDAT本文を読み込み、保存領域から消えていた場合はエラーを返す。 */
   const loadArchiveContent = (entry: ThreadArchiveEntry) =>
     enqueue(async () => {
+      assertArchiveId(entry.id);
       const datText = await dat.read(entry.id);
       if (datText === undefined) throw new Error(dat.missingMessage);
       return { entry, datText };
@@ -63,6 +71,7 @@ export function createThreadArchiveRepository(dat: DatStorage) {
   /** 現在の索引を読み直してから指定IDの表示名を変更する。 */
   const renameArchiveEntry = (id: string, title: string) =>
     enqueue(async () => {
+      assertArchiveId(id);
       const entries = (await readArchiveEntries()).map((entry) => (entry.id === id ? { ...entry, title } : entry));
       await writeArchiveEntries(entries);
       return entries;
@@ -71,6 +80,7 @@ export function createThreadArchiveRepository(dat: DatStorage) {
   /** 索引の保存が済んでから本文を削除し、本文の削除に失敗したら索引を復元する。 */
   const deleteArchiveEntry = (id: string) =>
     enqueue(async () => {
+      assertArchiveId(id);
       const entries = await readArchiveEntries();
       const next = entries.filter((entry) => entry.id !== id);
       const indexChanged = next.length !== entries.length;

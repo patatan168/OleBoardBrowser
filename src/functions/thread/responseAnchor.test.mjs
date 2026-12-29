@@ -4,6 +4,7 @@ import {
   extractResponseAnchorTargets,
   findResponseIndexesReferringToTargets,
   indexResponseAnchors,
+  mayHaveMultipleAnchorTargets,
   parseResponseAnchorTargets,
   RESPONSE_ANCHOR_BLOCK_PATTERN_SOURCE,
   resolveResponseAnchorTargets,
@@ -137,4 +138,11 @@ test("単純な安価の抽出は後続の範囲・別安価・件数上限を�
   assert.deepEqual(extractResponseAnchorTargets(">>1,2,3 >>4", 3), []);
   assert.deepEqual(extractResponseAnchorTargets(">>>3,4 本文 >>8"), [3, 4, 8]);
   assert.deepEqual(extractResponseAnchorTargets(">>9007199254740992,2"), [2]);
+});
+
+test("返信先の再解析は番号直後の区切りと別の安価に限定する", () => {
+  assert.equal(mayHaveMultipleAnchorTargets(">>123 本文、画像 https://example.com/a-b.jpg"), false);
+  for (const body of [">>1,2", ">>1　>>2", ">>1\t〜3", ">>>1-3", ">>不明 >>1、3"]) {
+    assert.equal(mayHaveMultipleAnchorTargets(body), true, body);
+  }
 });

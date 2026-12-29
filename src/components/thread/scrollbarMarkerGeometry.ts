@@ -5,11 +5,11 @@ import { THREAD_MARKER_SIZE, type ThreadScrollbarMarkerPoint } from "./threadScr
 export type MarkerKind = ResponseUrlKind | "own" | "reply";
 export type MarkerShape = "round" | "left" | "right";
 
-// 幅と高さの比を5対6に保ち、三角の面積をリンクの丸の1.5倍にする。
-const CIRCLE_AREA = Math.PI * (THREAD_MARKER_SIZE / 2) ** 2;
-const TRIANGLE_AREA = CIRCLE_AREA * 1.5;
-const TRIANGLE_WIDTH = Math.sqrt((TRIANGLE_AREA * 5) / 3);
-const TRIANGLE_HALF_HEIGHT = TRIANGLE_AREA / TRIANGLE_WIDTH;
+// 人気安価側の先端を列の基準から2.1dpに固定し、本文側の余白へ広げる。
+const TRIANGLE_TIP_OFFSET = 2.1;
+const TRIANGLE_WIDTH = 5.25;
+const TRIANGLE_HALF_HEIGHT = 3.15;
+const TRIANGLE_AREA = TRIANGLE_WIDTH * TRIANGLE_HALF_HEIGHT;
 export const TRIANGLE_STROKE = 0.35;
 // 線の中心を各辺から線幅の半分だけ内側に置き、縁を含む三角の外形を保つ。
 const TRIANGLE_INRADIUS = TRIANGLE_AREA / (TRIANGLE_HALF_HEIGHT + Math.hypot(TRIANGLE_WIDTH, TRIANGLE_HALF_HEIGHT));
@@ -41,7 +41,7 @@ function markerTemplate(x: number, shape: MarkerShape) {
   if (shape === "round") return { prefix: `M${x - 0.005} `, suffix: "h0.01" };
   const direction = shape === "right" ? 1 : -1;
   // SVGの単精度座標より細かい桁は転送しない。
-  const base = x - (direction * (TRIANGLE_WIDTH - TRIANGLE_STROKE)) / 2;
+  const base = x + direction * (TRIANGLE_TIP_OFFSET - TRIANGLE_WIDTH + TRIANGLE_STROKE / 2);
   const dx = direction * TRIANGLE_WIDTH * TRIANGLE_PATH_SCALE;
   const h = TRIANGLE_HALF_HEIGHT * TRIANGLE_PATH_SCALE;
   return {

@@ -1,5 +1,7 @@
 import type { UploadServiceId } from "@/functions/upload/uploadSettings";
 
+/** 直接送信とWeb中継で共通の応答上限。 */
+export const MAX_UPLOAD_RESPONSE_SIZE = 256 * 1024;
 export const MAX_UPLOAD_IMAGE_SIZE = 20 * 1024 * 1024;
 /** 動画1件に許可する最大バイト数。 */
 export const MAX_UPLOAD_VIDEO_SIZE = 100 * 1024 * 1024;

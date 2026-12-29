@@ -87,6 +87,18 @@ export function createResponseHeaderLayoutHint(source: ResponseHeaderLayoutSourc
   ];
 }
 
+/** 隣接レスの全欄が同じ幅なら、読み取り専用のヘッダー幅配列を共有する。 */
+export function reuseResponseHeaderLayoutHint(
+  hint: ResponseHeaderLayoutHint,
+  previous?: ResponseHeaderLayoutHint,
+): ResponseHeaderLayoutHint {
+  if (!previous) return hint;
+  for (let index = 0; index < hint.length; index++) {
+    if (hint[index] !== previous[index]) return hint;
+  }
+  return previous;
+}
+
 /** 永続化・native境界から受け取ったヘッダー幅ヒントを検証する。 */
 export function isResponseHeaderLayoutHint(value: unknown): value is ResponseHeaderLayoutHint {
   if (!Array.isArray(value) || value.length !== 7) return false;

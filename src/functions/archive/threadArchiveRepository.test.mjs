@@ -134,3 +134,20 @@ test("DAT削除に失敗した場合は索引を復元し、次回読み込み�
   assert.equal(archive.getStoredIndex(), null);
   assert.equal(archive.files.has(existing.id), false);
 });
+
+test("アーカイブの不正なIDは索引復元・保存・読込・削除のすべてで除外する", async () => {
+  for (const id of ["../outside", "a/b", "a\\b", "%2F", "", "x".repeat(129)]) {
+    const bad = entry(id);
+    const archive = createArchiveFixture(JSON.stringify([bad, entry("archive-123-abc")]));
+    archive.files.set(id, "変更禁止");
+    assert.deepEqual(
+      Array.from(await archive.loadArchiveEntries(), (item) => item.id),
+      ["archive-123-abc"],
+    );
+    await assert.rejects(archive.saveArchiveContent({ entry: bad, datText: "上書き" }), /ID/);
+    await assert.rejects(archive.loadArchiveContent(bad), /ID/);
+    await assert.rejects(archive.deleteArchiveEntry(id), /ID/);
+    await assert.rejects(archive.renameArchiveEntry(id, "新しい名前"), /ID/);
+    assert.equal(archive.files.get(id), "変更禁止");
+  }
+});

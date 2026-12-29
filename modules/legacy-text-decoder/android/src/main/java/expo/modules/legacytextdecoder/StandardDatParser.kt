@@ -116,13 +116,32 @@ internal data class NativeDatPost(
   val donguri: String,
   val headerLayoutHint: List<Int>,
   val bodyUrlRanges: List<Int>,
-  val nameIndexName: String? = null
+  val nameIndexName: String? = null,
+  val bodySource: DatBodySource? = null
 )
+
+/** 整形済み本文のうち元DATから転記できる区間。位置はKotlinとJSで共通のUTF-16単位。 */
+internal data class DatBodySource(val start: Int, val end: Int, val prefix: String, val suffix: String)
+
+/** 先頭行の長い文字列が原文に残っている場合だけ参照にする。安価の記号と改行以降は整形結果を保持する。 */
+private fun findBodySource(line: String, lineStart: Int, body: String): DatBodySource? {
+  if (body.length < 64 || line.length > 8192) return null
+  var start = 0
+  while (start < body.length && body[start] == '>') start++
+  val newline = body.indexOf('\n', start)
+  val end = if (newline < 0) body.length else newline
+  if (end - start < 64) return null
+  val offset = line.indexOf(body.substring(start, end))
+  if (offset < 0) return null
+  val absolute = lineStart + offset
+  return DatBodySource(absolute, absolute + end - start, body.substring(0, start), body.substring(end))
+}
 
 /** 通常DAT・したらばraw・まちBBS offlawを表示用レスへ一括変換する。 */
 internal fun parseDatNative(
   datText: String,
   startingIndex: Int,
+  useBodySources: Boolean = false,
   shouldCancel: () -> Boolean = { false }
 ): List<NativeDatPost> {
   ensureDatParseActive(shouldCancel)
@@ -131,18 +150,18 @@ internal fun parseDatNative(
   val hasLongBodies = ranges.count >= PARALLEL_LONG_DAT_MIN_RESPONSES &&
     datText.length >= PARALLEL_LONG_DAT_MIN_CHARACTERS
   if (ranges.count < PARALLEL_PARSE_THRESHOLD && !hasLongBodies) {
-    return parseDatLineRange(datText, ranges, 0, ranges.count, startingIndex, shouldCancel)
+    return parseDatLineRange(datText, ranges, 0, ranges.count, startingIndex, useBodySources, shouldCancel)
   }
   val chunkSize = (ranges.count + PARALLEL_CHUNK_COUNT - 1) / PARALLEL_CHUNK_COUNT
   val futures = (1 until PARALLEL_CHUNK_COUNT).mapNotNull { chunkIndex ->
     val from = chunkIndex * chunkSize
     if (from >= ranges.count) return@mapNotNull null
     val to = minOf(from + chunkSize, ranges.count)
-    datParserExecutor.submit(Callable { parseDatLineRange(datText, ranges, from, to, startingIndex, shouldCancel) })
+    datParserExecutor.submit(Callable { parseDatLineRange(datText, ranges, from, to, startingIndex, useBodySources, shouldCancel) })
   }
   try {
     val posts = ArrayList<NativeDatPost>(ranges.count)
-    posts.addAll(parseDatLineRange(datText, ranges, 0, minOf(chunkSize, ranges.count), startingIndex, shouldCancel))
+    posts.addAll(parseDatLineRange(datText, ranges, 0, minOf(chunkSize, ranges.count), startingIndex, useBodySources, shouldCancel))
     futures.forEach { future ->
       ensureDatParseActive(shouldCancel)
       try {
@@ -166,6 +185,7 @@ private fun parseDatLineRange(
   from: Int,
   to: Int,
   startingIndex: Int,
+  useBodySources: Boolean,
   shouldCancel: () -> Boolean
 ): List<NativeDatPost> {
   val posts = ArrayList<NativeDatPost>(to - from)
@@ -212,7 +232,8 @@ private fun parseDatLineRange(
         id
       ),
       bodyUrlRanges = fingerprint.bodyUrlRanges,
-      nameIndexName = parsedName.nameIndexName
+      nameIndexName = parsedName.nameIndexName,
+      bodySource = if (useBodySources) findBodySource(line, ranges.starts[lineIndex], body) else null
     )
   }
   return posts
@@ -251,12 +272,16 @@ private fun isBlankRange(value: String, start: Int, end: Int): Boolean {
 internal fun parseDatNativeJson(
   datText: String,
   startingIndex: Int,
+  useBodySources: Boolean = false,
   shouldCancel: () -> Boolean = { false }
 ): String {
   val startedAt = System.nanoTime()
-  val posts = parseDatNative(datText, startingIndex, shouldCancel)
+  val posts = parseDatNative(datText, startingIndex, useBodySources, shouldCancel)
   val parsedAt = System.nanoTime()
-  val json = StringBuilder(datText.length + posts.size * 80)
+  val referencedLength = if (useBodySources) posts.sumOf { post ->
+    post.bodySource?.let { it.end - it.start } ?: 0
+  } else 0
+  val json = StringBuilder(datText.length - referencedLength + posts.size * 112)
   json.append("{\"posts\":[")
   posts.forEachIndexed { index, post ->
     ensureDatParseActive(shouldCancel)
@@ -290,7 +315,19 @@ private fun appendPostJson(json: StringBuilder, post: NativeDatPost) {
   json.append(',')
   appendJsonString(json, post.secondaryId)
   json.append(',')
-  appendJsonString(json, post.body)
+  val source = post.bodySource
+  if (source == null) {
+    appendJsonString(json, post.body)
+  } else {
+    json.append('[').append(source.start).append(',').append(source.end)
+    if (source.prefix.isNotEmpty() || source.suffix.isNotEmpty()) {
+      json.append(',')
+      appendJsonString(json, source.prefix)
+      json.append(',')
+      appendJsonString(json, source.suffix)
+    }
+    json.append(']')
+  }
   json.append(',').append(post.bodyHasUrlScheme).append(',')
   appendLayoutHintJson(json, post.bodyLayoutHint)
   json.append(',')

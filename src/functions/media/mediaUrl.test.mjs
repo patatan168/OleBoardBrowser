@@ -304,3 +304,20 @@ test("注意語は否定されたグロとグローバルを除外し、同じ�
   assert.equal(hasNegativeMediaWarning("グロくない グロではない グロじゃない グローバル"), false);
   assert.equal(hasNegativeMediaWarning("グローバル これはグロ"), true);
 });
+
+test("同じ画像URLの判定を共有しても直前の省略URLの一部なら本文の再走査に戻す", () => {
+  const known = new Set();
+  const image = "https://example.com/image.jpg";
+  const prefix = "youtu.be/abcdefghijk?next=";
+  const classify = (before) =>
+    summarizeMediaLinksFromRanges(before + image, [before.length, before.length + image.length], known);
+  assert.equal(classify("").hasImage, true);
+  assert.equal(known.has(image), true);
+  assert.equal(classify(prefix), null);
+  assert.equal(classify(`${prefix} `).hasImage, true);
+  for (let i = 0; i < 100; i++) {
+    const url = `${image}?i=${i}`;
+    summarizeMediaLinksFromRanges(url, [0, url.length], known);
+  }
+  assert.ok(known.size <= 64);
+});

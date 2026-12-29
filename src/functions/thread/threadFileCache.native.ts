@@ -41,7 +41,9 @@ export async function readThreadFileCacheText(
   const file = getThreadFileCacheFile(fileName);
   if (!file.exists) return null;
   try {
-    const value = immediate ? file.textSync() : await file.text();
+    const value = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+      immediate ? file.bytesSync() : await file.bytes(),
+    );
     return value.length === expectedLength ? value : null;
   } catch {
     return null;

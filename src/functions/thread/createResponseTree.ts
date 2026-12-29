@@ -24,19 +24,16 @@ export type TreeResponse = typeParseDat & {
 
 /** 各レス本文の安価先を、存在するレスだけに絞って出現順で保持する。 */
 export function createResponseAnchorTargetIndexes(items: readonly typeParseDat[]): Map<number, readonly number[]> {
-  let existingIndexes: Set<number> | undefined;
+  let hasIndex: ((index: number) => boolean) | undefined;
   const targetsByResponse = new Map<number, readonly number[]>();
   for (const item of items) {
     if (!item.anchorTargets?.length) continue;
-    if (!existingIndexes) {
-      existingIndexes = new Set();
-      for (const response of items) existingIndexes.add(response.index);
-    }
+    hasIndex ??= createIndexLookup(items);
     if (item.anchorTargets.length === 1) {
-      if (existingIndexes.has(item.anchorTargets[0])) targetsByResponse.set(item.index, item.anchorTargets);
+      if (hasIndex(item.anchorTargets[0])) targetsByResponse.set(item.index, item.anchorTargets);
       continue;
     }
-    const targets = filterExistingAnchorTargets(item.anchorTargets, existingIndexes);
+    const targets = filterExistingAnchorTargets(item.anchorTargets, hasIndex);
     if (targets.length > 0) targetsByResponse.set(item.index, targets);
   }
   return targetsByResponse;
@@ -63,14 +60,24 @@ export function createResponseAnchorModel(items: readonly typeParseDat[]) {
   return { responseAnchorTargetIndexes, responseReferenceCounts };
 }
 
+/** 連番の通常一覧では番号から直接引き、NGや欠番がある場合だけ集合を構築する。 */
+function createIndexLookup(items: readonly typeParseDat[]) {
+  if (items.every((item, position) => item.index === position + 1)) {
+    return (index: number) => Number.isInteger(index) && index >= 1 && index <= items.length;
+  }
+  const indexes = new Set<number>();
+  for (const item of items) indexes.add(item.index);
+  return (index: number) => indexes.has(index);
+}
+
 /** 最初の不在番号より前の順序を維持し、除外がある場合だけ配列を作る。 */
-function filterExistingAnchorTargets(targets: readonly number[], existingIndexes: ReadonlySet<number>) {
-  const firstMissingPosition = targets.findIndex((target) => !existingIndexes.has(target));
+function filterExistingAnchorTargets(targets: readonly number[], hasIndex: (index: number) => boolean) {
+  const firstMissingPosition = targets.findIndex((target) => !hasIndex(target));
   if (firstMissingPosition < 0) return targets;
   const existingTargets = targets.slice(0, firstMissingPosition);
   for (let position = firstMissingPosition + 1; position < targets.length; position += 1) {
     const target = targets[position];
-    if (existingIndexes.has(target)) existingTargets.push(target);
+    if (hasIndex(target)) existingTargets.push(target);
   }
   return existingTargets;
 }

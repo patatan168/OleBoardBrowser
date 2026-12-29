@@ -57,6 +57,12 @@ export function PolicyPageView({ page }: { page: PolicyPage }) {
       onShouldStartLoadWithRequest={({ url }) =>
         url === "about:blank" || parseExternalHttpUrl(url)?.origin === POLICY_ORIGIN
       }
+      allowFileAccess={false}
+      allowFileAccessFromFileURLs={false}
+      allowUniversalAccessFromFileURLs={false}
+      mixedContentMode="never"
+      thirdPartyCookiesEnabled={false}
+      javaScriptCanOpenWindowsAutomatically={false}
       setSupportMultipleWindows={false}
       onError={() => setFailed(true)}
       onHttpError={() => setFailed(true)}

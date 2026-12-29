@@ -1,9 +1,12 @@
 /** 画像・動画を対応サービスへ送り、設定した順で自動切替する。 */
+
 import { File as ExpoFile } from "expo-file-system";
 import { Platform } from "react-native";
+import { readResponseText } from "@/functions/common/readResponseBytes";
 import {
   getDirectUploadEndpoint,
   MAX_UPLOAD_IMAGE_SIZE,
+  MAX_UPLOAD_RESPONSE_SIZE,
   MAX_UPLOAD_VIDEO_SIZE,
 } from "@/functions/upload/uploadProvider";
 import {
@@ -41,8 +44,7 @@ const MAX_UPLOAD_TIMEOUT_MS = 180_000;
 const UPLOAD_TIMEOUT_BYTES_PER_SECOND = 128 * 1024;
 
 /** 接続待ちは短く抑えつつ、大きいファイルには転送時間を確保する。 */
-function getUploadTimeoutMs(input: UploadImageInput) {
-  const fileSize = getInputFileSize(input);
+function getUploadTimeoutMs(fileSize: number | null) {
   if (fileSize === null) return 60_000;
   return Math.min(
     MAX_UPLOAD_TIMEOUT_MS,
@@ -105,21 +107,19 @@ function validateResultUrl(serviceId: UploadServiceId, value: unknown) {
 
 /** アップロードサービスごとの応答から直接参照URLを取り出す。 */
 async function parseUploadResponse(serviceId: UploadServiceId, response: Response) {
+  const text = await readResponseText(response, undefined, MAX_UPLOAD_RESPONSE_SIZE);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   if (serviceId === "catbox" || serviceId === "litterbox") {
-    const body = await response.text();
-    if (!response.ok) throw new Error(body.trim() || `HTTP ${response.status}`);
-    const url = validateResultUrl(serviceId, body);
+    const url = validateResultUrl(serviceId, text);
     if (!url) throw new Error("アップロード先URLを取得できませんでした");
     return { url } satisfies ParsedUploadResponse;
   }
 
   if (serviceId === "gyazo") {
-    const body = (await response.json().catch(() => null)) as {
+    const body = JSON.parse(text) as {
       image_id?: string;
       url?: string;
-      message?: string;
     } | null;
-    if (!response.ok) throw new Error(body?.message || `HTTP ${response.status}`);
     const url = validateResultUrl(serviceId, body?.url);
     if (!url) throw new Error("アップロード先URLを取得できませんでした");
     const remoteDeleteKey =
@@ -128,23 +128,21 @@ async function parseUploadResponse(serviceId: UploadServiceId, response: Respons
   }
 
   if (serviceId === "imgbb") {
-    const body = (await response.json().catch(() => null)) as {
+    const body = JSON.parse(text) as {
       success?: boolean;
       data?: { url?: string };
-      error?: { message?: string };
     } | null;
-    if (!response.ok || body?.success !== true) throw new Error(body?.error?.message || `HTTP ${response.status}`);
+    if (body?.success !== true) throw new Error("アップロード先が送信を拒否しました");
     const url = validateResultUrl(serviceId, body.data?.url);
     if (!url) throw new Error("アップロード先URLを取得できませんでした");
     return { url } satisfies ParsedUploadResponse;
   }
 
-  const body = (await response.json().catch(() => null)) as {
+  const body = JSON.parse(text) as {
     success?: boolean;
     files?: Array<{ url?: string }>;
-    description?: string;
   } | null;
-  if (!response.ok || body?.success !== true) throw new Error(body?.description || `HTTP ${response.status}`);
+  if (body?.success !== true) throw new Error("アップロード先が送信を拒否しました");
   const url = validateResultUrl(serviceId, body.files?.[0]?.url);
   if (!url) throw new Error("アップロード先URLを取得できませんでした");
   return { url } satisfies ParsedUploadResponse;
@@ -156,6 +154,7 @@ async function uploadToService(
   input: UploadImageInput,
   credential: string,
   mediaKind: UploadMediaKind,
+  fileSize: number | null,
 ) {
   const usesWebRelay = Platform.OS === "web" && serviceId === "gyazo";
   const requestUrl = usesWebRelay
@@ -170,13 +169,20 @@ async function uploadToService(
       })()
     : createUploadForm(serviceId, input, credential);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), getUploadTimeoutMs(input));
+  const timeout = setTimeout(() => controller.abort(), getUploadTimeoutMs(fileSize));
   try {
-    const response = await fetch(requestUrl, { method: "POST", body: formData, signal: controller.signal });
+    const response = await fetch(requestUrl, {
+      method: "POST",
+      body: formData,
+      signal: controller.signal,
+      credentials: "omit",
+      redirect: "error",
+    });
     return await parseUploadResponse(serviceId, response);
-  } catch (reason) {
+  } catch {
     if (controller.signal.aborted) throw new Error("アップロード先が応答しませんでした");
-    throw reason;
+    // 例外や応答にAPIキー付きURLや送信内容が含まれる場合があるため、画面には転記しない。
+    throw new Error("アップロード先との通信または応答の確認に失敗しました");
   } finally {
     clearTimeout(timeout);
   }
@@ -184,10 +190,10 @@ async function uploadToService(
 
 /** 選択されたファイルの既知サイズを返し、ネイティブではURIからも補完する。 */
 function getInputFileSize(input: UploadImageInput) {
-  if (typeof input.fileSize === "number") return input.fileSize;
-  if (input.file) return input.file.size;
-  if (Platform.OS !== "web" && input.uri) return new ExpoFile(input.uri).size;
-  return null;
+  const actualSize = Platform.OS === "web" ? input.file?.size : input.uri ? new ExpoFile(input.uri).size : null;
+  const reportedSize = input.fileSize;
+  if (reportedSize == null || !Number.isFinite(reportedSize)) return actualSize ?? null;
+  return Math.max(reportedSize, actualSize ?? 0);
 }
 
 /** 画像または動画を対応サービスへアップロードする共通処理。 */
@@ -223,6 +229,7 @@ async function uploadMedia(
         input,
         getUploadCredential(serviceId, settings),
         mediaKind,
+        fileSize,
       );
       const id = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? url;
       return {

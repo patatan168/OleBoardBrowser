@@ -1,5 +1,5 @@
 import type { typeParseDat } from "@/functions/dat/parseDat";
-import { isResponseHeaderLayoutHint } from "../common/responseTextMetrics.ts";
+import { isResponseHeaderLayoutHint, reuseResponseHeaderLayoutHint } from "../common/responseTextMetrics.ts";
 import { isMediaLayoutHint } from "../media/mediaUrl.ts";
 
 const LEGACY_STORED_THREAD_POST_ROW_LENGTH = 14;
@@ -175,7 +175,8 @@ export function normalizeStoredPostRows(
     if (row[12] !== 0) post.anchorTargets = row[12];
     if (row[13] !== 0) post.negativeWarningTargets = row[13];
     if (formatVersion >= 3 && acceptInitialLayoutHints) {
-      if (row[14] !== null) post.headerLayoutHint = row[14];
+      if (row[14] !== null)
+        post.headerLayoutHint = reuseResponseHeaderLayoutHint(row[14], posts[rowIndex - 1]?.headerLayoutHint);
       if (row[15] !== null) post.mediaLayoutHint = row[15];
     }
     if (formatVersion === 4 && row[16] !== null) post.nameIndexName = row[16];

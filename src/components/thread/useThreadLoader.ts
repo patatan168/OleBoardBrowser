@@ -48,13 +48,19 @@ const FOREGROUND_JS_PARSE_YIELD_RESPONSE_COUNT = 1_024;
 /** 短い差分はブリッジを往復せず、表示前にアンカー情報まで解析する。 */
 const INLINE_DAT_APPEND_MAX_LENGTH = 8 * 1024;
 
-/** 保存済みレスの更新を描画へ渡し、初期位置が確定していれば1フレームで待機を終える。 */
-function waitForInitialThreadRender(canResumeAfterFirstFrame?: () => boolean) {
+/** 先頭セルのマウント・実測と仮想リストの静止確認に使えるフレーム数の上限。 */
+const WEB_PREVIEW_FRAME_LIMIT = 7;
+
+/** 先行表示の描画に制御を渡す。全件NGで表示通知が来なくても上限で全文へ進む。 */
+function waitForInitialThreadRender(canResume?: () => boolean, maxFrames = 2) {
   return new Promise<void>((resolve) => {
-    requestAnimationFrame(() => {
-      if (canResumeAfterFirstFrame?.()) resolve();
-      else requestAnimationFrame(() => resolve());
-    });
+    let frames = 0;
+    const check = () => {
+      frames++;
+      if (frames >= maxFrames || canResume?.()) resolve();
+      else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
   });
 }
 
@@ -229,7 +235,6 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
         }
         // 一括受信・アーカイブでは途中通知がない。完全な先頭行だけを先行表示し、残りの解析と描画を重ねる。
         if (
-          Platform.OS === "android" &&
           (initialCacheAbsent || offlineDatText !== undefined) &&
           !preserveVisiblePosts &&
           !loadedCache &&
@@ -243,6 +248,13 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
             previewQueue.enqueue(first, "preview");
             await previewQueue.drain();
           }
+        }
+        // WebではJS解析が先頭セルの描画を追い越し、全文までマスクが残るのを防ぐ。
+        if (Platform.OS === "web" && previewQueue.published && initialContentVisibleUrlRef.current !== url) {
+          await waitForInitialThreadRender(
+            () => initialContentVisibleUrlRef.current === url || !isCurrentRequest(),
+            WEB_PREVIEW_FRAME_LIMIT,
+          );
         }
         const startedAt = performance.now();
         const canReuseCachedPrefix =
@@ -427,7 +439,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
 
       const canUsePreview = () => isCurrentRequest() && cachedPosts.length === 0;
       const previewQueue = createThreadDatPreviewQueue({
-        coalesce: Platform.OS === "android",
+        coalesce: Platform.OS === "android" || initialCacheAbsent === true,
         isActive: canUsePreview,
         canDisplay: async () =>
           initialResponseNumber === undefined &&
@@ -471,10 +483,10 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
         },
       });
 
-      /** 大きな先行通知が最初に届いても、Androidの初回表示には短い先頭部分から解析する。 */
+      /** 大きな先行通知が最初に届いても、初回表示には短い先頭部分から解析する。 */
       const applyFullDatPreview: FullDatPreviewHandler = (nextPreviewDatText) => {
         if (previewQueue.closed || preserveVisiblePosts || !canUsePreview()) return;
-        if (Platform.OS === "android" && initialCacheAbsent === true && !previewQueue.started) {
+        if (initialCacheAbsent === true && !previewQueue.started) {
           const firstPreview = createInlineInitialDatPreview(nextPreviewDatText);
           if (firstPreview) {
             previewQueue.enqueue(firstPreview.datText, "preview");

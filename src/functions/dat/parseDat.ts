@@ -6,6 +6,7 @@ import {
   createResponseHeaderLayoutHint,
   type ResponseBodyLayoutHint,
   type ResponseHeaderLayoutHint,
+  reuseResponseHeaderLayoutHint,
 } from "@/functions/common/responseTextMetrics";
 import { isNumberedResponseField, splitStandardDatLine } from "@/functions/dat/datLineFields";
 import { throwIfDatParseAborted, yieldDatParseControl } from "@/functions/dat/datParseCancellation";
@@ -280,6 +281,7 @@ async function collectDatResponses(
     Math.floor(options.yieldEveryResponses ?? DEFAULT_PARSE_YIELD_RESPONSE_COUNT),
   );
   const posts: DatResponseSearchFields[] = [];
+  let previousHeaderHint: ResponseHeaderLayoutHint | undefined;
   let previousNameField = "";
   let parsedName = parseNameField(previousNameField);
   let taggedNames: Map<string, ReturnType<typeof parseNameField>> | undefined;
@@ -371,15 +373,11 @@ async function collectDatResponses(
           ...(nameIndexName === undefined ? {} : { nameIndexName }),
         };
         if (includeInitialLayoutHints) {
-          post.headerLayoutHint = createResponseHeaderLayoutHint({
-            index: responseIndex,
-            name,
-            donguri,
-            wacchoi,
-            secondaryId,
-            date,
-            id,
-          });
+          post.headerLayoutHint = reuseResponseHeaderLayoutHint(
+            createResponseHeaderLayoutHint(post),
+            previousHeaderHint,
+          );
+          previousHeaderHint = post.headerLayoutHint;
           post.mediaLayoutHint = post.bodyHasUrlScheme
             ? createMediaLayoutHint(summarizeMediaLinks(body))
             : MEDIA_LAYOUT_NONE;

@@ -1,7 +1,7 @@
 {
   "name": "ole-board-browser",
   "main": "expo-router/entry",
-  "version": "2.17.0",
+  "version": "2.17.1",
   "license": "GPL-3.0-only",
   "dependencies": {
     "@expo/ui": "58.2.1",
@@ -40,7 +40,7 @@
     "expo-task-manager": "58.0.17",
     "expo-video": "58.0.14",
     "expo-web-browser": "58.1.0",
-    "iconv-lite": "0.7.3",
+    "iconv-lite": "0.7.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -58,7 +58,7 @@
     "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "typescript": "6.0.3"
   },
   "scripts": {
@@ -90,14 +90,6 @@
           "expo-video"
         ]
       }
-    }
-  },
-  "overrides": {
-    "@expo/fingerprint": {
-      "minimatch": "11.0.12"
-    },
-    "metro": {
-      "image-size": "2.0.3"
     }
   }
 }

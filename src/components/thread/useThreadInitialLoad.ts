@@ -14,7 +14,7 @@ type InitialLayout = {
 
 type ReadLayout = (range: VirtualizedRenderRange) => InitialLayout;
 const INITIAL_POLL_MS = 500;
-const supportsCommittedStart = Platform.OS === "android" && supportsNativeScrollCorrection;
+const supportsCommittedStart = Platform.OS === "web" || (Platform.OS === "android" && supportsNativeScrollCorrection);
 
 /** 可視レスの準備を待って初回表示を通知し、その2フレーム後にセルの位置補間を許可する。 */
 export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => void) | undefined) {
@@ -75,7 +75,7 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
     inputRef.current.onLoad?.();
   }, [scheduleTransitions]);
 
-  /** 先頭固定のAndroidでは、最新の実測配置がcommitされた時点でも準備完了を判定する。 */
+  /** 先頭固定のWebと対応Androidでは、最新の実測配置がcommitされた時点でも準備完了を判定する。 */
   const checkCommittedStart = useCallback(() => {
     if (!supportsCommittedStart || loadedRef.current || !readLayoutRef.current) return;
     const { range, keys } = requiredRef.current;
@@ -107,7 +107,7 @@ export function useThreadInitialLoad(initialDataReady: boolean, onLoad: (() => v
       const stable = !remountFloorMayBeActive && layout.revision === observedRevision && ready;
       observedRevision = layout.revision;
       stableFrames = stable ? stableFrames + 1 : 0;
-      // 先頭固定のAndroidでは、可視範囲が実測済みで前フレームから配置が変わらなければ表示できる。
+      // 先頭固定のWebと対応Androidでは、可視範囲が実測済みで前フレームから配置が変わらなければ表示できる。
       const requiredFrames = supportsCommittedStart && layout.atStart ? 1 : 2;
       if (stableFrames < requiredFrames) {
         readyFrameRef.current = requestAnimationFrame(check);

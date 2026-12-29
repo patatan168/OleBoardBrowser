@@ -437,12 +437,18 @@ export function useThreadPresentation(
       targetLimit,
     ],
   );
-  const ownPostIndexes = useMemo(
-    () => new Set(parsedDat.filter((item) => ownPostHashes.has(item.hash)).map((item) => item.index)),
-    [ownPostHashes, parsedDat],
-  );
+  const ownPostIndexes = useMemo(() => {
+    const indexes = new Set<number>();
+    if (ownPostHashes.size) {
+      for (const item of parsedDat) if (ownPostHashes.has(item.hash)) indexes.add(item.index);
+    }
+    return indexes;
+  }, [ownPostHashes, parsedDat]);
   const visibleOwnPostTargets = useMemo(
-    () => ngContentDat.filter((item) => ownPostIndexes.has(item.index)).map((item) => item.index),
+    () =>
+      ownPostIndexes.size
+        ? ngContentDat.filter((item) => ownPostIndexes.has(item.index)).map((item) => item.index)
+        : [],
     [ngContentDat, ownPostIndexes],
   );
 

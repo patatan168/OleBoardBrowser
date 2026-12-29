@@ -65,6 +65,8 @@ export function getOrCreateThreadPresentationContentModels(
   boardDefaultName: ResponseDefaultName,
   targetLimit: number,
 ): ThreadPresentationContentModels {
+  // 再オープン直後の空表示で、前回の全件集計を上書きしない。
+  if (!items.length) return createThreadPresentationContentModels(items, boardDefaultName);
   const cached = contentModelCache.get(threadUrl);
   const previousName = cached?.boardDefaultName;
   const sameName =
@@ -79,7 +81,7 @@ export function getOrCreateThreadPresentationContentModels(
     cached &&
     cached.targetLimit === targetLimit &&
     sameName &&
-    hasSameThreadPresentationResponseSequence(cached.items, items)
+    (cached.items === items || hasSameThreadPresentationResponseSequence(cached.items, items))
   ) {
     contentModelCache.delete(threadUrl);
     contentModelCache.set(threadUrl, cached);

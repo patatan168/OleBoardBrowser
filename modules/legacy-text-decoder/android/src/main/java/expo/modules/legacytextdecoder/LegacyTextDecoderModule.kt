@@ -62,14 +62,23 @@ class LegacyTextDecoderModule : Module() {
     }
 
     AsyncFunction("parseDat") { datText: String, startingIndex: Int, requestId: String ->
-      val cancellation = datParseCancellationByRequestId.computeIfAbsent(requestId) { AtomicBoolean(false) }
-      try {
-        parseDatNativeJson(datText, startingIndex) {
-          cancellation.get() || Thread.currentThread().isInterrupted
-        }
-      } finally {
-        datParseCancellationByRequestId.remove(requestId, cancellation)
+      parseRequestedDat(datText, startingIndex, requestId, useBodySources = false)
+    }
+
+    AsyncFunction("parseDatWithBodySources") { datText: String, startingIndex: Int, requestId: String ->
+      parseRequestedDat(datText, startingIndex, requestId, useBodySources = true)
+    }
+  }
+
+  /** 旧JSの文字列形式と、本文の原文参照に対応した形式で同じ中断処理を使う。 */
+  private fun parseRequestedDat(datText: String, startingIndex: Int, requestId: String, useBodySources: Boolean): String {
+    val cancellation = datParseCancellationByRequestId.computeIfAbsent(requestId) { AtomicBoolean(false) }
+    try {
+      return parseDatNativeJson(datText, startingIndex, useBodySources) {
+        cancellation.get() || Thread.currentThread().isInterrupted
       }
+    } finally {
+      datParseCancellationByRequestId.remove(requestId, cancellation)
     }
   }
 }

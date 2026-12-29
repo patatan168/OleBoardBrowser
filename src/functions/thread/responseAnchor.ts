@@ -10,10 +10,18 @@ export const MAX_ANCHOR_TARGETS = 4000;
 /** 旧キャッシュも含め、返信先が複数になり得る本文を絞り込む。 */
 export function mayHaveMultipleAnchorTargets(body: string) {
   const first = body.indexOf(">>");
-  return (
-    first >= 0 &&
-    (body.includes(">>", first + 2) || LIST_SEPARATOR_PATTERN.test(body) || RANGE_SEPARATOR_PATTERN.test(body))
-  );
+  if (first < 0) return false;
+  if (body.includes(">>", first + 1)) return true;
+  // URLや地の文のハイフン・読点は安価の区切りにはならない。
+  let offset = first + 2;
+  while (offset < body.length) {
+    const digit = body.charCodeAt(offset) - 48;
+    if (digit < 0 || digit > 9) break;
+    offset++;
+  }
+  while (body[offset] === " " || body[offset] === "\t") offset++;
+  const separator = body[offset];
+  return !!separator && (LIST_SEPARATORS.includes(separator) || RANGE_SEPARATORS.includes(separator));
 }
 
 /** 本文中で単一・複数・範囲安価を見つけるための正規表現ソース。 */

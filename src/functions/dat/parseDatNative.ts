@@ -6,6 +6,7 @@ import {
   INITIAL_LAYOUT_HINT_SCHEMA_VERSION,
   isResponseHeaderLayoutHint,
   type ResponseHeaderLayoutHint,
+  reuseResponseHeaderLayoutHint,
 } from "@/functions/common/responseTextMetrics";
 import { createDatParseAbortError, throwIfDatParseAborted } from "@/functions/dat/datParseCancellation";
 import { initializeDatPostMetadata, type typeParseDat } from "@/functions/dat/parseDat";
@@ -19,11 +20,16 @@ import {
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { containsSchemeLessHttpUrl } from "@/functions/url/httpUrl";
 
+type ParseNativeDat = (datText: string, startingIndex: number, requestId: string) => Promise<string>;
+type NativeDatBody =
+  string | [start: number, end: number] | [start: number, end: number, prefix: string, suffix: string];
+
 type NativeDatParserModule = {
   beginDatParse: (requestId: string) => void;
   cancelDatParse: (requestId: string) => void;
   finishDatParse: (requestId: string) => void;
-  parseDat: (datText: string, startingIndex: number, requestId: string) => Promise<string>;
+  parseDat: ParseNativeDat;
+  parseDatWithBodySources?: ParseNativeDat;
 };
 
 type NativeDatRow = [
@@ -33,7 +39,7 @@ type NativeDatRow = [
   date: string,
   id: string,
   secondaryId: string,
-  body: string,
+  body: NativeDatBody,
   bodyHasUrlScheme: boolean,
   bodyLayoutHint: number | number[],
   hash: string,
@@ -65,8 +71,47 @@ let nativeDatParseRequestSequence = 0;
 const NATIVE_DAT_RESTORE_BUDGET_MS = 4;
 const NATIVE_DAT_RESTORE_CLOCK_INTERVAL = 16;
 
+/** 短文では参照配列の復元費が転送削減分を上回るため、先頭約16行の密度で切り替える。 */
+function prefersBodySources(datText: string): boolean {
+  const sampleRows = 16;
+  const sampleLength = sampleRows * 192;
+  if (datText.length < sampleLength) return false;
+  const sample = datText.slice(0, sampleLength);
+  let offset = 0;
+  for (let row = 0; row < sampleRows; row++) {
+    const newline = sample.indexOf("\n", offset);
+    if (newline < 0) return true;
+    offset = newline + 1;
+  }
+  return false;
+}
+
+/** 原文のUTF-16区間に整形済みの前後を戻す。壊れた参照は全文のJS解析へ戻す。 */
+function restoreNativeBody(value: NativeDatBody, datText: string): string {
+  if (typeof value === "string") return value;
+  const [start, end, prefix, suffix] = value;
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end <= start ||
+    end > datText.length ||
+    (value.length !== 2 && (value.length !== 4 || typeof prefix !== "string" || typeof suffix !== "string"))
+  ) {
+    throw new Error("DAT本文の参照範囲が不正です");
+  }
+  const text = datText.slice(start, end);
+  return value.length === 2 ? text : value[2] + text + value[3];
+}
+
 /** native固定順配列を、表示側が共有するレス型へ復元する。 */
-function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boolean): typeParseDat {
+function restoreNativeDatRow(
+  row: NativeDatRow,
+  datText: string,
+  acceptsInitialLayoutHints: boolean,
+  knownImages: Set<string>,
+  previousHint?: ResponseHeaderLayoutHint,
+): typeParseDat {
   const [
     index,
     name,
@@ -74,7 +119,7 @@ function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boole
     date,
     id,
     secondaryId,
-    body,
+    bodySource,
     bodyHasUrlScheme,
     bodyLayoutHint,
     hash,
@@ -84,6 +129,7 @@ function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boole
     bodyUrlRanges,
     nameIndexName,
   ] = row;
+  const body = restoreNativeBody(bodySource, datText);
   const headerLayoutHint =
     acceptsInitialLayoutHints && isResponseHeaderLayoutHint(nativeHeaderLayoutHint)
       ? nativeHeaderLayoutHint
@@ -91,7 +137,7 @@ function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boole
   const hasUrlCandidate = bodyHasUrlScheme || containsSchemeLessHttpUrl(body);
   const rangedMediaSummary =
     bodyHasUrlScheme && acceptsInitialLayoutHints && Array.isArray(bodyUrlRanges)
-      ? summarizeMediaLinksFromRanges(body, bodyUrlRanges)
+      ? summarizeMediaLinksFromRanges(body, bodyUrlRanges, knownImages)
       : null;
   const post: typeParseDat = {
     index,
@@ -103,7 +149,7 @@ function restoreNativeDatRow(row: NativeDatRow, acceptsInitialLayoutHints: boole
     body,
     bodyHasUrlScheme: hasUrlCandidate,
     bodyLayoutHint,
-    headerLayoutHint,
+    headerLayoutHint: reuseResponseHeaderLayoutHint(headerLayoutHint, previousHint),
     mediaLayoutHint: hasUrlCandidate
       ? createMediaLayoutHint(rangedMediaSummary ?? summarizeMediaLinks(body))
       : MEDIA_LAYOUT_NONE,
@@ -139,17 +185,27 @@ export async function parseDatNative(
   if (signal?.aborted) handleAbort();
   try {
     const startedAt = performance.now();
-    const serialized = await nativeDatParser.parseDat(datText, startingIndex, requestId);
+    const serialized =
+      nativeDatParser.parseDatWithBodySources && prefersBodySources(datText)
+        ? await nativeDatParser.parseDatWithBodySources(datText, startingIndex, requestId)
+        : await nativeDatParser.parseDat(datText, startingIndex, requestId);
     const nativeResultReceivedAt = performance.now();
     throwIfDatParseAborted(signal);
     const parsed = JSON.parse(serialized) as NativeDatEnvelope;
     const jsonParsedAt = performance.now();
     throwIfDatParseAborted(signal);
     const acceptsInitialLayoutHints = parsed.initialLayoutHintSchemaVersion === INITIAL_LAYOUT_HINT_SCHEMA_VERSION;
+    const knownImages = new Set<string>();
     const posts: typeParseDat[] = [];
     let batchStartedAt = jsonParsedAt;
     for (const row of parsed.posts) {
-      const post = restoreNativeDatRow(row, acceptsInitialLayoutHints);
+      const post = restoreNativeDatRow(
+        row,
+        datText,
+        acceptsInitialLayoutHints,
+        knownImages,
+        posts[posts.length - 1]?.headerLayoutHint,
+      );
       posts.push(includeExpensiveMetadata ? initializeDatPostMetadata(post) : post);
       if (
         posts.length < parsed.posts.length &&

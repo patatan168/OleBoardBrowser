@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { readResponseText } from "@/functions/common/readResponseBytes";
 import { deleteSensitiveValue, loadSensitiveValue, saveSensitiveValue } from "@/functions/common/sensitiveStorage";
 import {
   getBbsCookieStorageKey,
@@ -71,7 +72,7 @@ export async function refreshDonguriAuthStatus(): Promise<DonguriAuthStatus> {
   });
   cookie = await consumeDonguriCookies(cookie, response);
   if (!response.ok) throw new Error(`どんぐりシステムの状態を確認できませんでした（HTTP ${response.status}）`);
-  const body = await response.text();
+  const body = await readResponseText(response);
   if (!getBbsCookieValue(cookie, "acorn") || isDonguriLoginPage(body)) {
     const nextCookie = removeBbsCookie(cookie, "acorn");
     if (nextCookie) await saveSensitiveValue(DONGURI_COOKIE_KEY, nextCookie);
@@ -93,12 +94,12 @@ export async function loginDonguri(email: string, password: string): Promise<Don
   const response = await fetch(getRequestUrl("/login"), {
     method: "POST",
     credentials: "omit",
-    redirect: "manual",
+    redirect: Platform.OS === "web" ? "follow" : "manual",
     headers: getRequestHeaders(cookie, true),
     body: new URLSearchParams({ email: normalizedEmail, password }).toString(),
   });
   cookie = await consumeDonguriCookies(cookie, response);
-  const body = await response.text();
+  const body = await readResponseText(response);
   if (!getBbsCookieValue(cookie, "acorn")) throw new Error(parseDonguriAuthError(body));
   return refreshDonguriAuthStatus();
 }
@@ -110,7 +111,7 @@ export async function logoutDonguri(): Promise<void> {
     try {
       await fetch(getRequestUrl("/logout"), {
         credentials: "omit",
-        redirect: "manual",
+        redirect: Platform.OS === "web" ? "follow" : "manual",
         headers: getRequestHeaders(cookie),
       });
     } catch {

@@ -9,7 +9,7 @@ type PreviewQueueOptions = {
 
 /**
  * 1回のDAT取得に属する先行解析を直列化する。先頭表示の候補を残し、
- * Androidでは後続の累積本文を最新の1件にまとめて古い文字列を解放する。
+ * 集約時は後続の累積本文を最新の1件にまとめて古い文字列を解放する。
  */
 export function createThreadDatPreviewQueue({ coalesce, isActive, canDisplay, parse }: PreviewQueueOptions) {
   let closed = false;

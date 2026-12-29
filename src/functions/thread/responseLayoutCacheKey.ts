@@ -124,7 +124,7 @@ type CachedResponseLayoutKey = Readonly<{
 }>;
 
 type ResponseLayoutContextCache = {
-  entries: Map<string, CachedResponseLayoutKey[]>;
+  entries: Map<string, CachedResponseLayoutKey | CachedResponseLayoutKey[]>;
   oldest?: MapIterator<string>;
 };
 
@@ -184,12 +184,11 @@ export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyI
 function getBaseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
   const contextCache = getContextCache(input.contextKey);
   const bucket = contextCache.entries.get(input.item.hash);
-  if (bucket) {
-    for (let i = 0; i < bucket.length; i++) {
-      const entry = bucket[i];
+  if (Array.isArray(bucket)) {
+    for (const entry of bucket) {
       if (matchesCachedLayoutKey(entry, input)) return entry.key;
     }
-  }
+  } else if (bucket && matchesCachedLayoutKey(bucket, input)) return bucket.key;
 
   const idOrdinal = input.idOccurrence?.ordinal ?? 0;
   const idTotal = input.idOccurrence?.total ?? 0;
@@ -214,6 +213,11 @@ function getBaseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
     wacchoiOrdinal,
     wacchoiTotal,
   };
+  // 同じハッシュに複数の高さ条件があるときだけ配列へ切り替える。
+  if (bucket && !Array.isArray(bucket)) {
+    contextCache.entries.set(input.item.hash, [bucket, entry]);
+    return key;
+  }
   if (bucket) {
     if (bucket.length >= RESPONSE_LAYOUT_HASH_BUCKET_LIMIT) bucket.shift();
     bucket.push(entry);
@@ -225,6 +229,6 @@ function getBaseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
     const oldestHash = contextCache.oldest.next().value;
     if (oldestHash !== undefined) contextCache.entries.delete(oldestHash);
   }
-  contextCache.entries.set(input.item.hash, [entry]);
+  contextCache.entries.set(input.item.hash, entry);
   return key;
 }
