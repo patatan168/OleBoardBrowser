@@ -166,6 +166,12 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     section: "media",
+    title: "サムネイルを自動取得しない",
+    description: "回線を問わず画像・動画のサムネイルをタップして取得",
+    keywords: "画像 動画 非表示 隠す Wi-Fi WiFi 通信量 手動",
+  },
+  {
+    section: "media",
     title: "携帯回線では取得しない",
     description: "モバイル通信時のサムネイル取得",
     keywords: "通信量 セルラー",

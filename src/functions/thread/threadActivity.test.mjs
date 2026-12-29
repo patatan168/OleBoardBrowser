@@ -132,3 +132,15 @@ test("時間帯ごとの分秒集計は不正な分秒を除外し、時と日�
   const [bin] = createThreadActivityBins(dates.map((date, index) => ({ date, index: index + 1 })));
   assert.equal(bin.postsPerMinute, 4);
 });
+
+test("時刻の重複と時間帯の往復を挟んでも区間ごとに全投稿を数える", () => {
+  const times = ["10:00:00", "10:00:01", "10:00:01", "11:00:00", "10:00:00", "10:00:01", "11:00:00", "10:00:00"];
+  const rows = [...times, ...times.toReversed()].map((time, index) => ({
+    index: index + 1,
+    date: `2026/09/07(月) ${time}`,
+  }));
+  assert.deepEqual(
+    createThreadActivityBins(rows).map((bin) => bin.postsPerMinute),
+    [7 / 60, 7 / 60],
+  );
+});

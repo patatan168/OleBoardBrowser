@@ -20,6 +20,8 @@ const SIMPLE_HTTP_AUTHORITY_SOURCE = `[a-z0-9.-]+${HTTP_AUTHORITY_END_SOURCE}`;
 const SIMPLE_HTTP_AUTHORITY_PATTERN = new RegExp(SIMPLE_HTTP_AUTHORITY_SOURCE, "iy");
 const SOCIAL_HOSTS = Array.from(SOCIAL_URL_KINDS_BY_HOST.keys());
 const SOCIAL_HOST_SOURCE = SOCIAL_HOSTS.map((host) => host.replaceAll(".", "\\.")).join("|");
+// ポートや認証情報が付くURLは、本文と同じURLパーサーへ渡す。
+const DIRECT_SOCIAL_URL = new RegExp(String.raw`^h?ttps?:\/\/(?:www\.)?(${SOCIAL_HOST_SOURCE})(?=[/?#]|$)`, "i");
 const SIMPLE_NON_SOCIAL_HTTP_HOST_PATTERN = new RegExp(
   String.raw`^h?ttps?:\/\/(?!(?:www\.)?(?:${SOCIAL_HOST_SOURCE})${HTTP_AUTHORITY_END_SOURCE})${SIMPLE_HTTP_AUTHORITY_SOURCE}`,
   "i",
@@ -214,7 +216,7 @@ export function mayContainResponseSocialUrl(text: string): boolean {
 /** 補正済みURLの表示種別と遷移先を、本文リンクと丸印で同じように判定する。 */
 function classifyResponseUrlTarget(
   targetUrl: string,
-  knownBoardUrls: ReadonlySet<string>,
+  knownBoardUrls: ReadonlySet<string> | null,
   currentMarkerPriority = 0,
 ): ResponseUrlClassification | null {
   try {
@@ -226,25 +228,69 @@ function classifyResponseUrlTarget(
     if (mediaType) return { kind: "media", boardDestination: null, mediaType };
 
     if (currentMarkerPriority >= 1) return null;
-    const boardDestination = getBulletinBoardDestination(url, knownBoardUrls);
+    const boardDestination = knownBoardUrls && getBulletinBoardDestination(url, knownBoardUrls);
     return { kind: boardDestination ? "board" : "other", boardDestination };
   } catch {
     return null;
   }
 }
 
+// スレッド形式と、標準のホスト名へ変換が必要なURLは本文と同じ解析を通す。
+const POSSIBLE_THREAD_URL = /\.cgi|\.dat|liveedge|[\t\r\n]/i;
+const COMPLEX_HOST = /:\/\/(?![a-z0-9.-]+(?=[:/?#\s]|$))/i;
+const MAX_BOARD_HOST_PATTERN_LENGTH = 8192;
+const boardHostPatterns = new WeakMap<ReadonlySet<string>, RegExp | null>();
+
+/** 板ごとのパスを保持せず、正規化済みの板一覧につき一度だけホスト候補をまとめる。 */
+function getBoardHostPattern(knownBoardUrls: ReadonlySet<string>) {
+  const cached = boardHostPatterns.get(knownBoardUrls);
+  if (cached !== undefined) return cached;
+  const hosts = new Set<string>();
+  let length = 0;
+  for (const board of knownBoardUrls) {
+    // 正規表現に渡せるASCIIのホストだけに限定し、大きすぎる一覧や数値ホストは通常判定へ戻す。
+    const host = /^https:\/\/([a-z0-9.-]{1,253})(?=[:/])/.exec(board)?.[1];
+    if (host && hosts.has(host)) continue;
+    if (!host || /[\d.]$/.test(host) || length + host.length > MAX_BOARD_HOST_PATTERN_LENGTH) {
+      boardHostPatterns.set(knownBoardUrls, null);
+      return null;
+    }
+    hosts.add(host);
+    length += host.length + 1;
+  }
+  const pattern = new RegExp(Array.from(hosts, (host) => host.replaceAll(".", "\\.")).join("|"), "i");
+  boardHostPatterns.set(knownBoardUrls, pattern);
+  return pattern;
+}
+
+/** 本文に板やスレッドの候補がなければ、Xや画像で分類を打ち切れる。 */
+export function mayContainBoardDestination(text: string, knownBoardUrls: ReadonlySet<string>) {
+  if (POSSIBLE_THREAD_URL.test(text)) return true;
+  if (!knownBoardUrls.size) return false;
+  return COMPLEX_HOST.test(text) || (getBoardHostPattern(knownBoardUrls)?.test(text) ?? true);
+}
+
 /**
  * 丸印の配色と優先順位に使うリンク種別を、本文リンクと同じ判定から取得する。
  * @param rawUrl 本文の末尾記号を分離済みのURL。
- * @param knownBoardUrls 正規化済みの既知の板URL集合。
- * @param currentMarkerPriority 判定済みの丸印の優先度。通常リンクが1、画像が2。
+ * @param knownBoardUrls 正規化済みの既知の板URL集合。本文全体に板・スレッドの候補がない場合だけnull。
+ * @param currentMarkerPriority 判定済みの丸印の優先度。通常リンクが1、画像が2、YouTubeが3、Xが4。
  * @returns 必要なリンクの分類。URLとして解釈できないか、優先度で除外できる場合はnull。
  */
 export function classifyResponseLinkMarkerUrl(
   rawUrl: string,
-  knownBoardUrls: ReadonlySet<string>,
+  knownBoardUrls: ReadonlySet<string> | null,
   currentMarkerPriority = 0,
-) {
+): ResponseUrlClassification | null {
+  const directHost = DIRECT_SOCIAL_URL.exec(rawUrl)?.[1];
+  if (directHost) {
+    const kind = SOCIAL_URL_KINDS_BY_HOST.get(directHost.toLowerCase());
+    if (kind) return { kind, boardDestination: null };
+  }
+  if (currentMarkerPriority > 0 && knownBoardUrls && mayContainBoardDestination(rawUrl, knownBoardUrls)) {
+    return classifyResponseUrlTarget(normalizeIncompleteHttpUrl(rawUrl), knownBoardUrls);
+  }
+  if (currentMarkerPriority >= 4) return null;
   // 既知サービスと正規化が必要なホストは残し、単純な通常ホストだけを文字列から除外する。
   if (
     currentMarkerPriority > 0 &&

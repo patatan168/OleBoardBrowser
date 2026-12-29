@@ -48,7 +48,9 @@ function fixture(initial = {}) {
     },
     "./threadViewportMeasurementCache": { getCachedThreadViewportWidth: () => 0 },
     "@/components/theme/AppThemeProvider": { useAppTheme: () => ({ isDark: false }) },
-    "@/functions/media/useDeferMediaPreviewsOnCellular": { useDeferMediaPreviewsOnCellular: () => false },
+    "@/functions/media/useDeferMediaPreviewsOnCellular": {
+      useDeferMediaPreviewsOnCellular: (enabled, simulated) => Boolean(enabled && simulated),
+    },
     "@/functions/board/boardDisplay": { getBoardUrlKey: (v) => v.replace(/\/$/, "") },
     "@/functions/board/fetchBoardDefaultName": { getCachedBoardDefaultName: () => undefined },
     "@/functions/common/runtimeMemoryCleanup": { registerRuntimeMemoryCleanup: (key, run) => cleanups.set(key, run) },
@@ -266,4 +268,22 @@ test("正規表現の空白は結果位置の識別と強調にも残し、空�
   const cleared = f.render();
   assert.equal(cleared.renderedSearchActive, false);
   assert.equal(cleared.activeSearchHighlightQuery, "");
+});
+
+test("全回線と携帯回線の設定は同じ取得保留を使い、解除後は携帯回線の選択に従う", () => {
+  const f = fixture();
+  for (const simulateCellularNetwork of [true, false]) {
+    for (const deferThumbnailsOnCellular of [true, false]) {
+      for (const alwaysDeferThumbnails of [true, false]) {
+        const runtime = f.render({
+          mediaSettings: { alwaysDeferThumbnails, deferThumbnailsOnCellular },
+          interactionSettings: { developerMode: true, simulateCellularNetwork },
+        });
+        assert.equal(
+          runtime.deferMediaPreviews,
+          alwaysDeferThumbnails || (deferThumbnailsOnCellular && simulateCellularNetwork),
+        );
+      }
+    }
+  }
 });

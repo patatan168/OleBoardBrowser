@@ -8,7 +8,7 @@ export function useHistoryCollection<T>(
   showNotice: (message: string, tone: "error") => void,
 ) {
   const [entries, setEntries] = useState<T[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(visible);
   const revision = useRef(0);
   const commitEntries = useCallback((next: SetStateAction<T[]>) => {
     revision.current += 1;

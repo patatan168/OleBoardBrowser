@@ -236,13 +236,32 @@ export function MediaSettingsPanel({ settings, onSave }: Props) {
         <View style={styles.switchRow}>
           <View style={styles.switchText}>
             <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>
-              携帯回線では取得しない
+              サムネイルを自動取得しない
             </Text>
             <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
-              画像・動画の枠だけを表示します。枠をタップすると、そのサムネイルだけ取得します。
+              Wi-Fiを含むすべての回線で、未取得の画像・動画は枠だけ表示します。枠をタップすると、そのサムネイルだけ取得します。
             </Text>
           </View>
           <Switch
+            accessibilityLabel="サムネイルを自動取得しない"
+            value={displaySettings.alwaysDeferThumbnails}
+            onValueChange={(alwaysDeferThumbnails) => updateSetting({ alwaysDeferThumbnails })}
+          />
+        </View>
+        <View style={[styles.switchRow, displaySettings.alwaysDeferThumbnails && styles.disabled]}>
+          <View style={styles.switchText}>
+            <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>
+              携帯回線では取得しない
+            </Text>
+            <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+              {displaySettings.alwaysDeferThumbnails
+                ? "「サムネイルを自動取得しない」がオンの間は変更できません。"
+                : "携帯回線では未取得の画像・動画を枠だけで表示します。枠をタップすると個別に取得できます。"}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="携帯回線では取得しない"
+            disabled={displaySettings.alwaysDeferThumbnails}
             value={displaySettings.deferThumbnailsOnCellular}
             onValueChange={(deferThumbnailsOnCellular) => updateSetting({ deferThumbnailsOnCellular })}
           />

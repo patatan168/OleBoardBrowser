@@ -134,3 +134,26 @@ test("h省略・HTTP・文末記号の補正後にも移動先を保持する", 
   assert.equal(result.boardDestination.threadUrl, "http://example.com/test/read.cgi/news/1234567890/");
   assert.equal(result.suffix, "。");
 });
+
+test("板一覧を使う場合も上位候補のない通常URLを同期パースせず、板とスレッドを判定する", () => {
+  let count = 0;
+  class CountedURL extends URL {
+    constructor(value) {
+      super(value);
+      count++;
+    }
+  }
+  const { classifyResponseLinkMarkerUrl: classify } = loadProjectModule(
+    new URL("./responseUrl.ts", import.meta.url),
+    {},
+    { URL: CountedURL },
+  );
+  const boards = new Set(["https://bbs.example.test/news/"]);
+  for (let i = 0; i < 100; i++) {
+    assert.equal(classify(`https://example.test/path/${i}`, boards, 1), null);
+    assert.equal(classify(`https://media.test/${i}.jpg`, boards, 4), null);
+  }
+  assert.equal(count, 0);
+  assert.equal(classify("http://bbs.example.test/news?x=1", boards, 4).kind, "board");
+  assert.equal(classify("https://other.test/test/read.cgi/news/123/", boards, 4).kind, "board");
+});

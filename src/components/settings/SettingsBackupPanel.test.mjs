@@ -17,6 +17,7 @@ function fixture({
   const exports = [];
   const { SettingsBackupPanel } = loadProjectModule(new URL("./SettingsBackupPanel.tsx", import.meta.url), {
     react: f.react,
+    "@react-native-async-storage/async-storage": {},
     "react/jsx-runtime": f.jsx,
     "react-native": {
       Pressable: "Pressable",
@@ -88,4 +89,19 @@ test("設定を閉じてから遅れて読み込みが終わってもファイ�
   await tick();
   assert.deepEqual(f.exports, []);
   assert.ok(f.button("バックアップを書き出す"));
+});
+
+test("書き出しで取得保留は保存し、端末固有の保存先は含めない", async () => {
+  const f = fixture();
+  f.props.mediaSettings = {
+    alwaysDeferThumbnails: true,
+    saveDirectoryUri: "content://local",
+    saveDirectoryName: "local",
+  };
+  f.button("バックアップを書き出す").props.onPress();
+  await tick();
+  const { mediaSettings } = f.exports[0];
+  assert.equal(mediaSettings.alwaysDeferThumbnails, true);
+  assert.ok(!("saveDirectoryUri" in mediaSettings));
+  assert.ok(!("saveDirectoryName" in mediaSettings));
 });

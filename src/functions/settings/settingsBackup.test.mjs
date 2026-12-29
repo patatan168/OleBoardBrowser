@@ -252,3 +252,25 @@ test("同じ板の投稿者情報が重複するバックアップは復元前�
   const boardUrl = "https://board.example/news";
   assert.throws(() => parse({ ...settings, postIdentities: [{ boardUrl }, { boardUrl: `${boardUrl}/` }] }), /不正/);
 });
+
+test("全回線のサムネイル取得保留は旧設定でオフ、携帯回線の選択と個別に保存される", () => {
+  assert.equal(parse(settings).mediaSettings.alwaysDeferThumbnails, false);
+  for (const deferThumbnailsOnCellular of [true, false]) {
+    for (const alwaysDeferThumbnails of [false, true]) {
+      const original = parse({ ...settings, mediaSettings: { alwaysDeferThumbnails, deferThumbnailsOnCellular } });
+      const { mediaSettings } = api.parseSettingsBackup(api.serializeSettingsBackup(original));
+      assert.equal(mediaSettings.alwaysDeferThumbnails, alwaysDeferThumbnails);
+      assert.equal(mediaSettings.deferThumbnailsOnCellular, deferThumbnailsOnCellular);
+    }
+  }
+});
+
+test("メディア設定の復元では端末固有の保存先を引き継がない", () => {
+  const { mediaSettings } = parse({
+    ...settings,
+    mediaSettings: { saveDirectoryUri: "content://local", saveDirectoryName: "local", alwaysDeferThumbnails: true },
+  });
+  assert.equal(mediaSettings.alwaysDeferThumbnails, true);
+  assert.ok(!("saveDirectoryName" in mediaSettings));
+  assert.ok(!("saveDirectoryUri" in mediaSettings));
+});

@@ -1,5 +1,11 @@
 {
   "js/ts.tsdk.path": "node_modules/typescript/lib",
+  "files.watcherExclude": {
+    "**/.expo/**": true,
+    "**/android/.gradle/**": true,
+    "**/android/.cxx/**": true,
+    "**/android/build/**": true
+  },
   "editor.codeActionsOnSave": {
     "source.fixAll.biome": "explicit",
     "source.organizeImports": "explicit",

@@ -37,6 +37,7 @@ import { NgRuleManager } from "@/components/ng/NgRuleManager";
 import { PostComposer } from "@/components/post/PostComposer";
 import { SourceManager } from "@/components/source/SourceManager";
 import { useAppThemeSettings } from "@/components/theme/AppThemeProvider";
+import { ArchiveManagerModal } from "@/components/thread/ArchiveManagerModal";
 import { BoardResponseSearchModal } from "@/components/thread/BoardResponseSearchModal";
 import { BoardWordMarkerProvider } from "@/components/thread/BoardWordMarkerProvider";
 import { NextThreadSearchModal } from "@/components/thread/NextThreadSearchModal";
@@ -146,7 +147,7 @@ export default function HomeScreen() {
     uploadHistoryVisible,
     setUploadHistoryVisible,
     archiveVisible,
-    setArchiveVisible,
+    setArchiveMode,
     boardResponseSearchVisible,
     setBoardResponseSearchVisible,
     boardScreenActionMenuVisible,
@@ -424,12 +425,14 @@ export default function HomeScreen() {
     layoutTestReturnThreadRef,
     setManagerInitialSection,
     setManagerVisible,
-    setArchiveVisible,
+    setArchiveMode,
     refreshThreadHistory,
     threads,
     board,
     query,
     searchVisible,
+    searchOrMode,
+    setSearchOrMode,
     setSearchVisible,
     boardResponseSearchBoard,
     setBoardResponseSearchVisible,
@@ -461,7 +464,7 @@ export default function HomeScreen() {
     hasHistory: threadActionHasHistory,
     setTarget: setThreadActionTarget,
     setThreadHistory,
-    setArchiveVisible,
+    setArchiveMode,
     dismissError,
     reportError,
   });
@@ -551,7 +554,7 @@ export default function HomeScreen() {
     memoPadVisible,
     setMemoPadVisible,
     archiveVisible,
-    setArchiveVisible,
+    setArchiveMode,
     boardResponseSearchVisible,
     setBoardResponseSearchVisible,
     boardScreenActionMenuVisible,
@@ -711,7 +714,6 @@ export default function HomeScreen() {
         dialogs={dialogs}
         uploadSettings={uploadSettings}
         mediaSettings={mediaSettings}
-        onOpenArchivedThread={openArchivedThread}
       />
       {renderThreadListActions(true)}
       {renderRuleManagers(true, thread.boardUrl, thread.layoutTest)}
@@ -863,7 +865,6 @@ export default function HomeScreen() {
           dialogs={dialogs}
           uploadSettings={uploadSettings}
           mediaSettings={mediaSettings}
-          onOpenArchivedThread={openArchivedThread}
         />
         {renderRuleManagers(thread === null, board?.url ?? null)}
         {renderThreadListActions(thread === null)}
@@ -922,6 +923,15 @@ export default function HomeScreen() {
         />
       ) : null}
       {threadOverlay}
+      {/* 閲覧中だけ索引を引き継ぎ、アーカイブを閉じたら解放する。 */}
+      {archiveVisible || thread?.archivedContent !== undefined ? (
+        <ArchiveManagerModal
+          visible={archiveVisible}
+          restoring={dialogs.archiveMode === "return"}
+          onClose={() => setArchiveMode(null)}
+          onOpenThread={openArchivedThread}
+        />
+      ) : null}
       <SourceManager
         visible={managerVisible && !tutorialBlockingSetup}
         initialSection={managerInitialSection}

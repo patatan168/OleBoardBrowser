@@ -40,10 +40,11 @@ export function useThreadScreenRuntime(props: ThreadScreenProps) {
     onResponseCountChange,
   } = props;
   const { isDark } = useAppTheme();
-  const deferMediaPreviews = useDeferMediaPreviewsOnCellular(
-    mediaSettings.deferThumbnailsOnCellular,
+  const deferOnCellular = useDeferMediaPreviewsOnCellular(
+    !mediaSettings.alwaysDeferThumbnails && mediaSettings.deferThumbnailsOnCellular,
     interactionSettings.developerMode && interactionSettings.simulateCellularNetwork,
   );
+  const deferMediaPreviews = mediaSettings.alwaysDeferThumbnails || deferOnCellular;
   const offline = offlineDatText !== undefined;
   const search = useThreadSearchState(props);
   const content = useThreadContentState(props, offline);

@@ -6,7 +6,6 @@ import { HamburgerMenu } from "@/components/navigation/HamburgerMenu";
 import { LicenseMenu } from "@/components/navigation/LicenseMenu";
 import { UserPolicyMenu } from "@/components/policy/UserPolicyMenu";
 import { UploadHistoryModal } from "@/components/post/UploadHistoryModal";
-import { ArchiveManagerModal } from "@/components/thread/ArchiveManagerModal";
 import type { useHomeDialogs } from "./useHomeDialogs";
 
 type HomeCommonDialogsProps = {
@@ -29,8 +28,6 @@ type HomeCommonDialogsProps = {
     | "setMemoPadVisible"
     | "uploadHistoryVisible"
     | "setUploadHistoryVisible"
-    | "archiveVisible"
-    | "setArchiveVisible"
     | "disclaimerMenuVisible"
     | "setDisclaimerMenuVisible"
     | "licenseMenuVisible"
@@ -40,7 +37,6 @@ type HomeCommonDialogsProps = {
   >;
   uploadSettings: ComponentProps<typeof UploadHistoryModal>["settings"];
   mediaSettings: ComponentProps<typeof UploadHistoryModal>["mediaSettings"];
-  onOpenArchivedThread: ComponentProps<typeof ArchiveManagerModal>["onOpenThread"];
 };
 
 /**
@@ -48,13 +44,7 @@ type HomeCommonDialogsProps = {
  * @param props 開閉状態、操作とダイアログへ渡す設定。
  * @remarks 前面にいる層だけダイアログを表示する。背面では各ダイアログの表示を閉じる。
  */
-export function HomeCommonDialogs({
-  active,
-  dialogs,
-  uploadSettings,
-  mediaSettings,
-  onOpenArchivedThread,
-}: HomeCommonDialogsProps) {
+export function HomeCommonDialogs({ active, dialogs, uploadSettings, mediaSettings }: HomeCommonDialogsProps) {
   const {
     menuVisible,
     setMenuVisible,
@@ -72,8 +62,6 @@ export function HomeCommonDialogs({
     setMemoPadVisible,
     uploadHistoryVisible,
     setUploadHistoryVisible,
-    archiveVisible,
-    setArchiveVisible,
     disclaimerMenuVisible,
     setDisclaimerMenuVisible,
     licenseMenuVisible,
@@ -103,11 +91,6 @@ export function HomeCommonDialogs({
         settings={uploadSettings}
         mediaSettings={mediaSettings}
         onClose={() => setUploadHistoryVisible(false)}
-      />
-      <ArchiveManagerModal
-        visible={active && archiveVisible}
-        onClose={() => setArchiveVisible(false)}
-        onOpenThread={onOpenArchivedThread}
       />
       <DisclaimerMenu visible={active && disclaimerMenuVisible} onClose={() => setDisclaimerMenuVisible(false)} />
       <LicenseMenu visible={active && licenseMenuVisible} onClose={() => setLicenseMenuVisible(false)} />

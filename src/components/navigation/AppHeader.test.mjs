@@ -4,13 +4,21 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 
 const jsx = (type, props) => ({ type, props });
-function renderHeader(width, height, calls, buttonHeight = 48) {
+function renderHeader(width, height, calls, buttonHeight = 48, onOpenCategories, options = {}) {
   const { AppHeader } = loadTypeScriptModule(new URL("./AppHeader.tsx", import.meta.url), {
     react: {
       useCallback: (fn) => fn,
       useLayoutEffect() {},
       useRef: (current) => ({ current }),
-      useState: (initial) => [initial, () => {}],
+      useState: (initial) =>
+        typeof initial === "object"
+          ? [
+              options.measurement ?? initial,
+              (update) => {
+                options.measurement = update(options.measurement ?? initial);
+              },
+            ]
+          : [initial, () => {}],
     },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@/components/common/DecorativeSvg": { DecorativeSvg: "DecorativeSvg" },
@@ -35,6 +43,8 @@ function renderHeader(width, height, calls, buttonHeight = 48) {
     onBack: () => calls.push("back"),
     onOpenMenu: () => calls.push("menu"),
     onToggleSearch: () => calls.push("search"),
+    onOpenCategories,
+    fitShortTitleWrap: options.fitShortTitleWrap,
     onOpenActions: () => calls.push("actions"),
   });
 }
@@ -68,5 +78,36 @@ test("横画面だけ上部ボタンの高さを変更し、大きい設定で�
     }
     assert.equal(flatten(portrait.props.style).height, 58);
     assert.equal(flatten(portrait.props.children[0].props.style).height, 44);
+  }
+});
+
+test("カテゴリ移動を指定したヘッダーだけ検索の左に操作を追加する", () => {
+  const calls = [];
+  const header = renderHeader(390, 844, calls, 48, () => calls.push("category"));
+  const buttons = header.props.children.flat(Infinity).filter((node) => node?.type === "Pressable");
+  const search = buttons.findIndex((node) => node.props.accessibilityLabel === "検索を開く");
+  assert.equal(buttons[search - 1].props.accessibilityLabel, "カテゴリへ移動");
+  buttons[search - 1].props.onPress();
+  assert.deepEqual(calls, ["category"]);
+});
+
+test("板一覧だけ末尾1〜2文字の折り返しを縮め、同じ2行でも3文字に増えたら戻す", () => {
+  for (const fitShortTitleWrap of [true, false]) {
+    const options = { fitShortTitleWrap };
+    const titleNodes = () =>
+      renderHeader(360, 800, [], 48, undefined, options)
+        .props.children.find(
+          (child) => child?.type === "View" && child.props.children?.flat().some((c) => c?.props?.onTextLayout),
+        )
+        .props.children.flat();
+    for (const tail of ["覧", "一覧", "板一覧"]) {
+      const [base, compact] = titleNodes();
+      base.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル" }, { text: tail }] } });
+      compact.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル" }] } });
+      const shown = titleNodes().at(-1);
+      const fit = fitShortTitleWrap && tail.length <= 2;
+      assert.equal(shown.props.numberOfLines, fit ? 1 : 3);
+      assert.equal(flatten(shown.props.style).fontSize, fit ? 14.4 : 18);
+    }
   }
 });

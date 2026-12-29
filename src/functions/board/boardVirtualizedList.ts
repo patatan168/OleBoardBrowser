@@ -6,6 +6,28 @@ import { canKeepVirtualizedWindow } from "../common/virtualizedWindow.ts";
 /** バーと本文操作を切り替える時、両側に確保する画面数。 */
 export const HOME_SCROLL_RESERVE_VIEWPORTS = 1.5;
 
+export type BoardListKeyIndex = {
+  keys: readonly string[];
+  indexByKey: ReadonlyMap<string, number>;
+};
+
+/** 行の内容だけが更新された時は、表示順と逆引き索引をそのまま使う。 */
+export function createBoardListKeyIndex(
+  items: readonly { key: string }[],
+  previous?: BoardListKeyIndex,
+): BoardListKeyIndex {
+  if (previous && previous.keys.length === items.length && items.every((item, i) => item.key === previous.keys[i])) {
+    return previous;
+  }
+  const keys: string[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const item of items) {
+    indexByKey.set(item.key, keys.length);
+    keys.push(item.key);
+  }
+  return { keys, indexByKey };
+}
+
 export type BoardVirtualizedLayout = {
   offsets: number[];
   heights: number[];
@@ -153,6 +175,29 @@ export function getBoardVirtualizedRange(
   return { start, end: Math.max(start + 1, end) };
 }
 
+/** 一覧本体や行高配列を保持せず、戻り先の先頭行と行内のずれだけを記録する。 */
+export type BoardListPosition = { key: string; withinRow: number };
+
+/** 表示領域の上端を含む行を、一覧の並べ替え後にも探せるキーで記録する。 */
+export function captureBoardListPosition(keys: readonly string[], layout: BoardVirtualizedLayout, offset: number) {
+  if (!keys.length || offset <= 0) return null;
+  const { start } = getBoardVirtualizedRange(layout, offset, 0, 0);
+  return { index: start, key: keys[start], withinRow: offset - layout.offsets[start] };
+}
+
+/** 行高や表示領域が変わった場合も、対象行とスクロール可能範囲の両方に収める。 */
+export function resolveBoardListPosition(
+  position: BoardListPosition,
+  layout: BoardVirtualizedLayout,
+  indexByKey: ReadonlyMap<string, number>,
+  viewportHeight: number,
+) {
+  const index = indexByKey.get(position.key);
+  if (index === undefined) return undefined;
+  const withinRow = Math.min(position.withinRow, Math.max(0, layout.heights[index] - 1));
+  return Math.min(Math.max(0, layout.totalHeight - viewportHeight), layout.offsets[index] + withinRow);
+}
+
 /** 一覧の差し替え前に見えていた行と行内の位置を、新しい配置へ対応付ける。 */
 export function getBoardListReplacementOffset(
   previous: { keys: readonly string[]; layout: BoardVirtualizedLayout },
@@ -161,14 +206,12 @@ export function getBoardListReplacementOffset(
   offset: number,
   viewportHeight: number,
 ) {
-  if (offset <= 0 || previous.keys.length === 0 || next.heights.length === 0) return 0;
+  const position = captureBoardListPosition(previous.keys, previous.layout, offset);
+  if (!position || next.heights.length === 0) return 0;
+  const restored = resolveBoardListPosition(position, next, nextIndexByKey, viewportHeight);
+  if (restored !== undefined) return restored;
   const maxOffset = Math.max(0, next.totalHeight - viewportHeight);
-  const { start } = getBoardVirtualizedRange(previous.layout, offset, viewportHeight, 0);
-  const nextIndex = nextIndexByKey.get(previous.keys[start]);
-  if (nextIndex !== undefined) {
-    const withinRow = Math.min(offset - previous.layout.offsets[start], Math.max(0, next.heights[nextIndex] - 1));
-    return Math.min(maxOffset, next.offsets[nextIndex] + withinRow);
-  }
+  const start = position.index;
   for (let distance = 1; distance < previous.keys.length; distance += 1) {
     const neighbor =
       nextIndexByKey.get(previous.keys[start + distance]) ?? nextIndexByKey.get(previous.keys[start - distance]);

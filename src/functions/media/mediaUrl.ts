@@ -35,6 +35,8 @@ export type MediaLink = {
   previewType: "image" | "video";
   openInApp: boolean;
   previewResolver?: "imgurAlbum";
+  /** 取得サイズと描画領域を決めるYouTube動画の形式。 */
+  youtubePoster?: "wide" | "shorts";
 };
 
 export type MediaLinkSummary = {
@@ -170,6 +172,7 @@ function classifyMediaUrlCore(
       if (typeOnly) return "video";
       return {
         url: cleanedUrl,
+        youtubePoster: /^\/+shorts\//u.test(url.pathname) ? "shorts" : "wide",
         previewUrl: `https://i.ytimg.com/vi/${encodeURIComponent(youtubeId)}/hqdefault.jpg`,
         type: "video",
         previewType: "image",

@@ -28,6 +28,8 @@ function fixture() {
     },
   });
   const source = {
+    ownPostIndexes: new Set(),
+    replyToOwnPostIndexes: new Set(),
     classifyLinks: true,
     displayedDat: [1, 2].map((index) => ({
       index,
@@ -107,4 +109,50 @@ test("追加分の途中結果を表示しても分類をやり直さず、絞�
   await Promise.resolve();
   requests[1].options.onPartial([]);
   assert.equal(render(subset).linkMarkers, result);
+});
+
+test("自分と返信はリンク設定から独立し、表示順とNGの開閉に追従する", () => {
+  const { render, source, requests } = fixture();
+  const patch = {
+    classifyLinks: false,
+    ownPostIndexes: new Set([1]),
+    replyToOwnPostIndexes: new Set([1, 2]),
+    displayedDat: [...source.displayedDat].reverse(),
+    ngMatchesByIndex: new Map([[2, { displayMode: "tap-to-reveal" }]]),
+  };
+  const read = (props) =>
+    Array.from(render(props).postMarkers, ({ kind, position, responseKey }) => [kind, position, responseKey]);
+  assert.deepEqual(read(patch), [["own", 1, "1:1"]]);
+  const revealed = { ...patch, revealedNgIndexes: new Set([2]) };
+  assert.deepEqual(read(revealed), [
+    ["reply", 0, "2:2"],
+    ["own", 1, "1:1"],
+  ]);
+  assert.deepEqual(read({ ...revealed, displayedDat: patch.displayedDat.slice(1) }), [["own", 0, "1:1"]]);
+  assert.equal(requests.length, 0);
+});
+
+test("自分と安価の片方だけが変わったら、もう一方の描画データを保持する", () => {
+  const { render } = fixture();
+  const initial = render();
+  assert.equal(initial.postMarkers, undefined);
+  const ownPostIndexes = new Set([1]);
+  const own = render({ ownPostIndexes });
+  assert.equal(own.referenceMarkers, initial.referenceMarkers);
+  const counts = render({ ownPostIndexes, responseReferenceCounts: new Map([[1, 7]]) });
+  assert.equal(counts.postMarkers, own.postMarkers);
+});
+
+test("URLなしの追記と補完では再分類せず、無効化後は古い結果を持ち越さない", async () => {
+  const { render, source, requests } = fixture();
+  render();
+  requests[0].resolve([marker]);
+  await Promise.resolve();
+  const appended = [...source.displayedDat, { index: 3, body: "追記", bodyHasUrlScheme: false }];
+  assert.equal(render({ displayedDat: appended }).linkMarkers[0].position, 0.5);
+  assert.equal(render({ displayedDat: source.displayedDat.map((item) => ({ ...item })) }).linkMarkers[0].position, 1);
+  assert.equal(requests.length, 1);
+  render({ classifyLinks: false });
+  assert.equal(render().linkMarkers, undefined);
+  assert.equal(requests.length, 2);
 });

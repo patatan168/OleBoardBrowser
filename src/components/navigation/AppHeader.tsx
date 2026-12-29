@@ -12,12 +12,15 @@ type Props = {
   renderTitleContent?: (width: number) => React.ReactNode;
   /** スレッドタイトルの下端に余裕を持たせるため、文字だけをわずかに小さくする。 */
   reduceTitleFontSize?: boolean;
+  /** 板一覧で末尾の1〜2文字だけが2行目に残るときは1行に収める。 */
+  fitShortTitleWrap?: boolean;
   /** 本文の再描画から独立したAndroidのレイヤーにヘッダーを保持する。 */
   cacheAndroidDrawing?: boolean;
   onOpenMenu: () => void;
   /** 操作練習中は、案内と関係のないメニューを無効にする。 */
   menuEnabled?: boolean;
   onToggleSearch: () => void;
+  onOpenCategories?: () => void;
   onOpenActions?: () => void;
   sortToggle?: { favoriteOrder: boolean; onChange: (favoriteOrder: boolean) => void };
   actionText?: string;
@@ -43,10 +46,24 @@ const TITLE_REVEAL_DURATION_MS = 60;
 const ACTIONS_BUTTON_HIT_SLOP = { left: 6, right: 6 } as const;
 
 type TitleSize = keyof typeof TITLE_SIZES;
-type TitleSizeMeasurement = { lineCount: number; fittingLineCount: number };
+type TitleSizeMeasurement = { lineCount: number; fittingLineCount: number; shortTail: boolean };
 type TitleMeasurement = { title: string } & Partial<Record<TitleSize, TitleSizeMeasurement>>;
 const TITLE_MEASUREMENT_SIZES = ["base", "compact"] as const;
 const ANDROID_TITLE_MEASUREMENT_SIZES = [...TITLE_MEASUREMENT_SIZES, "small"] as const;
+
+/** Webは行の文字列を通知しないため、末尾2文字を除いた範囲が1行目に収まるか測る。 */
+function hasShortWebTitleTail(event: object) {
+  if (!("target" in event)) return false;
+  const { target } = event;
+  if (!(target instanceof HTMLElement)) return false;
+  const node = target.firstChild;
+  if (!node?.nodeValue) return false;
+  const prefix = Array.from(node.nodeValue.trimEnd()).slice(0, -2).join("");
+  const range = document.createRange();
+  range.setStart(node, 0);
+  range.setEnd(node, prefix.length);
+  return range.getBoundingClientRect().height < TITLE_SIZES.base.lineHeight * 1.5;
+}
 
 /**
  * ハンバーガーメニューと検索操作を持つ共通ヘッダーを表示する。
@@ -57,10 +74,12 @@ export function AppHeader({
   title,
   renderTitleContent,
   reduceTitleFontSize = false,
+  fitShortTitleWrap = false,
   cacheAndroidDrawing = false,
   onOpenMenu,
   menuEnabled = true,
   onToggleSearch,
+  onOpenCategories,
   onOpenActions,
   sortToggle,
   actionText,
@@ -86,8 +105,10 @@ export function AppHeader({
   // Androidの固定行高では、フォールバックフォントの字形が行の下端からはみ出すことがある。
   const useNaturalTitleLineHeight = reduceTitleFontSize && Platform.OS === "android";
   const titleMeasurementReady = Boolean(base && compact && (!useNaturalTitleLineHeight || small));
-  const compactTitle = base !== undefined && base.lineCount > Math.min(2, base.fittingLineCount);
-  const smallTitle = compactTitle && compact !== undefined && compact.lineCount > compact.fittingLineCount;
+  const fitOneLine = fitShortTitleWrap && base?.lineCount === 2 && base.shortTail;
+  const compactTitle = fitOneLine || (base !== undefined && base.lineCount > Math.min(2, base.fittingLineCount));
+  const smallTitle =
+    compactTitle && compact !== undefined && compact.lineCount > (fitOneLine ? 1 : compact.fittingLineCount);
   const titleSize = smallTitle ? "small" : compactTitle ? "compact" : "base";
   const titleLineLimit =
     useNaturalTitleLineHeight && smallTitle ? Math.max(1, small?.fittingLineCount ?? 0) : MAX_TITLE_LINES;
@@ -109,13 +130,18 @@ export function AppHeader({
 
   /** サイズごとの行数と、ヘッダーに収まる行数を記録する。 */
   const handleTitleMeasurement = useCallback(
-    (size: TitleSize, lineCount: number, fittingLineCount: number) => {
+    (size: TitleSize, lineCount: number, fittingLineCount: number, shortTail = false) => {
       if (lineCount === 0) return;
       setTitleMeasurement((current) => {
         const next = current.title === title ? current : { title };
         const previous = next[size];
-        if (previous?.lineCount === lineCount && previous.fittingLineCount === fittingLineCount) return next;
-        return { ...next, [size]: { lineCount, fittingLineCount } };
+        if (
+          previous?.lineCount === lineCount &&
+          previous.fittingLineCount === fittingLineCount &&
+          previous.shortTail === shortTail
+        )
+          return next;
+        return { ...next, [size]: { lineCount, fittingLineCount, shortTail } };
       });
     },
     [title],
@@ -232,12 +258,15 @@ export function AppHeader({
             key={Platform.OS === "web" ? `${size}:${title}` : size}
             onLayout={
               Platform.OS === "web"
-                ? (event) =>
+                ? (event) => {
+                    const count = Math.round(event.nativeEvent.layout.height / TITLE_SIZES[size].lineHeight);
                     handleTitleMeasurement(
                       size,
-                      Math.round(event.nativeEvent.layout.height / TITLE_SIZES[size].lineHeight),
+                      count,
                       MAX_TITLE_LINES,
-                    )
+                      fitShortTitleWrap && size === "base" && count === 2 && hasShortWebTitleTail(event.nativeEvent),
+                    );
+                  }
                 : undefined
             }
             onTextLayout={
@@ -250,7 +279,13 @@ export function AppHeader({
                           .slice(0, MAX_TITLE_LINES)
                           .filter((line) => line.y + line.height <= headerHeight - ANDROID_TITLE_HEIGHT_RESERVE).length
                       : MAX_TITLE_LINES;
-                    handleTitleMeasurement(size, lines.length, fittingLineCount);
+                    const tail = fitShortTitleWrap && size === "base" && lines.length === 2 ? lines[1].text.trim() : "";
+                    handleTitleMeasurement(
+                      size,
+                      lines.length,
+                      fittingLineCount,
+                      tail.length > 0 && Array.from(tail).length <= 2,
+                    );
                   }
             }
             pointerEvents="none"
@@ -271,7 +306,8 @@ export function AppHeader({
           <Animated.Text
             ellipsizeMode="tail"
             maxFontSizeMultiplier={1.2}
-            numberOfLines={titleLineLimit}
+            numberOfLines={fitOneLine ? 1 : titleLineLimit}
+            adjustsFontSizeToFit={fitOneLine || undefined}
             style={[
               styles.title,
               sortToggle && styles.fitTitleText,
@@ -332,6 +368,22 @@ export function AppHeader({
             })}
           </View>
         </View>
+      ) : null}
+      {onOpenCategories ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="カテゴリへ移動"
+          onPress={onOpenCategories}
+          style={({ pressed }) => [
+            styles.categoryButton,
+            landscapeButtonStyle,
+            pressed && { backgroundColor: withColorOpacity(palette.link, 0.12) },
+          ]}
+        >
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={[styles.categoryText, { color: palette.link }]}>
+            カテゴリ
+          </Text>
+        </Pressable>
       ) : null}
       {searchEnabled ? (
         <Pressable
@@ -462,6 +514,8 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   titleDark: { color: "#f1f5f9" },
+  categoryButton: { height: 44, justifyContent: "center", paddingHorizontal: 4, borderRadius: 8 },
+  categoryText: { fontSize: 14, fontWeight: "700" },
   searchButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 8 },
   linkDark: { color: "#60a5fa" },
   activeSearch: { backgroundColor: "#dbeafe" },

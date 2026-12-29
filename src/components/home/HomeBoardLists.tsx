@@ -13,7 +13,11 @@ import {
 } from "react-native";
 import { renderSearchHighlightedText } from "@/components/common/SearchHighlightedText";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
-import { HomeVirtualizedList } from "@/components/home/BoardVirtualizedList";
+import {
+  type BoardListNavigation,
+  type HomeListPosition,
+  HomeVirtualizedList,
+} from "@/components/home/BoardVirtualizedList";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
 import type { NativeHomePreviewRow } from "@/components/thread/nativeTextPreview";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
@@ -60,6 +64,7 @@ type Props = {
   boardListView: "source" | "favorites";
   favoriteBoards: readonly Board[];
   filteredBoardItems: readonly BoardListItem[];
+  categoryNavigationRef?: React.RefObject<BoardListNavigation | null>;
   filteredFavoriteBoards: readonly Board[];
   filteredThreads: readonly Thread[];
   interactionSettings: InteractionSettings;
@@ -106,6 +111,7 @@ export const HomeBoardLists = memo(function HomeBoardLists({
   boardListView,
   favoriteBoards,
   filteredBoardItems,
+  categoryNavigationRef,
   filteredFavoriteBoards,
   filteredThreads,
   interactionSettings,
@@ -197,9 +203,9 @@ export const HomeBoardLists = memo(function HomeBoardLists({
     [favoriteBoards],
   );
   const boardPreview = useCallback(
-    (item: BoardListItem | { board: Board }): NativeHomePreviewRow => {
+    (item: BoardListItem | { board: Board; key: string }): NativeHomePreviewRow => {
       if (!("board" in item)) return ["category", item.name, "", "", "", false, false, false];
-      const key = getFavoriteBoardKey(item.board.url);
+      const key = "boardKey" in item ? item.boardKey : item.key;
       return ["board", item.board.name, "", "", "", visitedBoardKeys.has(key), false, favoriteBoardKeys.has(key)];
     },
     [visitedBoardKeys, favoriteBoardKeys],
@@ -220,8 +226,9 @@ export const HomeBoardLists = memo(function HomeBoardLists({
     },
     [threadHistoryByUrl, threadMomentumNow, backgroundDatTargetThreadUrls],
   );
+  const boardPositionRef = useRef<HomeListPosition | null>(null);
   const boardListResetKey = `${boardListView}:${activeSource?.id ?? "none"}`;
-  const listSearchIdentity = JSON.stringify([query, searchOrMode]);
+  const listSearchIdentity = JSON.stringify([query, query ? searchOrMode : false]);
   const refreshColors = [customColorsEnabled ? palette.link : isDark ? "#93c5fd" : "#2563eb"];
   const refreshBackgroundColor = applySurfaceTheme ? palette.surface : isDark ? "#171c26" : "#ffffff";
   const refreshTintColor = customColorsEnabled ? palette.link : isDark ? "#93c5fd" : "#2563eb";
@@ -249,17 +256,19 @@ export const HomeBoardLists = memo(function HomeBoardLists({
       {!board && boardListView === "favorites" && (
         <HomeVirtualizedList
           key={boardListResetKey}
+          returnPositionRef={boardPositionRef}
+          preservePositionKey={`${boardListResetKey}:${listSearchIdentity}`}
           scrollToStartKey={listSearchIdentity}
           items={favoriteBoardItems}
           getPreviewRow={applySurfaceTheme || query ? undefined : boardPreview}
           scrollbarSettings={interactionSettings}
           estimateItemHeight={estimateFavoriteBoardHeight}
-          renderItem={({ board: item }, cell) => (
+          renderItem={({ board: item, key }, cell) => (
             <BoardRow
               key={cell.key}
               board={item}
               favorite
-              visited={visitedBoardKeys.has(getFavoriteBoardKey(item.url))}
+              visited={visitedBoardKeys.has(key)}
               onPress={() => onOpenBoard(item)}
               onLongPress={() => onOpenBoardAction(item)}
               longPressDelay={interactionSettings.threadActionLongPressDelay}
@@ -286,8 +295,11 @@ export const HomeBoardLists = memo(function HomeBoardLists({
       {!board && boardListView === "source" && activeSource && (
         <HomeVirtualizedList
           key={boardListResetKey}
+          returnPositionRef={boardPositionRef}
+          preservePositionKey={`${boardListResetKey}:${listSearchIdentity}`}
           scrollToStartKey={listSearchIdentity}
           items={filteredBoardItems}
+          navigationRef={categoryNavigationRef}
           getPreviewRow={applySurfaceTheme || query ? undefined : boardPreview}
           scrollbarSettings={interactionSettings}
           refreshing={refreshing}
@@ -317,8 +329,8 @@ export const HomeBoardLists = memo(function HomeBoardLists({
               <BoardRow
                 key={cell.key}
                 board={item.board}
-                favorite={favoriteBoardKeys.has(getFavoriteBoardKey(item.board.url))}
-                visited={visitedBoardKeys.has(getFavoriteBoardKey(item.board.url))}
+                favorite={favoriteBoardKeys.has(item.boardKey)}
+                visited={visitedBoardKeys.has(item.boardKey)}
                 onPress={() => onOpenBoard(item.board)}
                 onLongPress={() => onOpenBoardAction(item.board)}
                 longPressDelay={interactionSettings.threadActionLongPressDelay}
@@ -802,6 +814,8 @@ export const homeStyles = StyleSheet.create({
   searchRow: { flexDirection: "row", alignItems: "center", marginHorizontal: 12, marginBottom: 12, gap: 8 },
   searchDark: { color: "#f1f5f9", backgroundColor: "#202631" },
   category: {
+    lineHeight: 18,
+    includeFontPadding: false,
     paddingHorizontal: 16,
     paddingVertical: 8,
     color: "#475569",

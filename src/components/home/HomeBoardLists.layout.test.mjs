@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
-import { createBoardListItems, filterBoardListItems } from "../../functions/board/boardListItems.ts";
+import {
+  createBoardListItems,
+  filterBoardListItems,
+  getBoardCategoryLinks,
+  hasMultipleBoardCategories,
+} from "../../functions/board/boardListItems.ts";
 import * as layoutModule from "../../functions/board/boardVirtualizedList.ts";
 
 const { homeStyles: styles } = loadTypeScriptModule(new URL("./HomeBoardLists.tsx", import.meta.url), {
@@ -44,6 +49,7 @@ test("同名カテゴリや同じURLがあっても絞り込み前後でキー�
     ["category:カテゴリ:1", "board:カテゴリ:1:https://example.test/board:1"],
   );
   assert.equal(filtered[1], items[2]);
+  assert.equal(filtered[1].boardKey, url);
   assert.equal(
     filterBoardListItems(items, () => true),
     items,
@@ -106,4 +112,40 @@ test("Androidの小数密度でタイトルと補足の行高を物理pxに切�
     assert.equal(layoutModule.estimateThreadListRowHeight(title, 346, separator, density), pixels / density);
     assert.equal(layoutModule.estimateThreadListRowHeight(title, 346, 0.5, 2), 41.5 + lines * 20);
   }
+});
+
+test("カテゴリ移動は直接登録や単一カテゴリで非表示、同名見出しや検索後は表示分だけを数える", () => {
+  const a = { name: "板A", url: "https://example.test/a/" };
+  const b = { name: "板B", url: "https://example.test/b/" };
+  for (const single of [
+    { name: "直接登録", boards: [a] },
+    { name: "単一", boards: [a, b] },
+  ]) {
+    assert.equal(hasMultipleBoardCategories(createBoardListItems([single])), false);
+    assert.deepEqual(getBoardCategoryLinks(createBoardListItems([single])), []);
+  }
+  const items = createBoardListItems([
+    { name: "同名", boards: [a, b] },
+    { name: "同名", boards: [b] },
+  ]);
+  assert.equal(hasMultipleBoardCategories(items), true);
+  const links = getBoardCategoryLinks(items);
+  assert.deepEqual(
+    links.map(({ index, count }) => [index, count]),
+    [
+      [0, 2],
+      [3, 1],
+    ],
+  );
+  assert.notEqual(links[0].key, links[1].key);
+  const filtered = filterBoardListItems(items, (name) => name === b.name);
+  assert.deepEqual(
+    getBoardCategoryLinks(filtered).map(({ key, index, count }) => [key, index, count]),
+    [
+      [links[0].key, 0, 1],
+      [links[1].key, 2, 1],
+    ],
+  );
+  assert.deepEqual(getBoardCategoryLinks(filterBoardListItems(items, (name) => name === a.name)), []);
+  assert.equal(styles.category.lineHeight + 2 * styles.category.paddingVertical, 34);
 });

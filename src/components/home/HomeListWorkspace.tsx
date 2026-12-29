@@ -1,6 +1,6 @@
 /** ホームの板・スレッド一覧と履歴の表示領域を構成する。 */
-import type { ComponentProps, ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, TextInput, View } from "react-native";
+import { type ComponentProps, type ReactNode, type RefObject, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
 import { SearchOrModeToggle } from "@/components/common/SearchOrMode";
@@ -11,7 +11,14 @@ import { BoardSourceSwitcher } from "@/components/source/BoardSourceSwitcher";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { ThreadHistoryPanel } from "@/components/thread/ThreadHistoryPanel";
 import { INPUT_PLACEHOLDER_COLOR } from "@/constants/theme";
+import {
+  type BoardListItem,
+  getBoardCategoryLinks,
+  hasMultipleBoardCategories,
+} from "@/functions/board/boardListItems";
 import { withColorOpacity } from "@/functions/settings/themeSettings";
+import { BoardCategoryMenu } from "./BoardCategoryMenu";
+import type { BoardListNavigation } from "./BoardVirtualizedList";
 import { HomeBoardLists, homeStyles as styles } from "./HomeBoardLists";
 
 type Props = {
@@ -36,6 +43,50 @@ type Props = {
   children: ReactNode;
 };
 
+/** メニュー開閉の再描画をヘッダー内に限定する。 */
+function ListHeader({
+  header,
+  fitShortTitleWrap,
+  items,
+  navigation,
+}: {
+  header: Props["header"];
+  fitShortTitleWrap: boolean;
+  items?: readonly BoardListItem[];
+  navigation: RefObject<BoardListNavigation | null>;
+}) {
+  const [firstIndex, setFirstIndex] = useState<number | null>(null);
+  const canJump = useMemo(() => items && hasMultipleBoardCategories(items), [items]);
+  const categories = useMemo(
+    () => (firstIndex !== null && items ? getBoardCategoryLinks(items) : []),
+    [items, firstIndex],
+  );
+  const openCategories = () => {
+    Keyboard.dismiss();
+    setFirstIndex(navigation.current?.firstVisibleIndex() ?? 0);
+  };
+  return (
+    <>
+      <AppHeader
+        {...header}
+        fitShortTitleWrap={fitShortTitleWrap}
+        onOpenCategories={canJump ? openCategories : undefined}
+      />
+      {firstIndex !== null && categories.length > 1 ? (
+        <BoardCategoryMenu
+          categories={categories}
+          currentKey={categories.findLast((category) => category.index <= firstIndex)?.key ?? categories[0].key}
+          onClose={() => setFirstIndex(null)}
+          onSelect={(key) => {
+            setFirstIndex(null);
+            navigation.current?.jumpTo(key);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /** 一覧をマウントしたまま前後の表示層を切り替え、各一覧のスクロール位置を保持する。 */
 export function HomeListWorkspace({
   threadOpen,
@@ -53,6 +104,15 @@ export function HomeListWorkspace({
 }: Props) {
   const { backgroundImageVisible, customColorsEnabled, isDark, palette } = useAppTheme();
   const applySurfaceTheme = customColorsEnabled || backgroundImageVisible;
+  const categoryNavigationRef = useRef<BoardListNavigation | null>(null);
+  const canJump =
+    !threadOpen &&
+    !isHistoryListView &&
+    !loading &&
+    !boardLists.board &&
+    boardLists.boardListView === "source" &&
+    boardLists.activeSource &&
+    showList;
 
   return (
     <View
@@ -62,7 +122,12 @@ export function HomeListWorkspace({
       style={[workspaceStyles.retainedListLayer, !showList && workspaceStyles.hiddenRetainedListLayer]}
     >
       <OuterThemedSafeAreaView allowBackgroundImage style={[styles.container, isDark && styles.containerDark]}>
-        <AppHeader {...header} />
+        <ListHeader
+          header={header}
+          fitShortTitleWrap={!isHistoryListView && !boardLists.board}
+          items={canJump ? boardLists.filteredBoardItems : undefined}
+          navigation={categoryNavigationRef}
+        />
         {!isHistoryListView ? <BoardSourceSwitcher {...sourceSwitcher} /> : null}
         {search.visible && (
           <View style={styles.searchRow}>
@@ -100,7 +165,7 @@ export function HomeListWorkspace({
                 style={[workspaceStyles.boardListModeLayer, isHistoryListView && workspaceStyles.hiddenListModeLayer]}
               >
                 <IgnoreHistorySwipeContext.Provider value={listHistorySwipe.ignoreTouch}>
-                  <HomeBoardLists {...boardLists} />
+                  <HomeBoardLists {...boardLists} categoryNavigationRef={categoryNavigationRef} />
                 </IgnoreHistorySwipeContext.Provider>
               </View>
               <View

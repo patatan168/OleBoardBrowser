@@ -1,5 +1,5 @@
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from "expo-network";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppState, Platform } from "react-native";
 import {
   reduceMediaPreviewDeferState,
@@ -15,79 +15,80 @@ import {
  * @returns 現在プレビュー取得を保留すべき場合はtrue。
  */
 export function useDeferMediaPreviewsOnCellular(enabled: boolean, simulateCellularNetwork = false) {
-  const appStateRef = useRef(AppState.currentState);
-  const foregroundRefreshRevisionRef = useRef(0);
-  const foregroundRefreshPendingRef = useRef(false);
   const [deferState, setDeferState] = useState(() => ({
     deferred: shouldDeferMediaPreviewsOnCellular(enabled, Platform.OS, undefined),
     enabled,
   }));
 
   useEffect(() => {
-    let mounted = true;
-
-    /** 同じ取得保留状態の回線通知では、レス一覧を再描画しない。 */
-    const applyNetworkState = (networkState: NetworkState) => {
-      setDeferState((current) => reduceMediaPreviewDeferState(current, enabled, Platform.OS, networkState.type));
+    const simulatedType = resolveMediaPreviewNetworkType(undefined, simulateCellularNetwork);
+    const apply = (type?: string) => {
+      setDeferState((current) => reduceMediaPreviewDeferState(current, enabled, Platform.OS, type));
     };
-
-    if (simulateCellularNetwork) {
-      setDeferState((current) =>
-        reduceMediaPreviewDeferState(current, enabled, Platform.OS, resolveMediaPreviewNetworkType(undefined, true)),
-      );
-      return () => {
-        mounted = false;
-        foregroundRefreshRevisionRef.current += 1;
-      };
+    if (!enabled || simulateCellularNetwork) {
+      apply(simulatedType);
+      return;
     }
 
-    /** 現在の回線を取得し、より新しい復帰処理が始まっていなければ反映する。 */
-    const refreshNetworkState = (refreshRevision: number) => {
-      void getNetworkStateAsync()
-        .then((networkState) => {
-          if (!mounted || foregroundRefreshRevisionRef.current !== refreshRevision) return;
-          foregroundRefreshPendingRef.current = false;
-          applyNetworkState(networkState);
-        })
-        .catch(() => {
-          if (!mounted || foregroundRefreshRevisionRef.current !== refreshRevision) return;
-          foregroundRefreshPendingRef.current = false;
-        });
+    const web = Platform.OS === "web";
+    let active = false;
+    let disposed = false;
+    type Check = { notification?: NetworkState };
+    let pending: Check | undefined;
+
+    /** 復帰中の通知と照会結果が食い違う場合だけ一度再確認し、再度の不一致では保留する。 */
+    const refresh = async (retry = true) => {
+      const check: Check = {};
+      pending = check;
+      let state: NetworkState;
+      try {
+        state = await getNetworkStateAsync();
+      } catch {
+        state = {};
+      }
+      if (pending !== check) return;
+      pending = undefined;
+      if (
+        check.notification &&
+        shouldDeferMediaPreviewsOnCellular(true, Platform.OS, state.type) !==
+          shouldDeferMediaPreviewsOnCellular(true, Platform.OS, check.notification.type)
+      ) {
+        if (retry) void refresh(false);
+        return;
+      }
+      apply(state.type);
     };
 
-    const networkSubscription = addNetworkStateListener((networkState) => {
-      if (Platform.OS !== "web" && (appStateRef.current !== "active" || foregroundRefreshPendingRef.current)) return;
-      applyNetworkState(networkState);
-    });
-
-    if (Platform.OS === "web") {
-      foregroundRefreshRevisionRef.current += 1;
-      refreshNetworkState(foregroundRefreshRevisionRef.current);
-      return () => {
-        mounted = false;
-        foregroundRefreshRevisionRef.current += 1;
-        networkSubscription.remove();
-      };
-    }
-
-    /** 復帰ごとに古い回線判定を破棄し、現在の回線種別を明示的に再取得する。 */
     const handleAppStateChange = (appState: typeof AppState.currentState) => {
-      appStateRef.current = appState;
-      foregroundRefreshRevisionRef.current += 1;
-      const refreshRevision = foregroundRefreshRevisionRef.current;
-      foregroundRefreshPendingRef.current = true;
-      applyNetworkState({});
-      if (appState !== "active") return;
-      refreshNetworkState(refreshRevision);
+      const nextActive = appState === "active";
+      if (disposed || nextActive === active) return;
+      active = nextActive;
+      if (active) void refresh();
+      else {
+        pending = undefined;
+        apply();
+      }
     };
 
-    const subscription = AppState.addEventListener("change", handleAppStateChange);
-    handleAppStateChange(AppState.currentState);
+    const networkSubscription = addNetworkStateListener((state) => {
+      if (!active) return;
+      if (pending && !web) {
+        pending.notification = state;
+        return;
+      }
+      // Webでは初回問い合わせより後に届いた通知を優先する。
+      pending = undefined;
+      apply(state.type);
+    });
+    const subscription = web ? undefined : AppState.addEventListener("change", handleAppStateChange);
+    apply();
+    handleAppStateChange(web ? "active" : AppState.currentState);
     return () => {
-      mounted = false;
-      foregroundRefreshRevisionRef.current += 1;
+      active = false;
+      disposed = true;
+      pending = undefined;
       networkSubscription.remove();
-      subscription.remove();
+      subscription?.remove();
     };
   }, [enabled, simulateCellularNetwork]);
 

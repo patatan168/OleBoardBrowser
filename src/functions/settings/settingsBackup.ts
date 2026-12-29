@@ -7,7 +7,11 @@ import { getBoardUrlKey } from "@/functions/board/boardDisplay";
 import type { Board } from "@/functions/board/fetchBoards";
 import { parseExternalHttpUrl } from "@/functions/common/externalUrlPolicy";
 import { exportJsonFile, importJsonFile } from "@/functions/common/jsonFileTransfer";
-import { type MediaDisplaySettings, normalizeMediaDisplaySettings } from "@/functions/media/mediaSettings";
+import {
+  createPortableMediaSettings,
+  normalizeMediaDisplaySettings,
+  type PortableMediaSettings,
+} from "@/functions/media/mediaSettings";
 import { normalizeResponseMemos, type ResponseMemoEntry } from "@/functions/memo/responseMemo";
 import { type NgRule, normalizeNgRules } from "@/functions/ng/ngRules";
 import {
@@ -39,8 +43,6 @@ const BACKUP_VERSION = 3;
 const BACKUP_FILE_NAME = "ole-board-browser-settings.json";
 const MAX_SOURCES = 100;
 const MAX_FAVORITE_BOARDS = 2_000;
-
-type PortableMediaSettings = Omit<MediaDisplaySettings, "saveDirectoryUri" | "saveDirectoryName">;
 
 export type PortableUploadSettings = {
   service: UploadServiceSelection;
@@ -225,16 +227,7 @@ export function parseSettingsBackup(contents: string): SettingsBackupSnapshot {
     favoriteBoards: parseFavoriteBoards(settings.favoriteBoards),
     favoriteBoardsAsTop: settings.favoriteBoardsAsTop,
     themeSettings: createPortableThemeSettings(normalizeThemeSettings(settings.themeSettings)),
-    mediaSettings: {
-      thumbnailSize: normalizedMedia.thumbnailSize,
-      deferThumbnailsOnCellular: normalizedMedia.deferThumbnailsOnCellular,
-      imageDownloadSizeLimitEnabled: normalizedMedia.imageDownloadSizeLimitEnabled,
-      imageDownloadSizeLimitMb: normalizedMedia.imageDownloadSizeLimitMb,
-      allowUnknownImageSize: normalizedMedia.allowUnknownImageSize,
-      saveMediaImmediately: normalizedMedia.saveMediaImmediately,
-      mosaicEnabled: normalizedMedia.mosaicEnabled,
-      negativeThreshold: normalizedMedia.negativeThreshold,
-    },
+    mediaSettings: createPortableMediaSettings(normalizedMedia),
     interactionSettings: normalizeInteractionSettings(settings.interactionSettings),
     uploadSettings: parseUploadSettings(settings.uploadSettings),
     ngRules,

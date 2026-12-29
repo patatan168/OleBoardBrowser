@@ -26,6 +26,7 @@ import {
 
 type Props = {
   visible: boolean;
+  restoring: boolean;
   onClose: () => void;
   onOpenThread: (content: ThreadArchiveContent) => void;
 };
@@ -43,16 +44,13 @@ function archiveLoadError(reason: unknown) {
 }
 
 /** DATのインポート、オフライン閲覧、名前変更、出力、削除をまとめて管理する。 */
-export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
+export function ArchiveManagerModal({ visible, restoring, onClose, onOpenThread }: Props) {
   const { isDark } = useAppTheme();
-  const popupLayout = usePopupLayout();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string> | null>(null);
   const [renamingEntry, setRenamingEntry] = useState<ThreadArchiveEntry | null>(null);
-  const [renameTitle, setRenameTitle] = useState("");
 
   const scope = useHistoryOperationScope(visible);
   const showLoadError = useCallback((message: string) => setError(message), []);
@@ -69,9 +67,10 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
     setError(null);
     setNotice(null);
     setRenamingEntry(null);
-    setSelectionMode(false);
-    setSelectedIds(new Set());
+    setSelectedIds(null);
   }, [visible]);
+
+  if (!visible) return null;
 
   /** 同時操作を抑え、画面を閉じた後の通知や画面遷移を無効にする。 */
   async function runArchiveAction(
@@ -95,9 +94,9 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
 
   /** ファイル選択を開き、保存が確定したDATを一覧へ追加する。 */
   const handleImport = () =>
-    runArchiveAction("import", "DATをインポートできませんでした", async () => {
+    runArchiveAction("import", "DATをインポートできませんでした", async (isCurrent) => {
       const entry = await importThreadArchive();
-      if (entry) commitEntries((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
+      if (entry && isCurrent()) commitEntries((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
     });
 
   /** 本文の読込が終わった時点で、開いたままのアーカイブ画面から閲覧へ進む。 */
@@ -114,22 +113,29 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
     });
 
   /** 一覧全件または利用者が選択した複数アーカイブを同じ保存操作で書き出す。 */
-  const handleBatchExport = (targets: readonly ThreadArchiveEntry[], kind: "all" | "selected") =>
-    runArchiveAction(`export:${kind}`, "DATを一括で書き出せませんでした", async (isCurrent) => {
-      setNotice(null);
-      const result = await exportThreadArchives(targets);
-      if (isCurrent() && result === "downloaded") {
-        setNotice(`${targets.length}件のDATを書き出しました`);
-        if (kind === "selected") {
-          setSelectionMode(false);
-          setSelectedIds(new Set());
+  const handleBatchExport = () =>
+    runArchiveAction(
+      selectedIds ? "export:selected" : "export:all",
+      "DATを一括で書き出せませんでした",
+      async (isCurrent) => {
+        const targets = selectedIds ? entries.filter((entry) => selectedIds.has(entry.id)) : entries;
+        if (!targets.length) {
+          setSelectedIds(null);
+          return;
         }
-      }
-    });
+        setNotice(null);
+        const result = await exportThreadArchives(targets);
+        if (isCurrent() && result === "downloaded") {
+          setNotice(`${targets.length}件のDATを書き出しました`);
+          setSelectedIds(null);
+        }
+      },
+    );
 
   /** 選択出力の対象へアーカイブを追加または除外する。 */
   const toggleSelection = (id: string) => {
     setSelectedIds((current) => {
+      if (!current) return current;
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -137,10 +143,8 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
     });
   };
 
-  const selectedEntries = entries.filter((entry) => selectedIds.has(entry.id));
-
   /** 入力中の表示名を保存して一覧へ反映する。 */
-  const handleRename = async () => {
+  const handleRename = async (renameTitle: string) => {
     if (!renamingEntry) return;
     const title = renameTitle.trim();
     if (!title) {
@@ -148,8 +152,10 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
       return;
     }
     await runArchiveAction(`rename:${renamingEntry.id}`, "表示名を変更できませんでした", async (isCurrent) => {
-      commitEntries(await renameArchiveEntry(renamingEntry.id, title));
-      if (isCurrent()) setRenamingEntry(null);
+      const next = await renameArchiveEntry(renamingEntry.id, title);
+      if (!isCurrent()) return;
+      commitEntries(next);
+      setRenamingEntry(null);
     });
   };
 
@@ -160,7 +166,9 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
         "アーカイブを削除",
         `「${entry.title}」を端末から削除しますか？ 元に戻せません。`,
       );
-      if (confirmed && isCurrent()) commitEntries(await deleteArchiveEntry(entry.id));
+      if (!confirmed || !isCurrent()) return;
+      const next = await deleteArchiveEntry(entry.id);
+      if (isCurrent()) commitEntries(next);
     });
 
   /** 閉じる操作を受け取った時点で、読込完了や確認結果からの後続操作を取り消す。 */
@@ -170,7 +178,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={closeArchive}>
+    <Modal visible={visible} animationType={restoring ? "none" : "slide"} onRequestClose={closeArchive}>
       <OuterThemedSafeAreaView style={[styles.screen, isDark && styles.screenDark]}>
         <View style={[styles.header, isDark && styles.borderDark]}>
           <Pressable
@@ -201,28 +209,22 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
             端末内へ保存し、通信なしで本文を読めます
           </Text>
           {entries.length > 0 ? (
-            selectionMode ? (
+            selectedIds ? (
               <View style={[styles.selectionToolbar, isDark && styles.selectionToolbarDark]}>
                 <Text style={[styles.selectionCount, isDark && styles.textDark]}>{selectedIds.size}件選択</Text>
                 <Pressable
                   accessibilityRole="button"
                   disabled={busyId !== null}
-                  onPress={() => {
-                    setSelectionMode(false);
-                    setSelectedIds(new Set());
-                  }}
+                  onPress={() => setSelectedIds(null)}
                   style={styles.selectionAction}
                 >
                   <Text style={[styles.actionText, isDark && styles.actionTextDark]}>キャンセル</Text>
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={busyId !== null || selectedEntries.length === 0}
-                  onPress={() => void handleBatchExport(selectedEntries, "selected")}
-                  style={[
-                    styles.selectedExportButton,
-                    (busyId !== null || selectedEntries.length === 0) && styles.disabled,
-                  ]}
+                  disabled={busyId !== null || selectedIds.size === 0}
+                  onPress={() => void handleBatchExport()}
+                  style={[styles.selectedExportButton, (busyId !== null || selectedIds.size === 0) && styles.disabled]}
                 >
                   {busyId === "export:selected" ? <ActivityIndicator color="#fff" size="small" /> : null}
                   <Text style={styles.selectedExportText}>選択分を出力</Text>
@@ -233,7 +235,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
                 <Pressable
                   accessibilityRole="button"
                   disabled={busyId !== null}
-                  onPress={() => void handleBatchExport(entries, "all")}
+                  onPress={() => void handleBatchExport()}
                   style={[styles.exportButton, busyId !== null && styles.disabled]}
                 >
                   {busyId === "export:all" ? <ActivityIndicator size="small" /> : null}
@@ -241,9 +243,8 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={busyId !== null}
+                  disabled={busyId !== null || loading}
                   onPress={() => {
-                    setSelectionMode(true);
                     setSelectedIds(new Set());
                     setNotice(null);
                   }}
@@ -256,7 +257,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
           ) : null}
           {notice ? <Text style={[styles.notice, isDark && styles.noticeDark]}>{notice}</Text> : null}
         </View>
-        {loading ? <ActivityIndicator style={styles.loading} size="large" /> : null}
+        {loading && entries.length === 0 ? <ActivityIndicator style={styles.loading} size="large" /> : null}
         {!loading && entries.length === 0 ? (
           <View style={styles.empty}>
             <Text style={[styles.emptyTitle, isDark && styles.textDark]}>アーカイブはまだありません</Text>
@@ -272,14 +273,14 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
           renderItem={({ item }) => (
             <View style={[styles.card, isDark && styles.cardDark]}>
               <Pressable
-                accessibilityRole={selectionMode ? "checkbox" : "button"}
-                accessibilityState={selectionMode ? { checked: selectedIds.has(item.id) } : undefined}
+                accessibilityRole={selectedIds ? "checkbox" : "button"}
+                accessibilityState={selectedIds ? { checked: selectedIds.has(item.id) } : undefined}
                 disabled={busyId !== null}
-                onPress={() => (selectionMode ? toggleSelection(item.id) : void handleOpen(item))}
+                onPress={() => (selectedIds ? toggleSelection(item.id) : void handleOpen(item))}
                 style={({ pressed }) => [styles.cardMain, pressed && styles.cardPressed]}
               >
                 <View style={styles.titleRow}>
-                  {selectionMode ? (
+                  {selectedIds ? (
                     <View
                       style={[
                         styles.checkbox,
@@ -306,7 +307,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
                   {new Date(item.importedAt).toLocaleString()}
                 </Text>
               </Pressable>
-              {!selectionMode ? (
+              {!selectedIds ? (
                 <View style={[styles.actions, isDark && styles.borderDark]}>
                   <Pressable
                     accessibilityLabel={`${item.title}をDATで出力`}
@@ -321,10 +322,7 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
                     accessibilityLabel={`${item.title}の表示名を変更`}
                     accessibilityRole="button"
                     disabled={busyId !== null}
-                    onPress={() => {
-                      setRenamingEntry(item);
-                      setRenameTitle(item.title);
-                    }}
+                    onPress={() => setRenamingEntry(item)}
                     style={styles.action}
                   >
                     <Text style={[styles.actionText, isDark && styles.actionTextDark]}>名前変更</Text>
@@ -343,35 +341,50 @@ export function ArchiveManagerModal({ visible, onClose, onOpenThread }: Props) {
             </View>
           )}
         />
-        <Modal
-          visible={renamingEntry !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setRenamingEntry(null)}
-        >
-          <View style={[styles.dialogOverlay, popupLayout.overlayStyle]}>
-            <View style={[styles.dialog, isDark && styles.cardDark]}>
-              <Text style={[styles.dialogTitle, isDark && styles.textDark]}>表示名を変更</Text>
-              <TextInput
-                autoFocus
-                value={renameTitle}
-                onChangeText={setRenameTitle}
-                onSubmitEditing={() => void handleRename()}
-                style={[styles.input, isDark && styles.inputDark]}
-              />
-              <View style={styles.dialogActions}>
-                <Pressable onPress={() => setRenamingEntry(null)} style={styles.dialogAction}>
-                  <Text style={[styles.actionText, isDark && styles.actionTextDark]}>キャンセル</Text>
-                </Pressable>
-                <Pressable onPress={() => void handleRename()} style={styles.dialogAction}>
-                  <Text style={[styles.actionText, isDark && styles.actionTextDark]}>保存</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
+        {renamingEntry ? (
+          <ArchiveRenameDialog entry={renamingEntry} onClose={() => setRenamingEntry(null)} onSave={handleRename} />
+        ) : null}
         {error ? <TransientErrorBadge message={error} onDismiss={() => setError(null)} /> : null}
       </OuterThemedSafeAreaView>
+    </Modal>
+  );
+}
+
+/** 入力中の文字と画面回転への追従をダイアログ内に限定する。 */
+function ArchiveRenameDialog({
+  entry,
+  onClose,
+  onSave,
+}: {
+  entry: ThreadArchiveEntry;
+  onClose: () => void;
+  onSave: (title: string) => Promise<void>;
+}) {
+  const { isDark } = useAppTheme();
+  const popupLayout = usePopupLayout();
+  const [renameTitle, setRenameTitle] = useState(entry.title);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={[styles.dialogOverlay, popupLayout.overlayStyle]}>
+        <View style={[styles.dialog, isDark && styles.cardDark]}>
+          <Text style={[styles.dialogTitle, isDark && styles.textDark]}>表示名を変更</Text>
+          <TextInput
+            autoFocus
+            value={renameTitle}
+            onChangeText={setRenameTitle}
+            onSubmitEditing={() => void onSave(renameTitle)}
+            style={[styles.input, isDark && styles.inputDark]}
+          />
+          <View style={styles.dialogActions}>
+            <Pressable onPress={onClose} style={styles.dialogAction}>
+              <Text style={[styles.actionText, isDark && styles.actionTextDark]}>キャンセル</Text>
+            </Pressable>
+            <Pressable onPress={() => void onSave(renameTitle)} style={styles.dialogAction}>
+              <Text style={[styles.actionText, isDark && styles.actionTextDark]}>保存</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
     </Modal>
   );
 }

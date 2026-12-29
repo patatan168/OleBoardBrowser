@@ -1,6 +1,6 @@
 /** 設定画面の値と端末の保存データから、書き出し時点のバックアップを作る。 */
 import { loadBackgroundDatSettings } from "@/functions/backgroundDat/backgroundDatSettings";
-import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
+import { createPortableMediaSettings, type MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import { loadResponseMemos } from "@/functions/memo/responseMemo";
 import { loadNotificationSettings } from "@/functions/notification/notificationSettings";
 import { loadKakikomiSettings } from "@/functions/post/kakikomiSettings";
@@ -59,16 +59,7 @@ export async function captureSettingsBackup({
     favoriteBoards,
     favoriteBoardsAsTop,
     themeSettings,
-    mediaSettings: {
-      thumbnailSize: mediaSettings.thumbnailSize,
-      deferThumbnailsOnCellular: mediaSettings.deferThumbnailsOnCellular,
-      imageDownloadSizeLimitEnabled: mediaSettings.imageDownloadSizeLimitEnabled,
-      imageDownloadSizeLimitMb: mediaSettings.imageDownloadSizeLimitMb,
-      allowUnknownImageSize: mediaSettings.allowUnknownImageSize,
-      saveMediaImmediately: mediaSettings.saveMediaImmediately,
-      mosaicEnabled: mediaSettings.mosaicEnabled,
-      negativeThreshold: mediaSettings.negativeThreshold,
-    },
+    mediaSettings: createPortableMediaSettings(mediaSettings),
     interactionSettings,
     uploadSettings: {
       service: uploadSettings.service,

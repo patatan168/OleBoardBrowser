@@ -60,12 +60,14 @@ type Dependencies = {
   layoutTestReturnThreadRef: RefObject<OpenedThread | null>;
   setManagerInitialSection: Dispatch<SetStateAction<"identities" | "developer" | "wordMarkers" | null>>;
   setManagerVisible: Dispatch<SetStateAction<boolean>>;
-  setArchiveVisible: Dispatch<SetStateAction<boolean>>;
+  setArchiveMode: (mode: "return" | null) => void;
   refreshThreadHistory: () => Promise<boolean>;
   threads: Thread[];
   board: Board | null;
   query: string;
   searchVisible: boolean;
+  searchOrMode: boolean;
+  setSearchOrMode: Dispatch<SetStateAction<boolean>>;
   boardResponseSearchBoard: Board | null;
   setBoardResponseSearchVisible: Dispatch<SetStateAction<boolean>>;
 };
@@ -106,21 +108,27 @@ export function useHomeThreadNavigation({
   layoutTestReturnThreadRef,
   setManagerInitialSection,
   setManagerVisible,
-  setArchiveVisible,
+  setArchiveMode,
   refreshThreadHistory,
   threads,
   board,
   query,
   searchVisible,
+  searchOrMode,
+  setSearchOrMode,
   boardResponseSearchBoard,
   setBoardResponseSearchVisible,
 }: Dependencies) {
   const responseNavigationSequence = useRef(0);
+  const boardListSearch = useRef<{ query: string; searchOrMode: boolean } | null>(null);
   const boardReturnHistory = useRef<BoardReturnEntry[]>([]);
   const threadReturnHistory = useRef<LinkedThreadEntry[]>([]);
   const [forwardHistory, setForwardHistory] = useState<ForwardEntry[]>([]);
   useEffect(() => {
-    if (!board) boardReturnHistory.current = [];
+    if (!board) {
+      boardReturnHistory.current = [];
+      boardListSearch.current = null;
+    }
   }, [board]);
   const threadOpen = thread !== null;
   useEffect(() => {
@@ -138,9 +146,11 @@ export function useHomeThreadNavigation({
       clearForwardHistory();
       boardReturnHistory.current = [];
       threadReturnHistory.current = [];
+      boardListSearch.current = searchVisible ? { query, searchOrMode } : null;
+      setSearchVisible(false);
       return openBoard(nextBoard);
     },
-    [clearForwardHistory, openBoard],
+    [clearForwardHistory, openBoard, query, searchVisible, searchOrMode, setSearchVisible],
   );
   /** 未取得DATと閲覧位置をタップ時に取得開始し、更新の排他権ごと初回ローダーへ引き継ぐ。 */
   const presentOnlineThread = useCallback(
@@ -369,8 +379,24 @@ export function useHomeThreadNavigation({
       };
       setForwardHistory((current) => [entry, ...current].slice(0, FORWARD_HISTORY_LIMIT));
     }
-    restoreBoardSelection({ board: boardReturnHistory.current.pop(), reload: false });
-  }, [board, boardThreadBaselineRef, query, restoreBoardSelection, searchVisible, threads]);
+    const previous = boardReturnHistory.current.pop();
+    restoreBoardSelection({ board: previous, reload: false });
+    if (!previous && boardListSearch.current) {
+      setQuery(boardListSearch.current.query);
+      setSearchOrMode(boardListSearch.current.searchOrMode);
+      setSearchVisible(true);
+    }
+  }, [
+    board,
+    boardThreadBaselineRef,
+    query,
+    restoreBoardSelection,
+    searchVisible,
+    threads,
+    setQuery,
+    setSearchOrMode,
+    setSearchVisible,
+  ]);
 
   /** 戻る直前の画面を順に開き直し、同じ経路を再び戻れるようにする。 */
   const goForward = useCallback(() => {
@@ -390,7 +416,7 @@ export function useHomeThreadNavigation({
       boardReturnHistory.current = [...boardReturnHistory.current, { board, threads, query, searchVisible }].slice(
         -BOARD_URL_HISTORY_LIMIT,
       );
-    }
+    } else boardListSearch.current = searchVisible ? { query, searchOrMode } : null;
     restoreBoardSelection(entry);
   }, [
     board,
@@ -399,6 +425,7 @@ export function useHomeThreadNavigation({
     query,
     restoreBoardSelection,
     searchVisible,
+    searchOrMode,
     rememberThreadLinkSource,
     thread,
     threads,
@@ -436,7 +463,7 @@ export function useHomeThreadNavigation({
     }
     setThreadPresentationReady(false);
     setThread(null);
-    if (returnToArchive) setArchiveVisible(true);
+    if (returnToArchive) setArchiveMode("return");
     else void refreshThreadHistory();
   }, [
     refreshThreadHistory,
@@ -445,7 +472,7 @@ export function useHomeThreadNavigation({
     thread,
     setManagerVisible,
     setManagerInitialSection,
-    setArchiveVisible,
+    setArchiveMode,
     setThreadPresentationReady,
     setThread,
     layoutTestReturnThreadRef,
@@ -473,7 +500,7 @@ export function useHomeThreadNavigation({
   const openArchivedThread = (content: ThreadArchiveContent) => {
     clearForwardHistory();
     threadReturnHistory.current = [];
-    setArchiveVisible(false);
+    setArchiveMode(null);
     setThreadPresentationReady(false);
     setThread({
       key: content.entry.id,

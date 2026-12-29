@@ -34,7 +34,7 @@ type Dependencies = {
   memoPadVisible: boolean;
   setMemoPadVisible: Dispatch<SetStateAction<boolean>>;
   archiveVisible: boolean;
-  setArchiveVisible: Dispatch<SetStateAction<boolean>>;
+  setArchiveMode: (mode: null) => void;
   boardResponseSearchVisible: boolean;
   setBoardResponseSearchVisible: Dispatch<SetStateAction<boolean>>;
   boardScreenActionMenuVisible: boolean;
@@ -79,7 +79,7 @@ export function useHomeBackHandler({
   memoPadVisible,
   setMemoPadVisible,
   archiveVisible,
-  setArchiveVisible,
+  setArchiveMode,
   boardResponseSearchVisible,
   setBoardResponseSearchVisible,
   boardScreenActionMenuVisible,
@@ -147,7 +147,7 @@ export function useHomeBackHandler({
         return true;
       }
       if (archiveVisible) {
-        setArchiveVisible(false);
+        setArchiveMode(null);
         return true;
       }
       if (boardResponseSearchVisible) {
@@ -221,7 +221,7 @@ export function useHomeBackHandler({
     setUploadHistoryVisible,
     setDisclaimerMenuVisible,
     setBoardScreenActionMenuVisible,
-    setArchiveVisible,
+    setArchiveMode,
     setSearchVisible,
     setComposerVisible,
     setThreadActionTarget,

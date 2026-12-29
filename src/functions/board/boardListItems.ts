@@ -3,7 +3,7 @@ import { getBoardUrlKey } from "./boardDisplay.ts";
 import type { Board, BoardCategory } from "./fetchBoards";
 
 export type BoardListItem =
-  { type: "category"; key: string; name: string } | { type: "board"; key: string; board: Board };
+  { type: "category"; key: string; name: string } | { type: "board"; key: string; boardKey: string; board: Board };
 
 /** 取得時の板・カテゴリの順序と重複を保持する一覧キーを作る。 */
 export function createBoardListItems(categories: readonly BoardCategory[]): BoardListItem[] {
@@ -20,7 +20,12 @@ export function createBoardListItems(categories: readonly BoardCategory[]): Boar
       const boardUrlKey = getBoardUrlKey(item.url);
       const boardOccurrence = boardOccurrences.get(boardUrlKey) ?? 0;
       boardOccurrences.set(boardUrlKey, boardOccurrence + 1);
-      items.push({ type: "board", key: `board:${categoryKey}:${boardUrlKey}:${boardOccurrence}`, board: item });
+      items.push({
+        type: "board",
+        key: `board:${categoryKey}:${boardUrlKey}:${boardOccurrence}`,
+        boardKey: boardUrlKey,
+        board: item,
+      });
     }
   }
   return items;
@@ -40,4 +45,28 @@ export function filterBoardListItems(items: BoardListItem[], matches: (name: str
     }
   }
   return result.length === items.length ? items : result;
+}
+
+/** ボタンの表示判定は2個目の見出しで打ち切り、リンクはメニューを開く時に作る。 */
+export function hasMultipleBoardCategories(items: readonly BoardListItem[]): boolean {
+  let found = false;
+  for (const item of items) {
+    if (item.type !== "category") continue;
+    if (found) return true;
+    found = true;
+  }
+  return false;
+}
+
+export type BoardCategoryLink = { key: string; name: string; index: number; count: number };
+
+/** 表示中の板だけを数え、同名カテゴリも元の見出しキーで区別する。 */
+export function getBoardCategoryLinks(items: readonly BoardListItem[]): BoardCategoryLink[] {
+  const links: BoardCategoryLink[] = [];
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    if (item.type === "category") links.push({ key: item.key, name: item.name, index, count: 0 });
+    else if (links.length) links[links.length - 1].count++;
+  }
+  return links.length > 1 ? links : [];
 }

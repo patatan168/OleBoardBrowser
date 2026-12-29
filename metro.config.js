@@ -9,8 +9,13 @@ module.exports = (() => {
   config.resolver.blockList = [
     ...config.resolver.blockList,
     new RegExp(`^${expoDirectory}[/\\\\](?!static-tmp(?:[/\\\\]|$))`),
+    // Expoのネイティブ配布物（XCFrameworkやデバッグシンボル）はJSバンドルに不要。
+    /[/\\]node_modules[/\\]expo-[^/\\]+[/\\]prebuilds(?:[/\\]|$)/,
+    // ローカル・依存モジュールのAndroid生成物は、ディレクトリ自体から監視対象外にする。
+    /[/\\](?:modules|node_modules)[/\\](?:@[^/\\]+[/\\])?[^/\\]+[/\\]android[/\\](?:build|\.gradle|\.cxx)(?:[/\\]|$)/,
   ];
   config.resolver.extraNodeModules = {
+    ...config.resolver.extraNodeModules,
     buffer: require.resolve("buffer/"),
   };
   return config;

@@ -15,7 +15,7 @@ export function useHomeDialogs() {
   const [responseAliasSeed, setResponseAliasSeed] = useState<ResponseAliasSeed | null>(null);
   const [memoPadVisible, setMemoPadVisible] = useState(false);
   const [uploadHistoryVisible, setUploadHistoryVisible] = useState(false);
-  const [archiveVisible, setArchiveVisible] = useState(false);
+  const [archiveMode, setArchiveMode] = useState<"open" | "return" | null>(null);
   const [boardResponseSearchVisible, setBoardResponseSearchVisible] = useState(false);
   const [boardScreenActionMenuVisible, setBoardScreenActionMenuVisible] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
@@ -89,7 +89,7 @@ export function useHomeDialogs() {
   /** ハンバーガーメニューを閉じて独立したDATアーカイブ画面を開く。 */
   const openArchives = () => {
     setMenuVisible(false);
-    setArchiveVisible(true);
+    setArchiveMode("open");
   };
 
   return {
@@ -105,8 +105,9 @@ export function useHomeDialogs() {
     setMemoPadVisible,
     uploadHistoryVisible,
     setUploadHistoryVisible,
-    archiveVisible,
-    setArchiveVisible,
+    archiveMode,
+    archiveVisible: archiveMode !== null,
+    setArchiveMode,
     boardResponseSearchVisible,
     setBoardResponseSearchVisible,
     boardScreenActionMenuVisible,

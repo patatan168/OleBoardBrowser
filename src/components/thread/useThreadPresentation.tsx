@@ -785,6 +785,8 @@ export function useThreadPresentation(
   });
 
   const scrollbarSource = {
+    ownPostIndexes,
+    replyToOwnPostIndexes,
     displayedDat,
     responseReferenceCounts,
     highlightLevels: interactionSettings.responseHighlightLevels,

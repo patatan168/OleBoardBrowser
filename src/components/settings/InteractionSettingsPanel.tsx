@@ -141,7 +141,7 @@ export function ScrollbarSettingsControls({
             onCommit={(threadScrollbarWidth) => updateSetting({ threadScrollbarWidth })}
           />
           <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
-            設定範囲は20〜64pxです。太いほどスマホでつまみやすくなります。
+            設定範囲は20〜64pxです。太いほどスマホでつまみやすくなります。自分のレスは赤い三角、自分への返信は緑の三角で表示します。
           </Text>
           <Host
             matchContents={{ vertical: true }}
@@ -157,7 +157,7 @@ export function ScrollbarSettingsControls({
             />
           </Host>
           <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
-            本文リンクと同じ色の丸で表示します。1レスに複数ある場合はX、YouTube、画像、その他のリンクの順で優先します。
+            本文リンクと同じ色の丸で表示します。1レスに複数ある場合は掲示板、X、YouTube、画像、その他のリンクの順で優先します。
           </Text>
           <View style={settingsPanelStyles.settingRow}>
             <View style={settingsPanelStyles.settingCopy}>

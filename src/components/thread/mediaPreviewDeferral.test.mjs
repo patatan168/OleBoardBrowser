@@ -5,6 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { shouldStopMediaAutoRetry } from "../../functions/media/mediaHttpFailure.ts";
 import { MediaPreviewLoadQueue } from "../../functions/media/mediaPreviewLoadQueue.ts";
+import { classifyMediaUrl } from "../../functions/media/mediaUrl.ts";
+import { getPosterHeight, isYouTubeThumbnailUrl } from "../../functions/media/thumbnailFit.ts";
 import { MediaPreviewPriorities } from "../media/MediaPreviewPriorityContext.ts";
 
 /** 実際のプレビュー部品を実行し、Native画像・動画の入口を識別可能な要素へ置き換える。 */
@@ -74,6 +76,7 @@ function createRenderer(component = "MediaPreview", overrides = {}) {
     ScrollingThumbnails: "Scrolling",
     hasMediaPreviewFailure: () => false,
     getRefreshedVideoUrl: (url) => url,
+    getPosterHeight,
     isYouTubeThumbnailUrl: () => false,
     ...overrides,
   });
@@ -375,7 +378,7 @@ test("旧画像の遅れた完了通知で次の画像の読み込み枠を解�
 
 test("高解像度版がなければ通常版へ一度だけ戻り、再マウントでも維持する", () => {
   const missing = new Set();
-  const media = { type: "video", previewType: "image", url: "video", previewUrl: "hq" };
+  const media = { type: "video", previewType: "image", url: "video", previewUrl: "hq", youtubePoster: "wide" };
   const props = { media, sizedUrl: "sd" };
   const options = {
     isYouTubeThumbnailUrl: () => true,
@@ -412,5 +415,37 @@ test("確認済みの画像は待機処理を作らず、未確認の画像は�
       LoadingMediaThumbnail: "Loading",
     });
     assert.equal(pending({ url: "new" }).type, cached ? "Cached" : "Loading");
+  }
+});
+
+test("YouTubeは画質にかかわらず16:9全体を中央に表示し、ショートは従来の枠を使う", () => {
+  const previewUrl = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg";
+  const preview = createRenderer("MediaPreview", {
+    isYouTubeThumbnailUrl,
+    isMissingThumbnail: () => false,
+  });
+  const load = createRenderer("LoadingMediaThumbnail", {
+    loadedImageDimensionsCache: new Map(),
+    nativeAdaptiveThumbnailFit: "adaptive",
+    CachedMediaImage: "Image",
+    isYouTubePlaceholder: () => false,
+    PixelRatio: { get: () => 2 },
+    canDownscaleYouTubePoster: () => true,
+    isAnimatedImageUrl: () => false,
+  });
+  for (const width of [120, 200, 320]) {
+    const height = width * 0.65;
+    for (const path of ["watch?v=abcdefghijk", "shorts/abcdefghijk?feature=share", "live/abcdefghijk"]) {
+      const media = classifyMediaUrl(`https://www.youtube.com/${path}`);
+      for (const name of ["mqdefault", "hqdefault", "sddefault", "maxresdefault"]) {
+        const sizedUrl = previewUrl.replace("hqdefault", name);
+        const image = load(preview({ media, width, height, sizedUrl }).props).props;
+        assert.equal(image.contentFit, "cover");
+        assert.equal(image.url, sizedUrl);
+        const layout = Object.assign({ height, top: 0 }, ...image.imageStyle.filter(Boolean));
+        assert.equal(layout.height, path.startsWith("shorts/") ? height : (width * 9) / 16);
+        assert.equal(layout.top + layout.height / 2, height / 2);
+      }
+    }
   }
 });

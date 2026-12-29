@@ -56,7 +56,7 @@ import {
 } from "@/functions/media/mediaThumbnailLayout";
 import type { MediaLink } from "@/functions/media/mediaUrl";
 import { setMediaViewerActive, useMediaViewerActive } from "@/functions/media/mediaViewerActivity";
-import { getYouTubePosterUrl } from "@/functions/media/thumbnailFit";
+import { getPosterHeight, getYouTubePosterUrl } from "@/functions/media/thumbnailFit";
 import { hasVideoThumbnailCache } from "@/functions/media/videoThumbnailMemory";
 import { disallowAndroidAncestorTouchInterception } from "@/functions/thread/androidTouchInterception";
 import {
@@ -188,9 +188,9 @@ function getThumbnailDimensions(thumbnailSize: MediaDisplaySettings["thumbnailSi
  * レス本文中の画像・動画を横並びのサムネイルとして表示する。
  * 注意報告が設定した件数に達したメディアは、最初のタップまで隠す。
  * タップ済みURLは報告件数が増えても再び隠さず、同じスレッド内で表示許可を共有する。
- * 携帯回線で取得を保留する設定の場合は枠だけ表示し、タップされたメディアだけ取得する。
+ * 自動取得を保留する場合は未取得のメディアを枠で表示し、タップしたものだけ取得する。
  * 仮想リストが画面外セルを破棄した場合は、未完了の画像取得も解放する。
- * @param props メディア一覧、表示設定、注意報告数、携帯回線の取得保留。
+ * @param props メディア一覧、表示設定、注意報告数、自動取得の保留。
  * @returns 対応メディアがない場合はnull。
  */
 const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailList({
@@ -233,17 +233,20 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const lastLongPressRef = useRef<{ url: string; at: number } | null>(null);
   const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
   // 画像はビューアー・保存と同じURLを使い、YouTubeの動画ポスターだけ配信サイズを選ぶ。
-  const previewUrls = useMemo(
-    () =>
-      Platform.OS === "android" && mediaLinks.some((media) => media.type === "video" && media.previewType === "image")
-        ? mediaLinks.map((media) =>
-            media.type === "video" && media.previewType === "image"
-              ? getYouTubePosterUrl(media.previewUrl, width * scale, height * scale)
-              : media.previewUrl,
-          )
-        : undefined,
-    [mediaLinks, width, height, scale],
-  );
+  const previewUrls = useMemo(() => {
+    if (Platform.OS !== "android") return undefined;
+    let variants: string[] | undefined;
+    for (let index = 0; index < mediaLinks.length; index++) {
+      const { youtubePoster, previewUrl } = mediaLinks[index];
+      if (!youtubePoster) continue;
+      const posterHeight = getPosterHeight(youtubePoster, width, height);
+      const variant = getYouTubePosterUrl(previewUrl, width * scale, posterHeight * scale);
+      if (variant === previewUrl) continue;
+      variants ??= [];
+      variants[index] = variant;
+    }
+    return variants;
+  }, [mediaLinks, width, height, scale]);
   const {
     batchSelectionVisible,
     setBatchSelectionVisible,
@@ -385,7 +388,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     setFirstVisiblePreviewIndex(Math.floor(previewScrollOffsetRef.current / (width + THUMBNAIL_GAP)));
   }, [width]);
 
-  /** サムネイルとビューアーで、注意画像の公開状態と携帯回線の取得保留を共有する。 */
+  /** サムネイルとビューアーで、注意画像の公開状態と自動取得の保留を共有する。 */
   const getPreviewVisibility = (media: MediaLink, index: number) => {
     const hidden = shouldHide && !locallyRevealedUrls.has(media.url) && !revealedWarningMediaUrls?.has(media.url);
     const onlyCached = deferPreviews && !refreshByUrl.has(media.url);
@@ -558,7 +561,9 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     <Text style={[styles.deferredPreviewIcon, isDark && styles.placeholderTextDark]}>
                       {media.previewType === "video" ? "▶" : "▧"}
                     </Text>
-                    <Text style={[styles.deferredPreviewText, isDark && styles.placeholderTextDark]}>携帯回線</Text>
+                    <Text style={[styles.deferredPreviewText, isDark && styles.placeholderTextDark]}>
+                      {settings.alwaysDeferThumbnails ? "自動取得オフ" : "携帯回線"}
+                    </Text>
                     <Text style={[styles.deferredPreviewHint, isDark && styles.placeholderTextDark]}>
                       タップして取得
                     </Text>

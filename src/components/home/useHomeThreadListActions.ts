@@ -11,7 +11,7 @@ type Options = {
   hasHistory: boolean;
   setTarget: Dispatch<SetStateAction<ThreadActionTarget | null>>;
   setThreadHistory: Dispatch<SetStateAction<ThreadHistoryEntry[]>>;
-  setArchiveVisible: Dispatch<SetStateAction<boolean>>;
+  setArchiveMode: (mode: "open") => void;
   dismissError: () => void;
   reportError: (summary: string, detail: string) => void;
 };
@@ -35,7 +35,7 @@ export function useHomeThreadListActions({
   hasHistory,
   setTarget,
   setThreadHistory,
-  setArchiveVisible,
+  setArchiveMode,
   dismissError,
   reportError,
 }: Options) {
@@ -84,7 +84,7 @@ export function useHomeThreadListActions({
           );
         }
       }
-      setArchiveVisible(true);
+      setArchiveMode("open");
     }, "DATをアーカイブへ移動できませんでした");
 
   /** 選択したスレッドの閲覧履歴と関連キャッシュを削除する。 */

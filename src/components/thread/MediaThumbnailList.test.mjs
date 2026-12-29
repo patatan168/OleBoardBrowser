@@ -8,7 +8,7 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 import * as contrastColors from "../../constants/contrastColors.ts";
 import * as mediaHttpFailure from "../../functions/media/mediaHttpFailure.ts";
 import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
-import { countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
+import { classifyMediaUrl, countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
 import * as thumbnailFit from "../../functions/media/thumbnailFit.ts";
 import { ThreadPreviewRequests } from "../media/ThreadPreviewRequests.ts";
 
@@ -551,8 +551,49 @@ test("Xの一覧・拡大に同じURLを使い、異なるサイズのキャッ�
 test("XとYouTubeの混在時も動画のポスターだけサイズを選ぶ", () => {
   const url = "https://pbs.twimg.com/media/TestAsset.jpg";
   const poster = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg";
-  const mediaLinks = [image(url), { ...image(poster), type: "video" }];
+  const mediaLinks = [image(url), classifyMediaUrl("https://youtu.be/abcdefghijk")];
   const cards = fixture({ mediaLinks, scale: 4.5 }).activePreviews();
-  assert.equal(cards[0].props.sizedUrl, url);
+  assert.equal(cards[0].props.sizedUrl, undefined);
+  assert.equal(cards[0].props.media.previewUrl, url);
   assert.equal(cards[1].props.sizedUrl, poster.replace("hqdefault", "sddefault"));
+});
+
+test("同じ320px幅で通常のYouTubeは180px高を選び、ショートは従来の高さ分を確保する", () => {
+  const mediaLinks = ["watch?v=abcdefghijk", "shorts/abcdefghijk"].map((path) =>
+    classifyMediaUrl(`https://www.youtube.com/${path}`),
+  );
+  const cards = fixture({ mediaLinks, scale: 320 / 120 }).activePreviews();
+  assert.match(cards[0].props.sizedUrl, /mqdefault.jpg$/);
+  assert.equal(cards[1].props.sizedUrl, undefined);
+  assert.match(cards[1].props.media.previewUrl, /hqdefault.jpg$/);
+});
+
+test("全回線の取得保留でもキャッシュを表示し、タップした未取得画像だけを追加する", () => {
+  const mediaLinks = [image("cached"), image("first"), image("second")];
+  const requests = new ThreadPreviewRequests();
+  const row = requests.observe(mediaLinks);
+  const f = fixture(
+    {
+      mediaLinks,
+      settings: { alwaysDeferThumbnails: true },
+      deferPreviews: true,
+      cached: new Set(["cached"]),
+    },
+    () => ({ refreshByUrl: row.snapshot(), requestPreview: requests.requestPreview }),
+    requests,
+  );
+  assert.deepEqual(
+    f.activePreviews().map(({ props }) => props.media.url),
+    ["cached"],
+  );
+  assert.equal(f.press(1), undefined);
+  f.render();
+  assert.deepEqual(
+    f.activePreviews().map(({ props }) => props.media.url),
+    ["cached", "first"],
+  );
+  assert.deepEqual(
+    Array.from(f.press(1).mediaItems, ({ url }) => url),
+    ["cached", "first"],
+  );
 });

@@ -273,7 +273,7 @@ test("画像の高さヒントが古い場合も、本文から丸印を判定�
     Array.from(markers, ({ position, kind }) => [position, kind]),
     [
       [0, "board"],
-      [2 / 3, "media"],
+      [2 / 3, "board"],
       [1, "x"],
     ],
   );
@@ -411,4 +411,100 @@ test("分類済みの部分列はリンクのない行も含めて位置を付�
     { threadUrl: `${threadUrl}2` },
   ])
     assert.equal(projectThreadLinkMarkers(result, { ...request, ...change }), undefined);
+});
+
+test("掲示板の丸印は長文や画像判定済みのレスでもX・YouTube・画像より優先する", async () => {
+  const board = "https://example.org/news/";
+  const mixed = "https://example.org/a.jpg https://x.com/status/1 https://youtu.be/abc";
+  for (const url of [board, threadUrl, "ttps://example.org/news/dat/123.dat"]) {
+    const boards = url === board ? responseUrl.createKnownBoardUrlSet([board]) : new Set();
+    const items = [`${mixed} ${url}`, `${url} ${mixed}`, `${"本文".repeat(80)} ${mixed} ${url}`].map((body, index) => ({
+      body,
+      index,
+      mediaLayoutHint: mediaUrl.MEDIA_LAYOUT_IMAGE,
+    }));
+    const markers = await createThreadLinkMarkers(items, boards, () => true);
+    assert.deepEqual(
+      Array.from(markers, ({ kind }) => kind),
+      ["board", "board", "board"],
+    );
+  }
+});
+
+test("板一覧があってもXに続く通常URLの精密解析を省き、正規化が必要な板は取りこぼさない", async () => {
+  const boards = responseUrl.createKnownBoardUrlSet(["https://bbs.example.test/news/", "https://example.test/"]);
+  for (const target of [
+    "https://bbs.example.test/news",
+    "ttps://BBS.example.test/news/?id=1",
+    "http://bbs.example.test/news#x",
+    "https://bbs.example.test:443/news/",
+    "https://bbs.example.test/x/../news/",
+    "https://%62bs.example.test/news/",
+    "https://example.test",
+    "https://remote.test/test/read.cgi/news/123/",
+  ]) {
+    const body = `https://x.com/user/status/1 https://media.test/path.jpg ${target}`;
+    const items = [body, `${"本文".repeat(80)} ${body}`].map((body, index) => ({ body, index }));
+    const markers = await createThreadLinkMarkers(items, boards, () => true);
+    assert.deepEqual(
+      Array.from(markers, ({ kind }) => kind),
+      ["board", "board"],
+      target,
+    );
+  }
+});
+
+test("追記に新しいリンクがなければ表示中の配列を返し、丸の再描画を省く", async () => {
+  const items = [
+    { index: 1, hash: "a", body: "https://example.org/1" },
+    { index: 2, hash: "b", body: "本文" },
+  ];
+  const reusableMarkers = await createThreadLinkMarkers(items, knownBoardUrls, () => true);
+  const reuse = { reusableMarkers, onPartial: () => assert.fail("途中通知は不要") };
+  const appended = [...items, { index: 3, hash: "c", body: "新着", bodyHasUrlScheme: false }];
+  assert.equal(
+    await createThreadLinkMarkers(appended, knownBoardUrls, () => true, undefined, undefined, reuse),
+    reusableMarkers,
+  );
+  const extra = [...appended, { index: 4, hash: "d", body: "https://x.com/test" }];
+  const updated = await createThreadLinkMarkers(extra, knownBoardUrls, () => true, undefined, undefined, reuse);
+  assert.equal(reusableMarkers.length, 1);
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0], reusableMarkers[0]);
+  assert.equal(updated[1].kind, "x");
+});
+
+test("URLなしの追記でも既存レスのNG変更や並べ替え、未確定のURLは再分類する", async () => {
+  const items = [1, 2].map((index) => ({ index, body: `https://example.org/${index}` }));
+  const request = createRequest(items);
+  const markers = await createThreadLinkMarkers(items, knownBoardUrls, request.isContentVisible);
+  const result = { request, markers };
+  const text = { index: 3, body: "追加", bodyHasUrlScheme: false };
+  const appended = [...items, text];
+  const projected = projectThreadLinkMarkers(result, createRequest(appended));
+  assert.deepEqual(projected, await createThreadLinkMarkers(appended, knownBoardUrls, request.isContentVisible));
+  assert.equal(
+    projectThreadLinkMarkers(result, createRequest(appended, { isContentVisible: (item) => item.index !== 1 })),
+    undefined,
+  );
+  assert.equal(projectThreadLinkMarkers(result, createRequest([...items.toReversed(), text])), undefined);
+  assert.equal(
+    projectThreadLinkMarkers(result, createRequest([...items, { index: 3, body: "https://example.org" }])),
+    undefined,
+  );
+});
+
+test("追記した同文リンクは位置とキーを更新し、既存のNG変更も反映する", async () => {
+  const link = { index: 1, hash: "a", body: "https://example.org/photo.jpg" };
+  const request = createRequest([link]);
+  const markers = await createThreadLinkMarkers(request.items, knownBoardUrls, request.isContentVisible);
+  const result = { request, markers };
+  const items = [{ ...link }, { ...link, index: 2, hash: "b" }];
+  for (const isContentVisible of [() => true, (item) => item.index === 2]) {
+    const next = createRequest(items, { isContentVisible });
+    assert.deepEqual(
+      Array.from(getVisibleThreadLinkMarkers(result, next)),
+      Array.from(await createThreadLinkMarkers(items, knownBoardUrls, isContentVisible)),
+    );
+  }
 });

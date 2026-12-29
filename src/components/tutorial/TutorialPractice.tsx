@@ -7,6 +7,7 @@ import { FooterMenu } from "@/components/navigation/FooterMenu";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { ThreadInteractionTimingProvider } from "@/components/thread/ThreadInteractionTimingContext";
 import ThreadScreen from "@/components/thread/ThreadScreen";
+import { createBoardListItems } from "@/functions/board/boardListItems";
 import { DEFAULT_MEDIA_DISPLAY_SETTINGS } from "@/functions/media/mediaSettings";
 import { DEFAULT_UPLOAD_SETTINGS } from "@/functions/upload/uploadSettings";
 import { TutorialHint } from "./TutorialHint";
@@ -27,6 +28,7 @@ type Props = {
   onDismiss: () => void;
   settingsBinding: TutorialSettingsBinding | null;
 };
+const TUTORIAL_BOARD_ITEMS = createBoardListItems([{ name: "チュートリアル", boards: [TUTORIAL_BOARD] }]);
 const noop = () => {};
 const noSave = async () => {};
 
@@ -155,10 +157,7 @@ export function TutorialPractice({ saving, error, onDismiss, settingsBinding }: 
                 board={screen === "threads" ? TUTORIAL_BOARD : null}
                 boardListView="source"
                 favoriteBoards={[]}
-                filteredBoardItems={[
-                  { type: "category", key: "tutorial", name: "チュートリアル" },
-                  { type: "board", key: "practice", board: TUTORIAL_BOARD },
-                ]}
+                filteredBoardItems={TUTORIAL_BOARD_ITEMS}
                 filteredFavoriteBoards={[]}
                 filteredThreads={TUTORIAL_THREADS.filter((thread) => thread.title.includes(query.trim()))}
                 interactionSettings={TUTORIAL_INTERACTION_SETTINGS}

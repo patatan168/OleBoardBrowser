@@ -37,11 +37,17 @@ React・OS・通信・保存を置換するテストでは、代替実装の境�
 
 `mise exec -- npm run lib-upd` は、メジャーをまたいでExpo SDKをnpmの `latest` が指す正式版へ更新します。更新先のSDKに合わせてReact、React Native、Expo管理の依存をまとめて解決します。プレビュー版を検出した場合は停止します。Expo管理外のnpm依存と[Androidの固定版](../plugins/androidLibraries.json)は同一メジャー内で更新します。
 
-実行前に依存定義の差分を確認してください。既存の変更に重ねる場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。SDKのメジャーが変わった場合は、移行ガイドを確認し、ネイティブモジュールのビルドも検証してください。
+Node.jsとnpmもメジャーをまたいで更新します。Node.jsは[公式の配布一覧](https://nodejs.org/dist/index.json)と[サポート期間](https://github.com/nodejs/Release/blob/main/schedule.json)から、サポート中のLTSをメジャーごとに最新版まで絞ります。npmは `latest` を上限に、各Node.jsに対応する正式版を選びます。プレリリースと非推奨のnpmは除外します。
+
+版が変わる場合は、候補のNode.jsとnpmでAndroid向けのExpoバンドルを一時ディレクトリに生成します。生成に失敗した場合は、同じlockfileから `npm ci` で依存を入れ直し、一つ下のLTS系列の最新版を試します。対応するLTSがすべて失敗したら、npmもメジャーを一つ下げて新しいLTSから試します。npmの候補は更新前のメジャーまで、同一メジャー内の更新なら一つ前までです。
+
+ビルドとその後の検証を通過した組み合わせだけを `mise.toml` に固定します。通信エラーによる版情報の取得失敗、型エラー、テスト失敗では別の版を試さず停止します。失敗時も依存定義やlockfileには更新差分が残ることがあります。
+
+実行前に `mise.toml` と依存定義の差分を確認してください。既存の変更に重ねる場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。SDKのメジャーが変わった場合は、移行ガイドを確認し、ネイティブモジュールのビルドも検証してください。
 
 - Emoji2、Cronet、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
 - Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttpはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。
-- 更新前と最終確定後でnpmの直接・間接依存とAndroidの版がすべて同じ場合は、`npm test` を省略します。ライセンス再生成、Expoの互換性確認、Expo Doctor、型チェックは毎回実行します。
+- 更新前と最終確定後でNode.js、npm、npmの直接・間接依存とAndroidの版がすべて同じ場合は、`npm test` を省略します。ライセンス再生成、Expoの互換性確認、Expo Doctor、型チェックは毎回実行します。
 
 Androidの固定版を更新した場合は、[Androidのビルド](#android)でも確認してください。`lib-upd` 自体はGradleを実行しません。
 

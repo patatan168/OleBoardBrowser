@@ -521,12 +521,13 @@ test("キャッシュありと履歴未解決では先行取得を始めず、�
   const f = navigation();
   const content = { entry: { id: "saved", title: "saved", responseCount: 8 } };
   f.render().openArchivedThread(content);
+  assert.equal(f.state.archiveMode, null);
   assert.equal(f.state.thread.archivedContent, content);
   assert.equal(f.state.thread.url, "archive://saved");
   assert.deepEqual(f.requests, []);
   f.render().closeThread();
   assert.equal(f.state.thread, null);
-  assert.equal(f.state.archiveVisible, true);
+  assert.equal(f.state.archiveMode, "return");
 });
 test("一覧取得だけの中断は履歴更新を保ち、ホームの破棄時に履歴も中断する", () => {
   const catalog = fixture("useHomeCatalogRequests");
@@ -814,4 +815,32 @@ test("ホームの設定は指定項目を開き、通常メニューから開�
   assert.equal(render().responseAliasSeed, seed);
   render().openAliasSettings();
   assert.equal(render().responseAliasSeed, null);
+});
+
+test("板名の絞り込みはスレッド一覧と分離し、戻る・進むをまたいで復元する", () => {
+  const f = boardNavigation();
+  Object.assign(f.state, { board: null, query: "検索語", searchVisible: true, searchOrMode: true });
+  f.render().openSelectedBoard(f.a);
+  assert.equal(f.state.searchVisible, false);
+  assert.equal(f.state.query, "");
+  f.state.searchOrMode = false;
+  f.render().goBackToBoard();
+  assert.equal(f.state.searchVisible, true);
+  assert.equal(f.state.query, "検索語");
+  assert.equal(f.state.searchOrMode, true);
+  f.render().goForward();
+  assert.equal(f.state.board, f.a);
+  assert.equal(f.state.searchVisible, false);
+  f.render().goBackToBoard();
+  assert.equal(f.state.query, "検索語");
+});
+
+test("DAT一覧へ戻った後もメニューから開くときは通常表示に戻す", () => {
+  const { render } = fixture("useHomeDialogs");
+  render().setArchiveMode("return");
+  assert.equal(render().archiveVisible, true);
+  render().setArchiveMode(null);
+  assert.equal(render().archiveVisible, false);
+  render().openArchives();
+  assert.equal(render().archiveMode, "open");
 });

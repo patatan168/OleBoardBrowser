@@ -51,7 +51,7 @@ import {
   snapThreadScrollbarThumbTop,
 } from "@/functions/thread/threadScrollbar";
 import { supportsNativeScrollCorrection } from "./NativeThreadScrollPlaceholder";
-import { ThreadActivityGraph, type ThreadReferenceMarker } from "./ThreadActivityGraph";
+import { ThreadActivityGraph, type ThreadPostMarker, type ThreadReferenceMarker } from "./ThreadActivityGraph";
 
 const MIN_THUMB_VISUAL_HEIGHT = 24;
 const TRACK_BACKGROUND_COLOR = "#f8fafc";
@@ -130,8 +130,9 @@ type Props = {
   trackTapEnabled: boolean;
   stationaryTouchSlop: number;
   activityBins: readonly ThreadActivityBin[];
+  postMarkers?: readonly ThreadPostMarker[];
   linkMarkers?: readonly ThreadLinkMarker[];
-  linkMarkerUpdateKey?: object;
+  markerUpdateKey?: object;
   referenceMarkers: readonly ThreadReferenceMarker[];
   onInteractionStart?: () => void;
   onScrollToIndex: (index: number) => void;
@@ -192,8 +193,9 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       trackTapEnabled,
       stationaryTouchSlop,
       activityBins,
+      postMarkers,
       linkMarkers,
-      linkMarkerUpdateKey,
+      markerUpdateKey,
       referenceMarkers,
       onInteractionStart,
       onScrollToIndex,
@@ -1079,8 +1081,9 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
         >
           <ThreadActivityGraph
             activityBins={activityBins}
+            postMarkers={postMarkers}
             linkMarkers={linkMarkers}
-            linkMarkerUpdateKey={linkMarkerUpdateKey}
+            markerUpdateKey={markerUpdateKey}
             positionKey={positionKey}
             referenceMarkers={referenceMarkers}
             height={trackSize.height}

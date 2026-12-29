@@ -350,7 +350,8 @@ test("対応Androidの原点解除はFabric描画前の絶対位置へ渡し、�
     scrollbarBusyRef: { current: false },
     correctionDebtRef: { current: 30 },
     scrollbar: { maxScrollOffset: 5000 },
-    scrollOffsetRef: { current: 1530 },
+    physicalScrollOffsetRef: { current: 1500 },
+    scrollOffsetRef: { current: 1500 },
     setCorrectionDebt: (value) => {
       debtState = value;
     },
@@ -364,6 +365,7 @@ test("対応Androidの原点解除はFabric描画前の絶対位置へ渡し、�
   const reconcile = loadCallback("../src/components/home/BoardVirtualizedList.tsx", "reconcileCorrectionDebt", context);
   reconcile();
   assert.equal(debtState, 0);
+  assert.equal(context.scrollOffsetRef.current, 1530);
   assert.deepEqual(JSON.parse(JSON.stringify(rebase)), { sequence: 4, offset: 1530, relative: false });
   assert.deepEqual(moves, []);
   context.scrollbarBusyRef.current = true;

@@ -1,5 +1,15 @@
 /** ホーム一覧向けの可変高仮想スクロールと、共通設定に従う追従つまみを提供する。 */
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Platform,
   RefreshControl,
@@ -42,6 +52,10 @@ import { createBoardItemMeasurements } from "@/functions/board/boardItemMeasurem
 import { createBoardMeasurementBatch } from "@/functions/board/boardMeasurementBatch";
 import {
   areBoardVirtualizedRangesEqual,
+  type BoardListKeyIndex,
+  type BoardListPosition,
+  captureBoardListPosition,
+  createBoardListKeyIndex,
   createBoardVirtualizedLayout,
   getBoardDirectionalPriorityRange,
   getBoardListReplacementOffset,
@@ -54,6 +68,7 @@ import {
   isFastBoardScroll,
   mergeBoardVirtualizedRanges,
   resolveBoardHeightCorrection,
+  resolveBoardListPosition,
   resolveBoardVirtualizedWindowRange,
 } from "@/functions/board/boardVirtualizedList";
 import { createNativeRelativeRebase } from "@/functions/board/nativeRelativeRebase";
@@ -88,6 +103,9 @@ export type HomeVirtualizedCellRenderProps = {
   style: StyleProp<ViewStyle & TextStyle>;
 };
 
+export type BoardListNavigation = { firstVisibleIndex: () => number; jumpTo: (key: string) => void };
+export type HomeListPosition = { scope: string; position: BoardListPosition };
+
 type Props<Item extends HomeVirtualizedItem> = {
   items: readonly Item[];
   getPreviewRow?: (item: Item) => NativeHomePreviewRow;
@@ -95,6 +113,9 @@ type Props<Item extends HomeVirtualizedItem> = {
   scrollToStartKey?: string;
   /** 同じ表示条件で項目を差し替えるときに、表示中の行を保持する。 */
   preservePositionKey?: string;
+  /** 画面を抜ける時だけ位置を記録し、同じ一覧を開き直したときに使う。 */
+  returnPositionRef?: React.RefObject<HomeListPosition | null>;
+  navigationRef?: React.RefObject<BoardListNavigation | null>;
   /** タイトルが複数行になる一覧で、自然高と確定済み外寸を同期する。 */
   stabilizeItemHeight?: boolean;
   /** 一覧の取得中にスクロール領域を先に配置し、初回の行生成と分ける。 */
@@ -140,6 +161,8 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   getPreviewRow,
   scrollToStartKey,
   preservePositionKey,
+  returnPositionRef,
+  navigationRef,
   stabilizeItemHeight = false,
   prepareScrollView = false,
   refreshing = false,
@@ -223,15 +246,12 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const searchStartPending =
     scrollToStartKey !== undefined && committedScrollToStartKeyRef.current !== scrollToStartKey;
 
-  const itemKeys = useMemo(() => items.map((item) => item.key), [items]);
-  const itemIndexByKey = useMemo(() => new Map(items.map((item, index) => [item.key, index])), [items]);
-  const itemKeySignature = useMemo(() => itemKeys.join("\u0000"), [itemKeys]);
-  const renderModelRef = useRef({ id: 1, itemKeySignature, viewportWidth });
-  if (
-    renderModelRef.current.itemKeySignature !== itemKeySignature ||
-    renderModelRef.current.viewportWidth !== viewportWidth
-  ) {
-    renderModelRef.current = { id: renderModelRef.current.id + 1, itemKeySignature, viewportWidth };
+  const committedIndex = useRef<BoardListKeyIndex | undefined>(undefined);
+  const keyIndex = useMemo(() => createBoardListKeyIndex(items, committedIndex.current), [items]);
+  const { keys: itemKeys, indexByKey: itemIndexByKey } = keyIndex;
+  const renderModelRef = useRef({ id: 1, itemKeys, viewportWidth });
+  if (renderModelRef.current.itemKeys !== itemKeys || renderModelRef.current.viewportWidth !== viewportWidth) {
+    renderModelRef.current = { id: renderModelRef.current.id + 1, itemKeys, viewportWidth };
   }
   const renderModelId = renderModelRef.current.id;
   const { heights: preparedHeights, flush: flushPreparedHomeHeights } = usePreparedHomeHeights({
@@ -326,6 +346,34 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
   const measurementsRef = useRef<ReturnType<typeof createBoardItemMeasurements> | null>(null);
   if (measurementsRef.current === null) measurementsRef.current = createBoardItemMeasurements(measurementContext);
   const liveLayoutRef = useRef({ layout, viewportHeight, renderModelId, keys: itemKeys, items, preservePositionKey });
+  const [jump, requestJump] = useState<BoardListPosition | null>(null);
+  const lastJump = useRef(jump);
+  useImperativeHandle(
+    navigationRef,
+    () => ({
+      firstVisibleIndex: () =>
+        getBoardVirtualizedRange(liveLayoutRef.current.layout, scrollOffsetRef.current, 0, 0).start,
+      jumpTo: (key) => requestJump({ key, withinRow: 0 }),
+    }),
+    [],
+  );
+  const restorePending = useRef(true);
+  const saved = restorePending.current && viewportHeight > 0 ? returnPositionRef?.current : null;
+  const target = jump !== lastJump.current ? jump : saved?.scope === preservePositionKey ? saved?.position : null;
+  const restoredOffset = target ? resolveBoardListPosition(target, layout, itemIndexByKey, viewportHeight) : undefined;
+  useLayoutEffect(() => {
+    lastJump.current = jump;
+    if (viewportHeight > 0 && items.length) restorePending.current = false;
+  }, [viewportHeight, items.length, jump]);
+  useLayoutEffect(() => {
+    if (!returnPositionRef) return;
+    return () => {
+      const live = liveLayoutRef.current;
+      if (!live.preservePositionKey || !live.keys.length || !live.viewportHeight) return;
+      const position = captureBoardListPosition(live.keys, live.layout, scrollOffsetRef.current);
+      returnPositionRef.current = position ? { scope: live.preservePositionKey, position } : null;
+    };
+  }, [returnPositionRef]);
   const previous = liveLayoutRef.current;
   const currentOffset = physicalScrollOffsetRef.current + correctionDebt;
   const replacementOffset =
@@ -335,10 +383,13 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     items !== previous.items
       ? getBoardListReplacementOffset(previous, layout, itemIndexByKey, currentOffset, viewportHeight)
       : currentOffset;
-  const resetOffset = searchStartPending ? 0 : replacementOffset !== currentOffset ? replacementOffset : null;
+  const resetOffset = searchStartPending
+    ? 0
+    : (restoredOffset ?? (replacementOffset !== currentOffset ? replacementOffset : null));
   const renderOffset = resetOffset ?? scrollOffsetRef.current;
   useLayoutEffect(() => {
     measurementsRef.current?.commit(measurementContext);
+    committedIndex.current = keyIndex;
     liveLayoutRef.current = { layout, viewportHeight, renderModelId, keys: itemKeys, items, preservePositionKey };
     measurementBatchRef.current?.acknowledge(measuredHeights);
     flushPreparedHomeHeights();
@@ -638,7 +689,9 @@ export function HomeVirtualizedList<Item extends HomeVirtualizedItem>({
     if (scrollActiveRef.current || scrollbarBusyRef.current) return;
     const debt = correctionDebtRef.current;
     if (Math.abs(debt) < 0.5) return;
-    const nextOffset = Math.min(scrollbar.maxScrollOffset, Math.max(0, scrollOffsetRef.current));
+    // 計測直後は次のスクロール通知がまだないため、実位置に最新の補正量を加える。
+    const nextOffset = Math.min(scrollbar.maxScrollOffset, Math.max(0, physicalScrollOffsetRef.current + debt));
+    scrollOffsetRef.current = nextOffset;
     correctionDebtRef.current = 0;
     setCorrectionDebt(0);
     if (Platform.OS === "android" && supportsNativeScrollCorrection) {

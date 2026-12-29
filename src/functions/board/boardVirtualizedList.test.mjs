@@ -343,3 +343,34 @@ test("4000行の末尾検索でも配列の参照回数が行数に比例しな�
   assert.equal(range.end, 4096);
   assert.ok(reads < 80, `末尾検索に${reads}回の参照を使った`);
 });
+
+test("板一覧を開き直しても先頭行と行内のずれを復元し、高さの変化と消えた行を扱う", () => {
+  const keys = ["category", "a", "b", "c", "d"];
+  const layout = createBoardVirtualizedLayout(keys, new Map(), () => 52);
+  const position = boardLayout.captureBoardListPosition(keys, layout, 122);
+  assert.equal(position.key, "b");
+  const next = ["a", "b", "c", "d"];
+  const index = new Map(next.map((key, i) => [key, i]));
+  const updated = createBoardVirtualizedLayout(next, new Map([["a", 67]]), () => 52);
+  assert.equal(boardLayout.resolveBoardListPosition(position, updated, index, 90), 85);
+  assert.equal(boardLayout.resolveBoardListPosition(position, updated, index, 200), 23);
+  assert.equal(boardLayout.resolveBoardListPosition(position, updated, new Map(), 90), undefined);
+  assert.equal(boardLayout.captureBoardListPosition(keys, layout, 0), null);
+});
+
+test("一覧の索引は行の内容だけが変われば再利用し、順序や件数の変更で作り直す", () => {
+  const index = (keys, previous) =>
+    boardLayout.createBoardListKeyIndex(
+      keys.map((key) => ({ key })),
+      previous,
+    );
+  const initial = index(["a", "b"]);
+  assert.equal(index(["a", "b"], initial), initial);
+  const reordered = index(["b", "a"], initial);
+  assert.deepEqual(reordered.keys, ["b", "a"]);
+  assert.equal(reordered.indexByKey.get("a"), 1);
+  assert.equal(initial.indexByKey.get("a"), 0);
+  assert.equal(index([], reordered).indexByKey.size, 0);
+  const embedded = index(["a\0b", "c"]);
+  assert.equal(index(["a", "b\0c"], embedded).indexByKey.get("b\0c"), 1);
+});

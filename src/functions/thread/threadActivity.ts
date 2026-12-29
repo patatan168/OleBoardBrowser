@@ -49,7 +49,7 @@ function isUniformPostingHour(cache: PostingHour) {
 }
 
 /** 時差変更のない同一時間帯では、分秒だけを読み直してローカル時刻を返す。 */
-function parseResponseTimestamp(date: string, hourCache: PostingHour) {
+function parseSameHourTimestamp(date: string, hourCache: PostingHour) {
   const start = hourCache.prefix.length;
   if (start && date.startsWith(hourCache.prefix) && date[start + 2] === ":") {
     hourCache.uniform ??= isUniformPostingHour(hourCache);
@@ -61,6 +61,11 @@ function parseResponseTimestamp(date: string, hourCache: PostingHour) {
       return hourCache.start + ((m1 * 10 + m2) * 60 + s1 * 10 + s2) * 1000;
     }
   }
+  return undefined;
+}
+
+/** 日付とローカル時刻を検証し、同じ時間帯の次の投稿に使う基準時刻を更新する。 */
+function parseFullTimestamp(date: string, hourCache: PostingHour) {
   const match = date.match(RESPONSE_DATE_PATTERN);
   if (!match) return null;
   const yearNumber = Number(match[1]);
@@ -93,10 +98,13 @@ function parseResponseTimestamp(date: string, hourCache: PostingHour) {
 
 /** レス番号方向の各区間について、1分あたり投稿数を計算する。 */
 function calculatePostsPerMinute(items: readonly typeParseDat[], binCount: number) {
-  // 同じ日時は区間をまたいでも一度だけ解析する。時刻帯の変更を持ち越さないよう集計内に限定する。
+  // 同一秒の連投は区間をまたいで再利用し、全レス分の日時を保持しない。
   const hourCache: PostingHour = { prefix: "", start: 0, hour: 0 };
-  const timestampByDate = new Map<string, number | null>();
-  return Array.from({ length: binCount }, (_, binIndex) => {
+  const parsedDates = new Map<string, number | null>();
+  let previousDate: string | undefined;
+  let previousTimestamp = 0;
+  const rates: number[] = [];
+  for (let binIndex = 0; binIndex < binCount; binIndex++) {
     const startIndex = Math.floor((binIndex * items.length) / binCount);
     const endIndex = Math.max(startIndex + 1, Math.floor(((binIndex + 1) * items.length) / binCount));
     let count = 0;
@@ -104,21 +112,28 @@ function calculatePostsPerMinute(items: readonly typeParseDat[], binCount: numbe
     let latest = -Infinity;
     for (let index = startIndex; index < endIndex; index += 1) {
       const date = items[index].date;
-      let timestamp = timestampByDate.get(date);
+      let timestamp = date === previousDate ? previousTimestamp : parsedDates.get(date);
       if (timestamp === undefined) {
-        timestamp = parseResponseTimestamp(date, hourCache);
-        timestampByDate.set(date, timestamp);
+        timestamp = parseSameHourTimestamp(date, hourCache);
+        if (timestamp === undefined) {
+          // ツリー表示で時間帯を行き来しても、完全な日時解析は一度だけにする。
+          timestamp = parseFullTimestamp(date, hourCache);
+          parsedDates.set(date, timestamp);
+          previousDate = undefined;
+        } else {
+          previousTimestamp = timestamp;
+          previousDate = date;
+        }
       }
       if (timestamp === null) continue;
       count += 1;
       earliest = Math.min(earliest, timestamp);
       latest = Math.max(latest, timestamp);
     }
-    if (count < 2) return 0;
     const duration = latest - earliest;
-    if (duration <= 0) return count;
-    return ((count - 1) * MINUTE_IN_MILLISECONDS) / duration;
-  });
+    rates.push(count < 2 ? 0 : duration <= 0 ? count : ((count - 1) * MINUTE_IN_MILLISECONDS) / duration);
+  }
+  return rates;
 }
 
 /**
@@ -128,27 +143,34 @@ function calculatePostsPerMinute(items: readonly typeParseDat[], binCount: numbe
  * @returns 0〜1へ正規化した、グラフの横位置と配色に使う強度。
  */
 export function normalizeThreadActivityRates(rates: readonly number[]) {
-  const logarithmicRates = rates.map((rate) => Math.log1p(Math.max(0, rate)));
-  const maximum = Math.max(...logarithmicRates, 0);
-  if (maximum <= 0) return logarithmicRates.map(() => 0);
-
-  const baseIntensities = logarithmicRates.map((rate) => rate / maximum);
-  const positiveRates = logarithmicRates.filter((rate) => rate > 0);
-  if (positiveRates.length < 2) return baseIntensities;
-
-  const minimumPositive = Math.min(...positiveRates);
-  const rateRatio = Math.exp(maximum - minimumPositive);
-  if (rateRatio < MIN_ACTIVITY_RATE_RATIO_FOR_STRETCH) {
-    return baseIntensities.map((intensity) => intensity * STABLE_ACTIVITY_MAX_INTENSITY);
+  const intensities: number[] = [];
+  let maximum = 0;
+  let minimumPositive = Infinity;
+  let positiveCount = 0;
+  for (const rate of rates) {
+    const value = Math.log1p(Math.max(0, rate));
+    intensities.push(value);
+    maximum = Math.max(maximum, value);
+    if (value > 0) {
+      minimumPositive = Math.min(minimumPositive, value);
+      positiveCount++;
+    }
   }
+  if (maximum <= 0) return intensities;
 
   const range = maximum - minimumPositive;
-  return logarithmicRates.map((rate) => {
-    if (rate <= 0) return 0;
-    const relative = (rate - minimumPositive) / range;
-    const emphasized = relative ** ACTIVITY_CONTRAST_EXPONENT;
-    return MIN_VISIBLE_ACTIVE_INTENSITY + emphasized * (1 - MIN_VISIBLE_ACTIVE_INTENSITY);
-  });
+  const stable = positiveCount >= 2 && Math.exp(range) < MIN_ACTIVITY_RATE_RATIO_FOR_STRETCH;
+  for (let i = 0; i < intensities.length; i++) {
+    const value = intensities[i];
+    if (value <= 0) continue;
+    if (positiveCount < 2 || stable) {
+      intensities[i] = (value / maximum) * (stable ? STABLE_ACTIVITY_MAX_INTENSITY : 1);
+    } else {
+      const emphasized = ((value - minimumPositive) / range) ** ACTIVITY_CONTRAST_EXPONENT;
+      intensities[i] = MIN_VISIBLE_ACTIVE_INTENSITY + emphasized * (1 - MIN_VISIBLE_ACTIVE_INTENSITY);
+    }
+  }
+  return intensities;
 }
 
 /**

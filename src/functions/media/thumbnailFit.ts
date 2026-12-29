@@ -1,3 +1,5 @@
+import type { MediaLink } from "./mediaUrl.ts";
+
 /** サムネイル画像を引いて表示するときの最小倍率。 */
 export const MIN_ADAPTIVE_THUMBNAIL_SCALE = 0.5;
 /** サムネイル表示の最大倍率。 */
@@ -31,6 +33,11 @@ export function getStableThumbnailDimensions(
   if (current?.url === url) return current;
   if (![width, height].every((value) => Number.isFinite(value) && value > 0)) return null;
   return { url, width, height };
+}
+
+/** 配信候補の選択と縮小デコードに、実際に描画する高さを使う。 */
+export function getPosterHeight(format: MediaLink["youtubePoster"], width: number, height: number) {
+  return format === "wide" ? (width * 9) / 16 : height;
 }
 
 const YOUTUBE_POSTERS = [

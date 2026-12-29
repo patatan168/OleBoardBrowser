@@ -3,7 +3,12 @@ import type { typeParseDat } from "../dat/parseDat.ts";
 import { MEDIA_LAYOUT_IMAGE, mayBeMediaUrl } from "../media/mediaUrl.ts";
 import type { NgMatch } from "../ng/ngRules.ts";
 import { matchHttpUrls } from "../url/httpUrl.ts";
-import { classifyResponseLinkMarkerUrl, mayContainResponseSocialUrl, type ResponseUrlKind } from "./responseUrl.ts";
+import {
+  classifyResponseLinkMarkerUrl,
+  mayContainBoardDestination,
+  mayContainResponseSocialUrl,
+  type ResponseUrlKind,
+} from "./responseUrl.ts";
 
 /** 一覧の表示順を縦軸にした、レスごとのリンクマーカー。 */
 export type ThreadLinkMarker = { responseKey: string; position: number; kind: ResponseUrlKind };
@@ -58,8 +63,8 @@ function hasSameThreadLinkMarkerScope(previous: ThreadLinkMarkerRequest, next: T
   return previous.threadUrl === next.threadUrl && previous.knownBoardUrls === next.knownBoardUrls;
 }
 
-/** 同じレスの丸印を表示順の変化やメタデータ補完をまたいで対応付ける。 */
-function getLinkMarkerResponseKey(item: ResponseLinkSource): string {
+/** 同じレスのマーカーを表示順の変化やメタデータ補完をまたいで対応付ける。 */
+export function getMarkerResponseKey(item: ResponseLinkSource): string {
   return `${item.index}:${item.hash}`;
 }
 
@@ -75,38 +80,56 @@ export function hasSameThreadLinkMarkerRequest(
 ): boolean {
   if (previous === next) return true;
   if (!previous || !next || !hasSameThreadLinkMarkerScope(previous, next)) return false;
-  return (
-    previous.items.length === next.items.length &&
-    next.items.every((item, index) => {
-      const previousItem = previous.items[index];
-      const body = getLinkMarkerBody(next, item);
-      return (
-        body === getLinkMarkerBody(previous, previousItem) &&
-        (body === undefined || (item.index === previousItem.index && item.hash === previousItem.hash))
-      );
-    })
-  );
+  return previous.items.length === next.items.length && hasSameLinkPrefix(previous, next);
+}
+
+/** 追記・補完後も以前の一覧の各位置に同じ表示本文があるか確認する。 */
+function hasSameLinkPrefix(previous: ThreadLinkMarkerRequest, next: ThreadLinkMarkerRequest): boolean {
+  const sameVisibility = previous.isContentVisible === next.isContentVisible;
+  for (let index = 0; index < previous.items.length; index++) {
+    const item = next.items[index];
+    const original = previous.items[index];
+    if (item === original && sameVisibility) continue;
+    const body = getLinkMarkerBody(next, item);
+    if (body !== getLinkMarkerBody(previous, original)) return false;
+    if (body !== undefined && (item.index !== original.index || item.hash !== original.hash)) return false;
+  }
+  return true;
+}
+
+/** 追記前の丸印は識別キーを保ったまま、新しい一覧の長さに合わせる。 */
+function resizeLinkMarkers(result: ThreadLinkMarkerResult, last: number) {
+  return result.markers.map(({ responseKey, kind, listIndex }) => ({
+    responseKey,
+    kind,
+    listIndex,
+    position: listIndex / last,
+  }));
 }
 
 /**
- * 分類済み一覧から順序を変えずに抽出した検索結果へ、丸印の位置だけを付け替える。
+ * 分類済み一覧の検索・URLなしの追記では、丸印の位置だけを付け替える。
  * 元のレスが見つからない場合や分類途中の場合は通常の分類へ戻す。
  */
 export function projectThreadLinkMarkers(
   result: ThreadLinkMarkerResult | null,
   request: ThreadLinkMarkerRequest | null,
 ): readonly ClassifiedThreadLinkMarker[] | undefined {
-  if (
-    !result ||
-    result.partial ||
-    !request ||
-    !hasSameThreadLinkMarkerScope(result.request, request) ||
-    result.request.isContentVisible !== request.isContentVisible
-  )
-    return undefined;
+  if (!result || result.partial || !request || !hasSameThreadLinkMarkerScope(result.request, request)) return undefined;
   const source = result.request.items;
-  if (source === request.items) return result.markers;
-  if (source.length < request.items.length) return undefined;
+  const sameVisibility = result.request.isContentVisible === request.isContentVisible;
+  if (source.length === request.items.length) {
+    if (sameVisibility && source === request.items) return result.markers;
+    return hasSameThreadLinkMarkerRequest(result.request, request) ? result.markers : undefined;
+  }
+  if (source.length < request.items.length) {
+    for (let index = source.length; index < request.items.length; index++) {
+      if (request.items[index].bodyHasUrlScheme !== false) return undefined;
+    }
+    if (!hasSameLinkPrefix(result.request, request)) return undefined;
+    return result.markers.length ? resizeLinkMarkers(result, request.items.length - 1) : result.markers;
+  }
+  if (!sameVisibility) return undefined;
   const markers: ClassifiedThreadLinkMarker[] = [];
   const maxIndex = Math.max(1, request.items.length - 1);
   let cursor = 0;
@@ -149,12 +172,16 @@ export function getVisibleThreadLinkMarkers(
     kindsByBody.set(result.request.items[listIndex].body, kind);
   }
   const maxIndex = Math.max(1, request.items.length - 1);
-  const markers: ClassifiedThreadLinkMarker[] = [];
-  for (const [index, item] of request.items.entries()) {
+  const previousLength = result.request.items.length;
+  const appended =
+    !result.partial && previousLength < request.items.length && hasSameLinkPrefix(result.request, request);
+  const markers: ClassifiedThreadLinkMarker[] = appended ? resizeLinkMarkers(result, maxIndex) : [];
+  for (let index = appended ? previousLength : 0; index < request.items.length; index++) {
+    const item = request.items[index];
     const body = getLinkMarkerBody(request, item);
     const kind = body === undefined ? undefined : kindsByBody.get(body);
     if (kind)
-      markers.push({ responseKey: getLinkMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
+      markers.push({ responseKey: getMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
   }
   return markers;
 }
@@ -162,7 +189,7 @@ export function getVisibleThreadLinkMarkers(
 /** 本文の出現順に関係なく、優先順位が最も高いリンク種別を返す。 */
 function findHighestPriorityLink(
   body: string,
-  knownBoardUrls: ReadonlySet<string>,
+  knownBoardUrls: ReadonlySet<string> | null,
   ignoredPriority = 0,
 ): ResponseUrlKind | null {
   let highestKind: ResponseUrlKind | null = null;
@@ -171,12 +198,15 @@ function findHighestPriorityLink(
     const url = match[0];
     const link = classifyResponseLinkMarkerUrl(url, knownBoardUrls, highestPriority);
     if (!link) continue;
-    if (link.kind === "x") return link.kind;
-    const priority = link.kind === "youtube" ? 3 : link.mediaType === "image" ? 2 : 1;
+    if (link.kind === "board" || (!knownBoardUrls && link.kind === "x")) return link.kind;
+    const priority = link.kind === "x" ? 4 : link.kind === "youtube" ? 3 : link.mediaType === "image" ? 2 : 1;
     if (priority <= highestPriority) continue;
     // 上位候補が残る場合だけ、後続の本文をURL単位で分類する。
     const remainingStart = match.index + url.length;
-    if (priority === 2 || (priority === 1 && body.length - remainingStart >= MIN_LINK_LOOKAHEAD_LENGTH)) {
+    if (
+      !knownBoardUrls &&
+      (priority === 2 || (priority === 1 && body.length - remainingStart >= MIN_LINK_LOOKAHEAD_LENGTH))
+    ) {
       const remaining = body.slice(remainingStart);
       if ((priority === 2 || !mayBeMediaUrl(remaining)) && !mayContainResponseSocialUrl(remaining)) return link.kind;
     }
@@ -188,16 +218,23 @@ function findHighestPriorityLink(
 
 /** 画像の高さヒントがあるレスは上位候補を先に探し、見つからなければ通常の優先順で判定する。 */
 function resolveLinkMarkerKind(item: ResponseLinkSource, knownBoardUrls: ReadonlySet<string>): ResponseUrlKind | null {
-  if (hasStandaloneHighestPriorityLink(item.body, knownBoardUrls)) return "x";
+  // 既知の板と、板一覧に依存しないスレッドURLがある場合はXや画像の後も調べる。
+  if (
+    (knownBoardUrls.size && item.body.length < MIN_LINK_LOOKAHEAD_LENGTH) ||
+    mayContainBoardDestination(item.body, knownBoardUrls)
+  ) {
+    return findHighestPriorityLink(item.body, knownBoardUrls);
+  }
+  if (hasStandaloneHighestPriorityLink(item.body)) return "x";
   if (item.mediaLayoutHint === MEDIA_LAYOUT_IMAGE) {
-    const preferred = findHighestPriorityLink(item.body, knownBoardUrls, 1);
+    const preferred = findHighestPriorityLink(item.body, null, 1);
     if (preferred) return preferred;
   }
-  return findHighestPriorityLink(item.body, knownBoardUrls);
+  return findHighestPriorityLink(item.body, null);
 }
 
 /** 長い本文の空白で区切られたX候補だけを検証し、前方のリンクの分類を省く。 */
-function hasStandaloneHighestPriorityLink(body: string, knownBoardUrls: ReadonlySet<string>): boolean {
+function hasStandaloneHighestPriorityLink(body: string): boolean {
   if (body.length < MIN_LINK_LOOKAHEAD_LENGTH) return false;
   const firstScheme = body.indexOf("://");
   if (firstScheme < 0 || body.indexOf("://", firstScheme + 3) < 0) return false;
@@ -206,7 +243,7 @@ function hasStandaloneHighestPriorityLink(body: string, knownBoardUrls: Readonly
   const candidate = STANDALONE_X_LINK_PATTERN.exec(body)?.[1];
   if (candidate === undefined) return false;
   const match = matchHttpUrls(candidate).next().value;
-  return match !== undefined && classifyResponseLinkMarkerUrl(match[0], knownBoardUrls, 3)?.kind === "x";
+  return match !== undefined && classifyResponseLinkMarkerUrl(match[0], null, 3)?.kind === "x";
 }
 
 /**
@@ -229,7 +266,7 @@ export async function createThreadLinkMarkers(
     reusableMarkers: readonly ClassifiedThreadLinkMarker[];
     onPartial: (markers: readonly ClassifiedThreadLinkMarker[]) => void;
   },
-): Promise<ClassifiedThreadLinkMarker[] | null> {
+): Promise<readonly ClassifiedThreadLinkMarker[] | null> {
   if (signal?.aborted) return null;
   let linkKindByResponse = linkKindsByKnownBoards.get(knownBoardUrls);
   if (!linkKindByResponse) {
@@ -237,27 +274,31 @@ export async function createThreadLinkMarkers(
     linkKindsByKnownBoards.set(knownBoardUrls, linkKindByResponse);
   }
   const maxIndex = Math.max(1, items.length - 1);
-  const markers: ClassifiedThreadLinkMarker[] = [];
+  // 再利用分以外の丸印が増えるまでは、表示済みの一覧をそのまま返せるようにする。
+  let markers: ClassifiedThreadLinkMarker[] | undefined;
   const reusableMarkers = options?.reusableMarkers ?? [];
   let nextReusableIndex = 0;
   let publishPartial = options?.onPartial;
   let deadline = performance.now() + LINK_MARKER_BATCH_BUDGET_MS;
-  for (const [index, item] of items.entries()) {
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
     const reusableMarker = reusableMarkers[nextReusableIndex];
     if (reusableMarker?.listIndex === index) {
-      markers.push(reusableMarker);
+      markers?.push(reusableMarker);
       nextReusableIndex += 1;
       continue;
     }
     if (item.bodyHasUrlScheme === false || !isContentVisible(item)) continue;
     const cachedKind = linkKindByResponse.get(item);
     const kind = cachedKind === undefined ? resolveLinkMarkerKind(item, knownBoardUrls) : cachedKind;
-    if (kind)
-      markers.push({ responseKey: getLinkMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
+    if (kind) {
+      markers ??= reusableMarkers.slice(0, nextReusableIndex);
+      markers.push({ responseKey: getMarkerResponseKey(item), listIndex: index, position: index / maxIndex, kind });
+    }
     if (cachedKind === undefined) {
       linkKindByResponse.set(item, kind);
       if (index + 1 < items.length && performance.now() >= deadline) {
-        if (publishPartial && markers.length > nextReusableIndex) {
+        if (publishPartial && markers) {
           // 後方の分類済みマーカーも含め、描画を一度だけ先行させる。
           publishPartial(markers.concat(reusableMarkers.slice(nextReusableIndex)));
           publishPartial = undefined;
@@ -269,5 +310,5 @@ export async function createThreadLinkMarkers(
       }
     }
   }
-  return markers;
+  return markers ?? reusableMarkers;
 }

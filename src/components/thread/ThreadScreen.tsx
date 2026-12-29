@@ -717,7 +717,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                   trackTapEnabled={interactionSettings.threadScrollbarTrackTapEnabled}
                   stationaryTouchSlop={interactionSettings.threadScrollbarStationaryTouchSlop}
                   source={scrollbarSource}
-                  linkMarkerUpdateKey={parsedDat}
+                  markerUpdateKey={parsedDat}
                   onInteractionStart={handleScrollbarInteractionStart}
                   onScrollToIndex={stopAutoScrollOnScrollbar}
                   onDragEnd={handleScrollbarDragEnd}

@@ -10,6 +10,7 @@ export const DEFAULT_IMAGE_DOWNLOAD_SIZE_LIMIT_MB = 10;
 
 export type MediaDisplaySettings = {
   thumbnailSize: ThumbnailSize;
+  alwaysDeferThumbnails: boolean;
   deferThumbnailsOnCellular: boolean;
   imageDownloadSizeLimitEnabled: boolean;
   imageDownloadSizeLimitMb: number;
@@ -23,6 +24,7 @@ export type MediaDisplaySettings = {
 
 export const DEFAULT_MEDIA_DISPLAY_SETTINGS: MediaDisplaySettings = {
   thumbnailSize: "medium",
+  alwaysDeferThumbnails: false,
   deferThumbnailsOnCellular: true,
   imageDownloadSizeLimitEnabled: false,
   imageDownloadSizeLimitMb: DEFAULT_IMAGE_DOWNLOAD_SIZE_LIMIT_MB,
@@ -55,6 +57,7 @@ export function normalizeMediaDisplaySettings(value: unknown): MediaDisplaySetti
     : DEFAULT_IMAGE_DOWNLOAD_SIZE_LIMIT_MB;
   return {
     thumbnailSize,
+    alwaysDeferThumbnails: settings.alwaysDeferThumbnails === true,
     deferThumbnailsOnCellular:
       typeof settings.deferThumbnailsOnCellular === "boolean"
         ? settings.deferThumbnailsOnCellular
@@ -119,4 +122,21 @@ export async function saveMediaDisplaySettings(settings: MediaDisplaySettings) {
  */
 export function getThumbnailWidth(size: ThumbnailSize) {
   return THUMBNAIL_WIDTHS[size];
+}
+
+export type PortableMediaSettings = Omit<MediaDisplaySettings, "saveDirectoryUri" | "saveDirectoryName">;
+
+/** 書き出し・復元の両方で、端末固有の保存先を除いた移行対象だけを選ぶ。 */
+export function createPortableMediaSettings(mediaSettings: MediaDisplaySettings): PortableMediaSettings {
+  return {
+    thumbnailSize: mediaSettings.thumbnailSize,
+    alwaysDeferThumbnails: mediaSettings.alwaysDeferThumbnails,
+    deferThumbnailsOnCellular: mediaSettings.deferThumbnailsOnCellular,
+    imageDownloadSizeLimitEnabled: mediaSettings.imageDownloadSizeLimitEnabled,
+    imageDownloadSizeLimitMb: mediaSettings.imageDownloadSizeLimitMb,
+    allowUnknownImageSize: mediaSettings.allowUnknownImageSize,
+    saveMediaImmediately: mediaSettings.saveMediaImmediately,
+    mosaicEnabled: mediaSettings.mosaicEnabled,
+    negativeThreshold: mediaSettings.negativeThreshold,
+  };
 }

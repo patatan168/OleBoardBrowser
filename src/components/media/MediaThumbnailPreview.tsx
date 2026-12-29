@@ -26,6 +26,7 @@ import { nativeAdaptiveThumbnailFit } from "@/functions/media/nativeThumbnailFit
 import {
   canDownscaleYouTubePoster,
   getAdaptiveThumbnailZoom,
+  getPosterHeight,
   getStableThumbnailDimensions,
   getThumbnailZoomLayout,
   isYouTubePlaceholder,
@@ -63,7 +64,7 @@ type AlbumPreviewProps = PreviewFrame & {
 type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
   blurred: boolean;
   fullScale?: boolean;
-  youtube?: boolean;
+  youtube?: MediaLink["youtubePoster"];
   onMissing?: () => void;
   onReady?: () => void;
   transition?: number;
@@ -268,7 +269,7 @@ function LoadingMediaThumbnail({
   blurred,
   dark,
   fullScale: explicitFullScale,
-  youtube = false,
+  youtube,
   onMissing,
   height,
   imageSizePolicy,
@@ -290,6 +291,8 @@ function LoadingMediaThumbnail({
       ? getAdaptiveThumbnailZoom(currentDimensions.width, currentDimensions.height, width, height)
       : 1;
 
+  // 4:3配信版の上下の黒帯だけを除き、16:9の映像部分は左右まで残す。
+  const posterHeight = getPosterHeight(youtube, width, height);
   const contentFit = fullScale ? "cover" : (nativeAdaptiveThumbnailFit ?? "contain");
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {
@@ -318,13 +321,14 @@ function LoadingMediaThumbnail({
         !youtube ||
         (Platform.OS === "android" &&
           fullScale &&
-          canDownscaleYouTubePoster(width * PixelRatio.get(), height * PixelRatio.get()))
+          canDownscaleYouTubePoster(width * PixelRatio.get(), posterHeight * PixelRatio.get()))
       }
       cachePolicy={thumbnailCachePolicy}
       contentFit={contentFit}
       enforceEarlyResizing
       imageStyle={[
         measuresImageDimensions && !currentDimensions && styles.previewAwaitingDimensions,
+        youtube === "wide" && { height: posterHeight, top: (height - posterHeight) / 2, bottom: "auto" },
         zoom > 1 && getThumbnailZoomLayout(width, height, zoom),
       ]}
       imageSizePolicy={imageSizePolicy}
@@ -510,7 +514,7 @@ export const MediaPreview = memo(function MediaPreview({
     );
   }
   // キャッシュ済みの代替画像も通常の取得時と同じ寸法判定を通す。
-  const youtube = media.type === "video" && isYouTubeThumbnailUrl(media.previewUrl);
+  const youtube = media.youtubePoster;
   const thumbnail = (
     <AdaptiveCachedMediaThumbnail
       key={previewUrl}
@@ -530,7 +534,7 @@ export const MediaPreview = memo(function MediaPreview({
       dark={dark}
       imageSizePolicy={imageSizePolicy}
       onReady={onReady}
-      fullScale={youtube || isYouTubeThumbnailUrl(media.url)}
+      fullScale={Boolean(youtube) || isYouTubeThumbnailUrl(media.url)}
       transition={Platform.OS === "android" ? 0 : 120}
     />
   );

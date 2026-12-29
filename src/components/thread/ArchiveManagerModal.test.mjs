@@ -13,7 +13,7 @@ function fixture(archive, confirmDeletion = async () => true) {
     responseCount: 1,
     importedAt: 0,
     byteLength: 80,
-    encoding: "utf-8",
+    encoding: "UTF-8",
   };
   const opened = [];
   const native = Object.fromEntries(
@@ -40,6 +40,7 @@ function fixture(archive, confirmDeletion = async () => true) {
   );
   const props = {
     visible: true,
+    restoring: false,
     onClose: () => {
       props.visible = false;
     },
@@ -110,4 +111,103 @@ test("削除確認中にアーカイブ画面を閉じたら、遅れて同意�
   resolveConfirm(true);
   await f.settle();
   assert.equal(deletes, 0);
+});
+
+test("DAT一覧はスレッドから戻る時だけスライドを省く", () => {
+  const f = fixture({});
+  const animation = () => f.render().find((node) => node.type === "Modal").props.animationType;
+  assert.equal(animation(), "slide");
+  f.props.visible = false;
+  f.render();
+  f.props.restoring = true;
+  f.props.visible = true;
+  assert.equal(animation(), "none");
+});
+
+/** 表示文言から操作ボタンを選ぶ。 */
+function button(f, label) {
+  return f
+    .render()
+    .find(
+      (node) =>
+        node.type === "Pressable" && [node.props.children].flat().some((child) => child?.props?.children === label),
+    ).props;
+}
+
+test("一覧の再描画では全件のIDを調べず、選択分の出力時だけ表示順に抽出する", async () => {
+  let reads = 0;
+  const entries = Array.from({ length: 4000 }, (_, i) => ({
+    get id() {
+      reads++;
+      return i === 50 ? "test-archive" : String(i);
+    },
+  }));
+  const exported = [];
+  const f = fixture({
+    loadArchiveEntries: async () => entries,
+    exportThreadArchives: async (targets) => {
+      exported.push(...targets);
+      return "downloaded";
+    },
+  });
+  f.render();
+  await f.settle();
+  button(f, "選択してDAT出力").onPress();
+  assert.equal(button(f, "選択分を出力").disabled, true);
+  f.row()
+    .find((node) => node.props.accessibilityRole === "checkbox")
+    .props.onPress();
+  const submit = button(f, "選択分を出力");
+  assert.equal(submit.disabled, false);
+  assert.equal(reads, 0);
+  submit.onPress();
+  await f.settle();
+  assert.equal(reads, entries.length);
+  assert.deepEqual(exported, [entries[50]]);
+  assert.equal(button(f, "選択してDAT出力").disabled, false);
+});
+
+test("閲覧中は一覧の描画を止め、戻ったら保存済みの一覧を先に表示して最新の索引に差し替える", async () => {
+  const previous = [{ id: "old" }];
+  const next = [{ id: "new" }];
+  let loads = 0;
+  const f = fixture({ loadArchiveEntries: async () => (++loads === 1 ? previous : next) });
+  f.render();
+  await f.settle();
+  f.props.visible = false;
+  assert.deepEqual(f.render(), []);
+  f.props.visible = true;
+  f.props.restoring = true;
+  const data = () => f.render().find((n) => n.type === "FlatList").props.data;
+  assert.equal(data(), previous);
+  assert.equal(
+    f.render().some((n) => n.type === "ActivityIndicator"),
+    false,
+  );
+  await f.settle();
+  assert.equal(data(), next);
+});
+
+test("閉じる前に開始した削除の遅い完了が再表示後の一覧を上書きしない", async () => {
+  let finish;
+  const f = fixture({
+    deleteArchiveEntry: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  f.render();
+  await f.settle();
+  f.row()
+    .find((node) => node.props.accessibilityLabel === "検証アーカイブを削除")
+    .props.onPress();
+  await f.settle();
+  f.props.visible = false;
+  f.render();
+  f.props.visible = true;
+  f.render();
+  await f.settle();
+  finish([]);
+  await f.settle();
+  assert.deepEqual(f.render().find((n) => n.type === "FlatList").props.data, [f.entry]);
 });
