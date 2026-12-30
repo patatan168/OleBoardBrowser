@@ -13,6 +13,7 @@ const getRowKey = (item: typeParseDat) => String(item.index);
 type Props = {
   items: readonly typeParseDat[];
   initialIndex: number;
+  decelerationRate?: number | "normal";
   viewportHeight: number;
   scrollEnabled: boolean;
   /** Androidは定数で初期化し、表示する行だけ高さを見積もる。 */
@@ -27,6 +28,7 @@ type Props = {
 export function IdentityPopupList({
   items,
   initialIndex,
+  decelerationRate,
   viewportHeight,
   scrollEnabled,
   initialRowHeight,
@@ -39,11 +41,11 @@ export function IdentityPopupList({
   if (items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT) {
     return (
       <ThreadVirtualizedList
+        decelerationRate={decelerationRate}
         data={items}
         initialScrollIndex={initialIndex}
         initialScrollAlignment="start"
         initialViewportHeight={viewportHeight}
-        drawDistance={viewportHeight}
         estimatedItemHeight={initialRowHeight ?? estimatedItemHeight}
         getPreparedItemHeight={initialRowHeight === undefined ? undefined : estimatedItemHeight}
         getItemLayoutCacheKey={getItemLayoutCacheKey}
@@ -60,6 +62,7 @@ export function IdentityPopupList({
   }
   return (
     <FlatList
+      decelerationRate={decelerationRate}
       ref={initialScroll.listRef}
       data={items}
       initialNumToRender={IDENTITY_POPUP_INITIAL_RENDER_COUNT}

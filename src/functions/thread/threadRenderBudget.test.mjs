@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getThreadDrawDistance, getThreadMediaReserve } from "./threadRenderBudget.ts";
+import { getPopupDrawReserve, getThreadDrawDistance, getThreadMediaReserve } from "./threadRenderBudget.ts";
 import { calculateVirtualizedRenderRange } from "./virtualizedRenderRange.ts";
 
 const GiB = 1024 ** 3;
@@ -52,4 +52,16 @@ test("通常時も画像の先読みを広げた時も短いレスの描画件�
       assert.ok(range.rendered.end >= range.visible.end);
     }
   }
+});
+
+test("ポップアップの前後の描画予算は端でも合計を維持し、内容のない側に使わない", () => {
+  const distance = getThreadDrawDistance(750, 3 * GiB);
+  const reserveAt = (offset) => getPopupDrawReserve(distance, 750, offset, 10750);
+  assert.deepEqual(reserveAt(0), { before: 0, after: 4800 });
+  assert.deepEqual(reserveAt(5000), { before: 2400, after: 2400 });
+  assert.deepEqual(reserveAt(9500), { before: 4300, after: 500 });
+  assert.deepEqual(reserveAt(10100), { before: 4800, after: 0 });
+  assert.deepEqual(getPopupDrawReserve(2400, 750, 200, 1200), { before: 200, after: 250 });
+  assert.deepEqual(getPopupDrawReserve(2400, 750, 0, 50000), { before: 0, after: 6000 });
+  assert.deepEqual(getPopupDrawReserve(2400, 0, 0, 50000), { before: 0, after: 0 });
 });

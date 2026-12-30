@@ -211,6 +211,8 @@ export function hasFixedHeightAdjustmentChanged(
 type CalculateVirtualizedRenderRangeParams = {
   beforeItemLimit: number;
   drawDistance: number;
+  /** 巨大な1行の中で距離を使い切る場合にも確保する前後の件数。 */
+  minimumReserveItems?: number;
   drawDistanceAfter?: number;
   drawDistanceBefore?: number;
   indexAtOffset: (offset: number) => number;
@@ -263,6 +265,12 @@ export function calculateVirtualizedDrawRange(
   const offset = Math.max(0, logicalOffset);
   let start = indexAtOffset(Math.max(0, offset - Math.max(0, drawDistanceBefore)));
   let end = indexAtOffset(offset + viewportHeight + Math.max(0, drawDistanceAfter));
+  const reserve = params.minimumReserveItems ?? 0;
+  if (reserve > 0) {
+    visibleRange ??= getVisibleRange(params);
+    start = Math.max(0, Math.min(start, visibleRange.start - reserve));
+    end = Math.min(itemCount - 1, Math.max(end, visibleRange.end + reserve));
+  }
   if (end - start + 1 > maxRenderedItems) {
     const visible = visibleRange ?? getVisibleRange(params);
     const beforeCount = Math.min(beforeItemLimit, visible.start - start);

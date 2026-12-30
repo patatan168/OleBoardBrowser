@@ -33,6 +33,7 @@ type Props = PopupResponseRowProps &
     items: readonly typeParseDat[];
     embedded?: boolean;
     gestureOverlay?: ReactNode;
+    decelerationRate?: number | "normal";
     interactionEnabled: boolean;
     onGestureClose: () => void;
     canGoBack: boolean;
@@ -44,6 +45,7 @@ const NATIVE_POPUP_VERTICAL_MARGIN = 64;
 
 /** 同じ名前・ID・ワッチョイのレスを、端末中央の一覧ダイアログへ表示する。 */
 export function IdentityPostsPopup({
+  decelerationRate,
   kind,
   value,
   sourceResponseNumber,
@@ -155,10 +157,13 @@ export function IdentityPostsPopup({
           />
           <IdentityPopupList
             items={items}
+            decelerationRate={decelerationRate}
             initialIndex={initialIndex}
             viewportHeight={Math.max(1, maxDialogHeight - IDENTITY_POPUP_HEADER_HEIGHT)}
             initialRowHeight={
-              Platform.OS === "android" ? getPopupInitialRowHeight(responseHeaderLineHeight, bodyLineHeight) : undefined
+              Platform.OS === "android"
+                ? getPopupInitialRowHeight(responseHeaderLineHeight, bodyLineHeight, bodyTopMargin)
+                : undefined
             }
             estimatedItemHeight={estimatedItemHeight}
             getItemLayoutCacheKey={getItemLayoutCacheKey}

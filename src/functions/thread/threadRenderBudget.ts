@@ -26,3 +26,14 @@ export function getThreadMediaReserve(drawDistance: number, viewportHeight: numb
   if (!(drawDistance > 0 && viewportHeight > 0)) return 0;
   return Math.min(3 * drawDistance, 4.5 * viewportHeight);
 }
+
+/** ポップアップ端で余った描画距離を反対側に振り分け、往復しても合計予算を増やさない。 */
+export function getPopupDrawReserve(drawDistance: number, viewportHeight: number, offset: number, totalHeight: number) {
+  const reserve = Math.max(0, Math.min(2 * drawDistance, 4 * viewportHeight));
+  const before = Math.max(0, offset);
+  const after = Math.max(0, totalHeight - viewportHeight - before);
+  return {
+    before: Math.min(before, reserve + Math.max(0, reserve - after)),
+    after: Math.min(after, reserve + Math.max(0, reserve - before)),
+  };
+}

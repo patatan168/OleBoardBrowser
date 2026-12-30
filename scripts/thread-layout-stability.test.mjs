@@ -22,7 +22,7 @@ import {
 } from "../src/functions/thread/responseLayoutTestData.ts";
 import { getTextarAdvanceRatio } from "../src/functions/thread/textarAdvance.ts";
 import { getThreadScrollbarDragDistance } from "../src/functions/thread/threadScrollbar.ts";
-import { getInitialItemViewPosition } from "../src/functions/thread/virtualizedRenderRange.ts";
+import { getInitialItemViewPosition, getPopupMountRange } from "../src/functions/thread/virtualizedRenderRange.ts";
 import { loadProjectModule } from "./helpers/loadProjectModule.mjs";
 
 const listSource = await readFile(
@@ -1529,4 +1529,47 @@ test("表示設定を繰り返し変えても現行モデルにある本文の�
     assert.equal(ready.size, 2001);
     assert.ok(ready.has("shared") && ready.has(rows[0]) && !ready.has("waiting"));
   }
+});
+
+test("ツリーと投稿者一覧は初期配置を軽く保ち、フリック中は通常レスと同じ反転範囲を描く", () => {
+  const { getResponseScrollMountRange } = loadProjectModule(
+    new URL("../src/functions/thread/prioritizedMountRange.ts", import.meta.url),
+  );
+  const context = {
+    model: { indexAtOffset: (offset) => Math.floor(offset / 80) },
+    transitionOffset: 1600,
+    viewportHeight: 640,
+    requiredRenderRange: { start: 20, end: 27 },
+    targetRenderRange: { start: 0, end: 60 },
+    getResponseScrollMountRange,
+    getPopupMountRange,
+  };
+  const range = (initialScrollAlignment, normalScrollPreparation) => ({
+    ...loadItemLayoutCallback({ ...context, initialScrollAlignment, normalScrollPreparation }, "bodyScrollMountRange"),
+  });
+  assert.deepEqual(range(undefined, true), { start: 12, end: 35 });
+  for (const alignment of ["center", "end", "start"]) {
+    assert.deepEqual(range(alignment, false), { start: 16, end: 32 });
+    assert.deepEqual(range(alignment, true), range(undefined, true));
+  }
+});
+
+test("最新の自分のレスは初期位置が決まってから、末尾到達の確認中にも先読みする", () => {
+  const context = {
+    preparePopupTree: true,
+    initialPositionTransitionsReady: true,
+    Platform: { OS: "android" },
+    loadedRef: { current: true },
+    isModelTransition: false,
+    anchorRequest: null,
+    endpointJumpRender: null,
+    requestedContentEndOffset: 3000,
+    canPrepareForBodyScroll: false,
+  };
+  const prepare = (overrides) => loadItemLayoutCallback({ ...context, ...overrides }, "prepareTreeRows");
+  assert.equal(prepare({}), true);
+  assert.equal(prepare({ initialPositionTransitionsReady: false }), false);
+  assert.equal(prepare({ isModelTransition: true }), false);
+  assert.equal(prepare({ preparePopupTree: false }), false);
+  assert.equal(prepare({ Platform: { OS: "web" } }), false);
 });

@@ -20,9 +20,12 @@ export function getPopupBodyWidth(panelWidth: number, indent: number, density: n
   return right > left ? (right - left) / density : undefined;
 }
 
-/** 画面外の未計測行は本文2行分で開始し、可視化時に個別の行高を適用する。 */
-export function getPopupInitialRowHeight(headerLineHeight: number, bodyLineHeight = 22) {
-  return POPUP_ROW_PADDING * 2 + headerLineHeight * 3 + bodyLineHeight * 2;
+// 名前行の下の日付・IDは本文設定によらず10sp。通常の1行分を見積もり、折り返しは実測で補う。
+const POPUP_META_HEIGHT = 15;
+
+/** 短文が連続しても画面内の件数を過小評価しないよう、本文1行を基準にする。 */
+export function getPopupInitialRowHeight(headerLineHeight: number, bodyLineHeight = 22, marginTop = 0) {
+  return POPUP_ROW_PADDING * 2 + headerLineHeight + POPUP_META_HEIGHT + marginTop + bodyLineHeight;
 }
 
 /** 本文の整形やトークン化を行わず、DATの行幅情報からポップアップの行高を見積もる。 */
@@ -36,7 +39,8 @@ export function estimatePopupRowHeight(
 ) {
   return (
     POPUP_ROW_PADDING * 2 +
-    headerLineHeight * 3 +
+    headerLineHeight +
+    POPUP_META_HEIGHT +
     estimateInitialResponseBodyHeight(item.body, width, fontSize, lineHeight, marginTop, item.bodyLayoutHint)
   );
 }

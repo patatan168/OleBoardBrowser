@@ -1,4 +1,5 @@
 /** 可変高レスの描画範囲・位置補正と、描画待ちから独立した画面側の仮表示を管理する。 */
+import { totalMemory } from "expo-device";
 import {
   type ForwardedRef,
   forwardRef,
@@ -51,7 +52,11 @@ import { createResponseEndNavigationController } from "@/functions/thread/respon
 import { getThreadLayoutAuditModelId } from "@/functions/thread/threadLayoutAudit";
 import { isThreadLayoutTraceEnabled, traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { resolveInitialReadLogicalOffset } from "@/functions/thread/threadReadPosition";
-import { getThreadMediaReserve } from "@/functions/thread/threadRenderBudget";
+import {
+  getPopupDrawReserve,
+  getThreadDrawDistance,
+  getThreadMediaReserve,
+} from "@/functions/thread/threadRenderBudget";
 import { getThreadScrollbarViewportCenterIndex } from "@/functions/thread/threadScrollbar";
 import { needsVirtualizedPreparation } from "@/functions/thread/virtualizedPreparation";
 import {
@@ -181,7 +186,6 @@ const ThreadVirtualizedListInner = <T,>(
     anchorRequest,
     readBoundaryAnchor,
     data,
-    drawDistance,
     estimatedItemHeight = estimateDefaultItemHeight,
     getItemMountCost,
     mayRenderItemBodyInChunks,
@@ -194,7 +198,11 @@ const ThreadVirtualizedListInner = <T,>(
     initialDataReady = true,
     initialScrollIndex,
     initialScrollAlignment,
+    preparePopupTree = false,
     initialViewportHeight = 0,
+    drawDistance = Platform.OS === "android"
+      ? getThreadDrawDistance(initialViewportHeight, totalMemory)
+      : initialViewportHeight,
     initialScrollOffsetWithinItem = 0,
     initialScrollReferenceIndex,
     initialScrollReferenceViewportOffset,
@@ -2303,10 +2311,10 @@ const ThreadVirtualizedListInner = <T,>(
       !isModelTransition,
   );
   // Android 17の準備済み組版はTextViewを使わないため、TextViewの実配置確認は従来組版でだけ行う。
+  const canCheckMountedCells =
+    Platform.OS === "android" && Platform.Version < 37 && supportsNativeResponseMountedCellCoverage;
   const checkMountedThumbViewport =
-    Platform.OS === "android" &&
-    Platform.Version < 37 &&
-    supportsNativeResponseMountedCellCoverage &&
+    canCheckMountedCells &&
     supportsNativeMomentumStop &&
     continuousProgrammaticScrollRef.current &&
     nativeCorrection.rebase &&
@@ -2351,18 +2359,45 @@ const ThreadVirtualizedListInner = <T,>(
     canPrepareForBodyScroll && !autoScrolling && mayRenderItemMedia && mediaActiveRange.end >= mediaActiveRange.start
       ? getThreadMediaReserve(drawDistance, viewportHeight)
       : 0;
-  const calculateRenderRangeAt = (logicalOffset: number) =>
-    calculateVirtualizedDrawRange({
-      beforeItemLimit: 56,
-      drawDistance: renderDrawDistance,
-      drawDistanceAfter: Math.max(mediaReserve, adaptiveRenderDistance.after),
-      drawDistanceBefore: Math.max(mediaReserve, adaptiveRenderDistance.before),
-      indexAtOffset: (offset) => model.indexAtOffset(offset),
-      itemCount: model.length,
-      logicalOffset,
-      maxRenderedItems: MAX_RENDERED_ITEMS,
-      viewportHeight: viewportHeightRef.current,
-    });
+  const requiredRenderRange = {
+    start: model.indexAtOffset(Math.max(0, transitionOffset)),
+    end: model.indexAtOffset(Math.max(0, transitionOffset) + viewportHeightRef.current),
+  };
+  // 末尾の到達確認中も、表示位置が安定した後は最初のフリックに備える。
+  const prepareTreeRows =
+    preparePopupTree &&
+    initialPositionTransitionsReady &&
+    Platform.OS === "android" &&
+    loadedRef.current &&
+    !isModelTransition &&
+    !anchorRequest &&
+    !endpointJumpRender &&
+    !searchStartPending;
+  // ポップアップでは画像の購読範囲は広げず、初期配置後に本文の反転用の余白だけを段階的に作る。
+  const calculateRenderRangeAt = (logicalOffset: number) => {
+    const popupReserve = (
+      preparePopupTree
+        ? prepareTreeRows
+        : initialScrollAlignment && canPrepareForBodyScroll && initialPositionTransitionsReady
+    )
+      ? getPopupDrawReserve(drawDistance, viewportHeight, logicalOffset, model.totalHeight)
+      : undefined;
+    return calculateVirtualizedDrawRange(
+      {
+        beforeItemLimit: 56,
+        minimumReserveItems: prepareTreeRows ? 6 : 0,
+        drawDistance: renderDrawDistance,
+        drawDistanceAfter: Math.max(popupReserve?.after ?? mediaReserve, adaptiveRenderDistance.after),
+        drawDistanceBefore: Math.max(popupReserve?.before ?? mediaReserve, adaptiveRenderDistance.before),
+        indexAtOffset: (offset) => model.indexAtOffset(offset),
+        itemCount: model.length,
+        logicalOffset,
+        maxRenderedItems: MAX_RENDERED_ITEMS,
+        viewportHeight: viewportHeightRef.current,
+      },
+      prepareTreeRows && logicalOffset === transitionOffset ? requiredRenderRange : undefined,
+    );
+  };
   const retainedItemRanges =
     anchorRequest || endpointJumpRender || isRetainedItemsResetTransition || searchStartPending
       ? []
@@ -2401,10 +2436,6 @@ const ThreadVirtualizedListInner = <T,>(
         model.length,
         calculateRenderRangeAt,
       );
-  const requiredRenderRange = {
-    start: model.indexAtOffset(Math.max(0, transitionOffset)),
-    end: model.indexAtOffset(Math.max(0, transitionOffset) + viewportHeightRef.current),
-  };
   const prioritizeTargetMedia =
     pendingInitialOffset !== null ||
     isModelTransition ||
@@ -2473,17 +2504,17 @@ const ThreadVirtualizedListInner = <T,>(
   const tallResponseMountRange = canPrepareForBodyScroll
     ? getTallResponseMountRange(requiredRenderRange, model.heights, viewportHeight)
     : requiredRenderRange;
-  // 移動中は直近の反転で入る範囲も揃え、反転後に初めて画像レスを配置するのを避ける。
-  const bodyScrollMountRange = initialScrollAlignment
-    ? getPopupMountRange(requiredRenderRange, targetRenderRange, transitionOffset, viewportHeight, (offset) =>
-        model.indexAtOffset(offset),
+  // ポップアップも移動中は通常レスと同じ反転用の余白を確保し、初期配置と静止中だけ小さく抑える。
+  const bodyScrollMountRange = normalScrollPreparation
+    ? getResponseScrollMountRange(
+        requiredRenderRange,
+        (offset) => model.indexAtOffset(offset),
+        transitionOffset,
+        viewportHeight,
       )
-    : normalScrollPreparation
-      ? getResponseScrollMountRange(
-          requiredRenderRange,
-          (offset) => model.indexAtOffset(offset),
-          transitionOffset,
-          viewportHeight,
+    : initialScrollAlignment
+      ? getPopupMountRange(requiredRenderRange, targetRenderRange, transitionOffset, viewportHeight, (offset) =>
+          model.indexAtOffset(offset),
         )
       : requiredRenderRange;
   const requiredMountRange =
@@ -2508,7 +2539,7 @@ const ThreadVirtualizedListInner = <T,>(
     adaptiveRenderDistance.direction,
     {
       // 逆方向は画像付きレスに下端から入る。直前の複数セルを画面に入る前に揃える。
-      height: Math.max(1, viewportHeight * (fastReverse ? 1.5 : normalScrollPreparation ? 1 : 0.5)),
+      height: Math.max(1, viewportHeight * (fastReverse ? 1.5 : normalScrollPreparation || prepareTreeRows ? 1 : 0.5)),
       cost: fastReverse ? 12 : normalScrollPreparation ? 8 : 4,
       getHeight: (index) => model.heights[index] ?? DEFAULT_ITEM_HEIGHT,
       getCost: (index) => getItemMountCost?.(data[index], index) ?? 1,
@@ -2705,7 +2736,7 @@ const ThreadVirtualizedListInner = <T,>(
             correctionOffset={nativeCorrection.offset}
             correctionStopsMomentum={nativeCorrection.stopsMomentum || checkMountedThumbViewport}
             mountedCellContainerRef={mountedCellContainerRef}
-            useMountedCellCoverage={checkMountedThumbViewport}
+            useMountedCellCoverage={checkMountedThumbViewport || (preparePopupTree && canCheckMountedCells)}
             stopMomentumSequence={stopMomentumSequence}
             responseSkeletonBorder
             diagnosticsEnabled={isThreadLayoutTraceEnabled()}

@@ -13,6 +13,7 @@ type Props = {
   tree: readonly TreeResponse[];
   initialIndex: number;
   initialScrollToEnd: boolean;
+  decelerationRate?: number | "normal";
   viewportHeight: number;
   interactionEnabled: boolean;
   layoutKey: string;
@@ -31,6 +32,7 @@ export function VirtualPopupTree({
   tree,
   initialIndex,
   initialScrollToEnd,
+  decelerationRate,
   viewportHeight,
   interactionEnabled,
   layoutKey,
@@ -53,12 +55,13 @@ export function VirtualPopupTree({
   );
   return (
     <ThreadVirtualizedList
+      decelerationRate={decelerationRate}
       ref={ref}
       data={tree}
       initialScrollIndex={initialIndex}
       initialScrollAlignment={alignment}
+      preparePopupTree
       initialViewportHeight={viewportHeight}
-      drawDistance={viewportHeight}
       estimatedItemHeight={estimatedHeight}
       getPreparedItemHeight={getPreparedItemHeight}
       getItemLayoutCacheKey={cacheKey}

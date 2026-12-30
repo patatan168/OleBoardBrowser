@@ -157,7 +157,10 @@ export type ThreadVirtualizedListProps<T> = Pick<
   /** 画面内にある既読線は、上端の本文より優先して位置を維持する。 */
   readBoundaryAnchor?: ReadBoundaryAnchor;
   data: readonly T[];
-  drawDistance: number;
+  /** 省略時は初期表示高を使い、Androidではスレッド本体と同じ端末RAM別の距離を適用する。 */
+  drawDistance?: number;
+  /** 長いAAを含む返信ツリーで、距離の先読みを越えて前後の行も準備する。 */
+  preparePopupTree?: boolean;
   /** 全行で共通の推定高は数値で渡し、行ごとの推定値キャッシュを使わない。 */
   estimatedItemHeight?: number | ((item: T, index: number) => number);
   /** 本文解析を行わずに取得できる、先読み1件の相対生成コスト。 */

@@ -444,3 +444,36 @@ test("ポップアップは上下半画面を確保し、端と短い行の大�
   assert.equal(getInitialItemViewPosition("center", 100, 600), 0.5);
   assert.equal(getInitialItemViewPosition("end", 900, 600), 1);
 });
+
+test("巨大なAAの途中でも前後のレスを確保し、初期配置・末尾・合計件数の制限を守る", () => {
+  const params = {
+    beforeItemLimit: 56,
+    drawDistance: 2400,
+    indexAtOffset: (offset) => Math.floor(offset / 10000),
+    itemCount: 100,
+    logicalOffset: 504000,
+    maxRenderedItems: 96,
+    viewportHeight: 700,
+  };
+  assert.deepEqual(calculateVirtualizedDrawRange(params), { start: 50, end: 50 });
+  const popup = { ...params, minimumReserveItems: 6 };
+  assert.deepEqual(calculateVirtualizedDrawRange(popup), { start: 44, end: 56 });
+  assert.deepEqual(calculateVirtualizedDrawRange({ ...popup, logicalOffset: 0 }), { start: 0, end: 6 });
+  assert.deepEqual(calculateVirtualizedDrawRange({ ...popup, logicalOffset: 994000 }), { start: 93, end: 99 });
+  assert.deepEqual(calculateVirtualizedDrawRange({ ...popup, maxRenderedItems: 9, beforeItemLimit: 4 }), {
+    start: 46,
+    end: 54,
+  });
+  let lookups = 0;
+  calculateVirtualizedDrawRange(
+    {
+      ...popup,
+      indexAtOffset: (offset) => {
+        lookups++;
+        return params.indexAtOffset(offset);
+      },
+    },
+    { start: 50, end: 50 },
+  );
+  assert.equal(lookups, 2, "可視範囲を再検索しない");
+});

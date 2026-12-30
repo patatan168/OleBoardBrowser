@@ -1,7 +1,13 @@
 /** ポップアップが実際の深さに関わらず、返信ツリーの表示段を使うことを検証する。 */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getPopupBodyWidth, getPopupTreeIndent, popupLayoutKey } from "./popupTreeLayout.ts";
+import {
+  estimatePopupRowHeight,
+  getPopupBodyWidth,
+  getPopupInitialRowHeight,
+  getPopupTreeIndent,
+  popupLayoutKey,
+} from "./popupTreeLayout.ts";
 
 test("10段より深い返信では表示段に対応する字下げ幅を使う", () => {
   const rows = [
@@ -29,5 +35,18 @@ test("ポップアップの計測条件は本文を処理せずに比較し、�
   assert.notEqual(popupLayoutKey(400, props), key);
   for (const field of ["getResponseDisplay", "getResponseAlias", "getResponseDisplayName"]) {
     assert.notEqual(popupLayoutKey(320, { ...props, [field]: () => "" }), key);
+  }
+});
+
+test("短文の初期行高と幅補正後の見積もりを揃え、本文の改行と文字設定を反映する", () => {
+  for (const [header, line, margin] of [
+    [20, 23, 4],
+    [24, 32, 8],
+  ]) {
+    const initial = getPopupInitialRowHeight(header, line, margin);
+    const estimate = (body) => estimatePopupRowHeight({ body }, 360, header, 15, line, margin);
+    assert.equal(initial, 20 + header + 15 + margin + line);
+    assert.equal(estimate("短文"), initial);
+    assert.equal(estimate("一行目\n二行目\n三行目"), initial + 2 * line);
   }
 });

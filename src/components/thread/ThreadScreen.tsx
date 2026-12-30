@@ -505,6 +505,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   let responsePopup = null;
   if (popupState) {
     const popupProps = {
+      decelerationRate: getThreadScrollDecelerationRate(interactionSettings.threadScrollStopStrength),
       embedded: Platform.OS === "android",
       sourceResponseNumber: popupState.sourceResponseNumber,
       mediaSettings,

@@ -38,6 +38,7 @@ type PopupProps = PopupResponseRowProps &
     position: PopupPosition | null;
     embedded?: boolean;
     gestureOverlay?: ReactNode;
+    decelerationRate?: number | "normal";
     interactionEnabled: boolean;
     onGestureClose: () => void;
     canGoBack: boolean;
@@ -65,6 +66,7 @@ type TreePanelProps = PopupResponseRowProps &
     highlightedTargetResponseNumbers: ReadonlySet<number>;
     initialScrollToEnd?: boolean;
     focusedResponseNumber: number | null;
+    decelerationRate?: number | "normal";
     interactionEnabled: boolean;
     canGoBack: boolean;
     onBack: () => void;
@@ -78,6 +80,7 @@ function TreePanel({
   initialWidth,
   maxHeight,
   virtualized,
+  decelerationRate,
   initialIndex,
   title,
   highlightedTargetResponseNumbers,
@@ -170,6 +173,7 @@ function TreePanel({
         <View style={styles.treeScroll} onLayout={onPanelLayout}>
           <VirtualPopupTree
             tree={tree}
+            decelerationRate={decelerationRate}
             initialIndex={initialIndex}
             initialScrollToEnd={initialScrollToEnd}
             viewportHeight={Math.max(1, maxHeight - headerHeight)}
@@ -178,7 +182,11 @@ function TreePanel({
             renderRow={renderRow}
             layoutKey={popupLayoutKey(panelWidth, rowProps)}
             getPreparedItemHeight={prepareRowHeight}
-            estimatedHeight={getPopupInitialRowHeight(responseHeaderLineHeight, responseBodyStyle.lineHeight)}
+            estimatedHeight={getPopupInitialRowHeight(
+              responseHeaderLineHeight,
+              responseBodyStyle.lineHeight,
+              Number(responseBodyStyle.marginTop) || 0,
+            )}
           />
         </View>
       ) : (
@@ -186,6 +194,7 @@ function TreePanel({
           tree={tree}
           renderRow={renderRow}
           headerHeight={headerHeight}
+          decelerationRate={decelerationRate}
           initialIndex={initialIndex}
           mediaVisibility={mediaVisibility}
           initialScrollToEnd={initialScrollToEnd}
@@ -205,6 +214,7 @@ type MeasuredTreeProps = Pick<
   | "tree"
   | "initialIndex"
   | "focusedResponseNumber"
+  | "decelerationRate"
   | "interactionEnabled"
   | "initialScrollToEnd"
   | "onPreferredHeightChange"
@@ -220,6 +230,7 @@ function MeasuredPopupTree({
   tree,
   renderRow,
   headerHeight,
+  decelerationRate,
   initialIndex,
   mediaVisibility,
   initialScrollToEnd,
@@ -330,6 +341,7 @@ function MeasuredPopupTree({
 
   return (
     <ScrollView
+      decelerationRate={decelerationRate}
       ref={scrollViewRef}
       onLayout={handleViewportLayout}
       onScrollBeginDrag={interruptAlignment}
