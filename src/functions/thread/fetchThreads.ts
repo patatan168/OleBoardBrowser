@@ -41,45 +41,49 @@ export async function fetchThreads(boardUrl: string, signal?: AbortSignal): Prom
 
   if (subject.trimStart().startsWith("<")) throw new Error("subject.txtの代わりにHTMLが返されました");
 
-  if (shitarabaLocation) {
-    const threadsByKey = new Map<string, Thread>();
-    for (const line of subject.split(/\r?\n/u)) {
+  const threads: Thread[] = [];
+  // したらばの重複行だけ除外する。他の形式では元の件数・出現順を維持する。
+  const seen = shitarabaLocation ? new Set<string>() : null;
+  const readUrlPrefix = `${parsedBoardUrl.origin}/test/read.cgi/${boardName}/`;
+  // subject全体の分割配列や、flatMap用の各行の一時配列を作らない。
+  let start = 0;
+  while (start < subject.length) {
+    const newline = subject.indexOf("\n", start);
+    const end = newline < 0 ? subject.length : newline;
+    const line = subject.slice(start, newline >= 0 && subject[end - 1] === "\r" ? end - 1 : end);
+    start = end + 1;
+    if (!line) continue;
+    if (shitarabaLocation && seen) {
       const parsed = parseShitarabaSubjectLine(line);
-      if (!parsed || threadsByKey.has(parsed.key)) continue;
-      threadsByKey.set(parsed.key, {
+      if (!parsed || seen.has(parsed.key)) continue;
+      seen.add(parsed.key);
+      threads.push({
         key: parsed.key,
         title: decodeHtmlEntities(parsed.title),
         responseCount: parsed.responseCount,
         url: getShitarabaThreadUrl(shitarabaLocation, parsed.key),
       });
-    }
-    return [...threadsByKey.values()];
-  }
-
-  if (machiLocation) {
-    return subject.split(/\r?\n/u).flatMap((line) => {
+    } else if (machiLocation) {
       const parsed = parseMachiSubjectLine(line);
-      return parsed
-        ? [{ ...parsed, title: decodeHtmlEntities(parsed.title), url: getMachiThreadUrl(machiLocation, parsed.key) }]
-        : [];
-    });
-  }
-
-  const readUrlPrefix = `${parsedBoardUrl.origin}/test/read.cgi/${boardName}/`;
-  return subject.split(/\r?\n/).flatMap((line) => {
-    const match = line.match(/^(\d+)\.dat<>(.*?)\s*\((\d+)\)\s*$/);
-    if (!match) return [];
-
-    const [, key, title, responseCount] = match;
-    return [
-      {
+      if (parsed)
+        threads.push({
+          ...parsed,
+          title: decodeHtmlEntities(parsed.title),
+          url: getMachiThreadUrl(machiLocation, parsed.key),
+        });
+    } else {
+      const match = /^(\d+)\.dat<>(.*?)\s*\((\d+)\)\s*$/.exec(line);
+      if (!match) continue;
+      const key = match[1];
+      threads.push({
         key,
-        title: decodeHtmlEntities(title.trim()),
-        responseCount: Number(responseCount),
+        title: decodeHtmlEntities(match[2].trim()),
+        responseCount: Number(match[3]),
         url: eddistLocation ? getEddistThreadUrl(eddistLocation, key) : `${readUrlPrefix}${key}/`,
-      },
-    ];
-  });
+      });
+    }
+  }
+  return threads;
 }
 
 /**

@@ -292,7 +292,7 @@ test("全件を含むポップアップは親を再計算せず、部分表示�
   assert.equal(parent([2, 7]), 7);
   assert.equal(reads, 2, "初回の索引作成と会話のグループ化");
   assert.equal(parent([2, 7]), 7);
-  assert.equal(reads, 3, "再表示では会話のグループ化だけ");
+  assert.equal(reads, 2, "同じ表示列では会話のグループ化も繰り返さない");
   assert.equal(parent([2]), 2);
   assert.equal(parent([2, 7]), 7);
 });
@@ -335,4 +335,44 @@ test("未来への返信で唯一の根が先頭以外でも、別の根があ�
     indexes([item(1), ...rows.slice(1)]),
     expected.filter(([index]) => index !== 1),
   );
+});
+
+test("一本道の安価を往復しても同じ表示列を再利用する", () => {
+  const items = Array.from({ length: 4000 }, (_, i) => item(i + 1, i ? [i] : []));
+  const context = createResponseContextModel(items);
+  const first = context.createTree([1]);
+  assert.equal(first.length, items.length);
+  for (const target of [2, 3, 1, 2000, 1999, 1]) assert.equal(context.createTree([target]), first);
+});
+
+test("同じ件数でも別の枝に移れば列を更新し、以前の枝を保持しない", () => {
+  const context = createResponseContextModel([item(1), item(2, [1]), item(3, [1]), item(4, [2]), item(5, [3])]);
+  assert.equal(context.createTree([1]).length, 5);
+  const left = context.createTree([2]);
+  assert.deepEqual(
+    Array.from(left, (row) => row.index),
+    [1, 2, 4],
+  );
+  assert.deepEqual(
+    Array.from(context.createTree([3]), (row) => row.index),
+    [1, 3, 5],
+  );
+  assert.notEqual(context.createTree([2]), left);
+});
+
+test("独立した会話をまとめて表示した後は、単一の安価へ余分な会話を持ち越さない", () => {
+  const context = createResponseContextModel([item(1), item(2, [1]), item(3), item(4, [3])]);
+  assert.equal(context.createTree([1, 3]).length, 4);
+  assert.deepEqual(
+    Array.from(context.createTree([2]), (row) => row.index),
+    [1, 2],
+  );
+});
+
+test("欠番のある一本道から分岐に移っても、祖先や兄弟の返信を取り違えない", () => {
+  const items = [item(1), item(4, [1]), item(5, [4]), item(8, [4]), item(10, [5]), item(11, [5]), item(12, [10])];
+  const context = createResponseContextModel(items);
+  for (const target of [1, 5, 10, 4, 8, 12]) {
+    assert.deepEqual(context.createTree([target]), createResponseContextTrees(items, [target, target]));
+  }
 });

@@ -63,7 +63,8 @@ export function usePreparedHomeHeights<Item extends { key: string }>({
     if (prepared.items === items && prepared.modelId === modelId) return prepared.heights;
     if (!getHeightIdentity) return null;
     // 新しい計測を待つ間も、同じ題名の行は確定済みの高さで置き換える。
-    const previousIdentities = new Map(prepared.items.map((item) => [item.key, getHeightIdentity(item)]));
+    const previousIdentities = new Map<string, string>();
+    for (const item of prepared.items) previousIdentities.set(item.key, getHeightIdentity(item));
     const reusable = new Map<string, number>();
     for (const item of items) {
       const height = prepared.heights.get(item.key);

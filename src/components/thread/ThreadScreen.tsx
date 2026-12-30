@@ -21,7 +21,6 @@ import { ThreadVirtualizedList } from "@/components/thread/ThreadVirtualizedList
 import { TUTORIAL_INSTRUCTIONS } from "@/components/tutorial/tutorialFlow";
 import { extractNgIdentityPatternsFromBody } from "@/functions/ng/ngIdentityImport";
 import { DEFAULT_RESPONSE_SURFACE_OPACITY, withColorOpacity } from "@/functions/settings/themeSettings";
-import { createResponseContextModel } from "@/functions/thread/createResponseTree";
 import { formatResponseForClipboard } from "@/functions/thread/formatResponseForClipboard";
 import { reducePostedResponseEndSession } from "@/functions/thread/postedResponseEndSession";
 import { getResponsesByIdentity } from "@/functions/thread/responseIdentity";
@@ -503,10 +502,6 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       ),
     [interactionSettings, isDark, popupTextColor],
   );
-  const popupContextModel = useMemo(
-    () => createResponseContextModel(ngContentDat, responseAnchorTargetIndexes),
-    [ngContentDat, responseAnchorTargetIndexes],
-  );
   let responsePopup = null;
   if (popupState) {
     const popupProps = {
@@ -553,7 +548,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       popupState.type === "tree" ? (
         <Popup
           {...popupProps}
-          contextModel={popupContextModel}
+          items={ngContentDat}
           targets={popupState.targets}
           title={popupState.title}
           initialScrollToEnd={popupState.initialScrollToEnd}

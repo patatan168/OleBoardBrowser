@@ -17,7 +17,7 @@ const declarations = new Map();
 function visit(node) {
   if (
     ts.isVariableDeclaration(node) &&
-    ["estimatedHeights", "layout", "scrollContent", "prepareSingleRow", "fastScroll", "preparationHeight"].includes(
+    ["estimatedHeights", "layout", "scrollContent", "preparingThreadStart", "fastScroll", "preparationHeight"].includes(
       node.name.getText(source),
     )
   )
@@ -42,7 +42,7 @@ test("実測更新100回で4000タイトルの推定を繰り返さず、幅と�
   const { createBoardVirtualizedLayout } = boardLayout;
   const context = { useMemo: memoize, createBoardVirtualizedLayout };
   const code = ts.transpileModule(
-    `(function(items, viewportWidth, measuredHeights, estimateItemHeight) { const itemKeys = items.map(item => item.key); const preparedHeights = null; const estimatedHeights = ${declarations.get("estimatedHeights")}; const layout = ${declarations.get("layout")}; return layout; })`,
+    `(function(items, viewportWidth, measuredHeights, estimateItemHeight) { const itemKeys = items.map(item => item.key); const itemIndexByKey = new Map(itemKeys.map((key,index)=>[key,index])); const preparedHeights = null; const estimatedHeights = ${declarations.get("estimatedHeights")}; const layout = ${declarations.get("layout")}; return layout; })`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const render = vm.runInNewContext(code, context);
@@ -113,9 +113,9 @@ test("取得中にスクロール領域を先に置き、取得完了後に0件�
   assert.equal(render(false, []).children.at(-1), "0件");
 });
 
-test("画面外の追加を1行に絞るのは先頭で静止中のスレッド一覧だけ", () => {
+test("画面外の追加を3行に絞るのは先頭で静止中のスレッド一覧だけ", () => {
   const run = new vm.Script(
-    `const preparationHeight = ${declarations.get("preparationHeight")}; const prepareSingleRow = ${declarations.get("prepareSingleRow")}; (${declarations.get("budget")})`,
+    `const preparationHeight = ${declarations.get("preparationHeight")}; const preparingThreadStart = ${declarations.get("preparingThreadStart")}; (${declarations.get("budget")})`,
   );
   const limit = (options) => {
     const budget = run.runInNewContext({
@@ -129,7 +129,7 @@ test("画面外の追加を1行に絞るのは先頭で静止中のスレッド�
     });
     return budget.cost / budget.getCost(0);
   };
-  assert.equal(limit({}), 1);
+  assert.equal(limit({}), 3);
   assert.equal(limit({ stabilizeItemHeight: false }), 16);
   assert.equal(limit({ renderOffset: 180 }), 16);
   assert.equal(limit({ scrollActiveRef: { current: true } }), 16);
@@ -140,7 +140,7 @@ test("高速の本文操作だけ進行先を3画面に広げ、つまみ操作�
   const run = new vm.Script(
     `const fastScroll = ${declarations.get("fastScroll")};
      const preparationHeight = ${declarations.get("preparationHeight")};
-     const prepareSingleRow = false;
+     const preparingThreadStart = false;
      (${declarations.get("budget")})`,
   );
   const budget = (velocity, options = {}) =>
@@ -159,4 +159,24 @@ test("高速の本文操作だけ進行先を3画面に広げ、つまみ操作�
   assert.equal(budget(3).height, 600);
   assert.equal(budget(14, { scrollbarBusy: true }).height, 600);
   assert.equal(budget(14, { normalScroll: false }).height, 600);
+});
+
+test("逆引きで実測を反映しても推定値を変更せず、重複キーと高密度の実測も従来と一致する", () => {
+  const { createBoardListKeyIndex, createBoardVirtualizedLayout } = boardLayout;
+  for (const last of ["f", "a"]) {
+    const { keys, indexByKey } = createBoardListKeyIndex(["a", "b", "c", "d", "e", last].map((key) => ({ key })));
+    const estimates = Object.freeze([10, 20, 30, 40, 50, 60]);
+    const measured = new Map();
+    for (const [key, height] of [
+      ["a", 45],
+      ["missing", 65],
+      ["b", 0],
+      ["e", 75],
+      ["d", 88],
+    ]) {
+      measured.set(key, height);
+      const expected = createBoardVirtualizedLayout(keys, measured, (i) => estimates[i]);
+      assert.deepEqual(createBoardVirtualizedLayout(keys, measured, { estimates, indexByKey }), expected);
+    }
+  }
 });

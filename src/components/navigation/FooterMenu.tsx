@@ -48,6 +48,15 @@ export type FooterMenuAction = {
   weight?: number;
 };
 
+/** 上枠に重なる「長押」とボタン本体で同じ地色を使い、文字の下の枠線を隠す。 */
+function getButtonSurface(action: FooterMenuAction, isDark: boolean) {
+  if (!action.primary && action.active) return isDark ? styles.secondaryButtonActiveDark : styles.secondaryButtonActive;
+  if (action.tone === "video") return isDark ? styles.videoButtonDark : styles.videoButton;
+  if (action.tone === "image") return isDark ? styles.imageButtonDark : styles.imageButton;
+  if (action.primary) return undefined;
+  return isDark ? styles.secondaryButtonDark : styles.secondaryButton;
+}
+
 export type FooterMenuIconName =
   | "autoScroll"
   | "compose"
@@ -270,6 +279,7 @@ export function FooterMenu({
               : isDark
                 ? "#e2e8f0"
                 : "#334155";
+    const surface = getButtonSurface(action, isDark);
     const labelWidth = (available * (action.weight ?? 1)) / weight - (action.primary ? 0 : 2);
     const label =
       vertical || (displayMode === "icon" && action.icon)
@@ -314,14 +324,8 @@ export function FooterMenu({
           { flex: vertical ? 0 : (action.weight ?? 1) },
           vertical && styles.verticalButton,
           vertical && { minHeight: settings.landscapeFooterButtonHeight },
-          !action.primary && styles.secondaryButton,
-          !action.primary && isDark && styles.secondaryButtonDark,
-          action.tone === "video" && styles.videoButton,
-          action.tone === "video" && isDark && styles.videoButtonDark,
-          action.tone === "image" && styles.imageButton,
-          action.tone === "image" && isDark && styles.imageButtonDark,
-          !action.primary && action.active && styles.secondaryButtonActive,
-          !action.primary && isDark && action.active && styles.secondaryButtonActiveDark,
+          !action.primary && styles.secondaryBorder,
+          surface,
           action.disabled && styles.disabledButton,
           action.primary && pressed && !action.disabled && styles.pressed,
           !action.primary && pressed && !action.disabled && styles.secondaryPressed,
@@ -335,7 +339,10 @@ export function FooterMenu({
               accessible={false}
               numberOfLines={1}
               maxFontSizeMultiplier={1.1}
-              style={[styles.holdHint, isDark && styles.holdHintDark]}
+              style={[
+                styles.holdHint,
+                { color: actionColor, backgroundColor: surface?.backgroundColor ?? styles.button.backgroundColor },
+              ]}
             >
               長押
             </Text>
@@ -412,10 +419,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     paddingHorizontal: 2,
     borderRadius: 4,
-    color: "#1e40af",
-    backgroundColor: "#dbeafe",
   },
-  holdHintDark: { color: "#dbeafe", backgroundColor: "#1e3a8a" },
   button: {
     flex: 1,
     minWidth: 0,
@@ -426,9 +430,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#2563eb",
   },
   pressed: { backgroundColor: "#1d4ed8" },
+  secondaryBorder: { borderWidth: 1 },
   secondaryButton: {
     backgroundColor: "#f8fafc",
-    borderWidth: 1,
     borderColor: LIGHT_MODE_CONTRAST_COLORS.controlBorder,
   },
   secondaryButtonDark: { backgroundColor: "#202631", borderColor: "#64748b" },

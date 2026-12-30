@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadProjectModule } from "../../../../scripts/helpers/loadProjectModule.mjs";
 
-const { HeightIndex, clearThreadVirtualizedHeightCaches, rememberMeasuredHeight } = loadProjectModule(
-  new URL("./threadVirtualizedHeightIndex.ts", import.meta.url),
-);
+const { HeightIndex, clearThreadVirtualizedHeightCaches, rememberMeasuredHeight, createPreparedHeightReader } =
+  loadProjectModule(new URL("./threadVirtualizedHeightIndex.ts", import.meta.url));
 
 /** 行のキーと推定値を指定して、高さモデルの引き継ぎを検証する。 */
 function createHeightIndex(items, previous, anchor) {
@@ -128,4 +127,75 @@ test("推定と実測の更新後も総高さと座標の境界が一致する",
       assert.equal(model.indexAtOffset(edge - 0.25), i - 1);
     }
   }
+});
+
+test("連番から欠番や重複を含む並びに切り替えても、キーの文字列を厳密に照合する", () => {
+  const rows = ["1", "2", "3"].map((key) => ({ key, cacheKey: `idx-${key}`, estimate: 40 }));
+  const first = createHeightIndex(rows);
+  assert.equal(first.indexForItemKey("3"), 2);
+  for (const key of ["0", "01", "1.0", "1e0", "4", "-1"]) assert.equal(first.indexForItemKey(key), -1);
+  first.update(1, 82);
+  const second = createHeightIndex([rows[0], rows[2], rows[1]], first);
+  assert.equal(second.indexForItemKey("1"), 0);
+  assert.equal(second.indexForItemKey("2"), 2);
+  assert.equal(second.heights[2], 82);
+  const dup = createHeightIndex([rows[0], rows[1], rows[0]], second);
+  assert.equal(dup.indexForItemKey("1"), 2);
+  assert.equal(createHeightIndex(rows, dup).indexForItemKey("2"), 1);
+});
+
+test("不完全な初期高さキーは元の配列を書き換えずに補う", () => {
+  const keys = Object.freeze(["a", undefined, "c"]);
+  const model = new HeightIndex([1, 2, 3], String, 10, String, undefined, { cacheKeys: keys });
+  assert.deepEqual(
+    [0, 1, 2].map((i) => model.getCacheKey(i)),
+    ["a", "2", "c"],
+  );
+  assert.equal(keys[1], undefined);
+});
+
+test("補正なしと数値をバイト境界でも区別し、別モデルでは再計算する", () => {
+  const items = Array.from({ length: 4000 }, (_, i) => i);
+  let calls = 0;
+  const prepare = (item, i) => {
+    calls++;
+    assert.equal(item, i);
+    return i === 8 ? 0 : i === 31 ? 125 : undefined;
+  };
+  const read = createPreparedHeightReader(items, prepare);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < items.length; i++) assert.equal(read(i), i === 8 ? 0 : i === 31 ? 125 : undefined);
+  }
+  assert.equal(read(-1), undefined);
+  assert.equal(read(4000), undefined);
+  assert.equal(calls, 4000);
+  assert.equal(createPreparedHeightReader(items, prepare)(7), undefined);
+  assert.equal(calls, 4001);
+});
+
+test("同一の高さキー列では索引を再利用し、新旧モデルの実測値と累積高は独立する", () => {
+  clearThreadVirtualizedHeightCaches();
+  const items = ["3", "1", "4"];
+  const initial = { cacheKeys: ["third", "first", "fourth"] };
+  let calls = 0;
+  const key = (item) => {
+    calls++;
+    return item;
+  };
+  const create = (previous, fixed) => new HeightIndex(items, key, 30, key, previous, initial, fixed);
+  const first = create();
+  first.update(0, 55);
+  assert.equal(first.totalHeight, 115);
+  rememberMeasuredHeight("first", 45);
+  const second = create(first);
+  assert.equal(calls, 3);
+  assert.equal(second.indexForItemKey("1"), 1);
+  assert.equal(second.getStableHeight(1), 30);
+  first.update(0, 70);
+  second.update(2, 60);
+  assert.equal(first.totalHeight, 130);
+  assert.equal(second.totalHeight, 145);
+  assert.equal(second.offsetForIndex(1), 55);
+  assert.equal(first.getStableHeight(2), undefined);
+  assert.equal(create(second, () => 12).fixedHeightAdjustmentChangedFromPrevious, true);
 });

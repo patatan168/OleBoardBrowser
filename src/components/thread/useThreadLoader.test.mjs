@@ -199,7 +199,7 @@ test("初回描画の同一URLモデルは保持し、URL変更時は表示・�
     const initialModel = {};
     const f = fixture(undefined, false, undefined, undefined, {
       initialThreadScopeUrlRef: { current: previousUrl },
-      displayedResponseCacheRef: { current: new Map([["one", initialModel]]) },
+      searchTreeLookupRef: { current: () => initialModel },
       normalDisplayedDatCacheRef: { current: initialModel },
       asciiArtDetectionCacheRef: { current: new Map([["one", true]]) },
       ownPostMutationTokensRef: { current: new Map([["one", {}]]) },
@@ -213,12 +213,12 @@ test("初回描画の同一URLモデルは保持し、URL変更時は表示・�
     assert.equal(f.runtime.initialThreadScopeUrlRef.current, f.runtime.url);
     if (previousUrl === null) {
       assert.equal(resets, 0);
-      assert.equal(f.runtime.displayedResponseCacheRef.current.get("one"), initialModel);
+      assert.equal(f.runtime.searchTreeLookupRef.current(1), initialModel);
       assert.equal(f.runtime.normalDisplayedDatCacheRef.current, initialModel);
       assert.equal(f.runtime.ownPostMutationTokensRef.current.size, 1);
     } else {
       assert.equal(resets, 5);
-      assert.equal(f.runtime.displayedResponseCacheRef.current.size, 0);
+      assert.equal(f.runtime.searchTreeLookupRef.current, null);
       assert.equal(f.runtime.normalDisplayedDatCacheRef.current, null);
       assert.equal(f.runtime.ownPostMutationTokensRef.current.size, 0);
     }

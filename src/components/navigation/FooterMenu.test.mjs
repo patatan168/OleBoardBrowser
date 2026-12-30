@@ -5,6 +5,7 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import * as phraseLayout from "../../functions/common/phraseLayout.ts";
 
+const theme = { isDark: false, palette: {} };
 let footerWidth = 410;
 let buttonHeight = 48;
 const platform = { OS: "android" };
@@ -25,7 +26,7 @@ const { FooterMenu } = loadTypeScriptModule(new URL("./FooterMenu.tsx", import.m
   "react-native-svg": {},
   "@/components/common/DecorativeSvg": { DecorativeSvg: "DecorativeSvg" },
   "@/components/theme/AppThemeProvider": {
-    useAppTheme: () => ({ isDark: false, palette: {} }),
+    useAppTheme: () => theme,
     useAppThemeSettings: () => ({ settings: { landscapeFooterButtonHeight: buttonHeight } }),
   },
   "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
@@ -138,5 +139,23 @@ test("長押しできるボタンだけ文字・アイコンの両方で長押�
     assert.ok(style.left <= 4 && style.top <= 4 && style.fontSize < 10);
     assert.equal(tree.props.onLongPress, actions[0].onLongPress);
     assert.equal(simple.props.children.props.children, displayMode === "text" ? "シンプル表示" : undefined);
+  }
+});
+
+test("長押の地色と文字色は明暗・選択状態・用途ごとにボタンに合わせる", () => {
+  try {
+    for (const isDark of [false, true]) {
+      theme.isDark = isDark;
+      for (const variant of [{}, { primary: true }, { active: true }, { tone: "video" }, { tone: "image" }]) {
+        const actions = [{ key: "test", label: "操作", onPress() {}, onLongPress() {}, ...variant }];
+        const [button] = FooterMenu({ actions }).props.children;
+        const [label, hint] = button.props.children.props.children;
+        const style = flatten(hint.props.style);
+        assert.equal(style.backgroundColor, flatten(button.props.style({ pressed: false })).backgroundColor);
+        assert.equal(style.color, flatten(label.props.style).color);
+      }
+    }
+  } finally {
+    theme.isDark = false;
   }
 });

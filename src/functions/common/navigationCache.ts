@@ -130,13 +130,14 @@ async function saveCache<T>(kind: CacheKind, url: string, data: T) {
   return enqueueSave(async () => {
     const updatedAt = Date.now();
     const key = createCacheKey(kind, url);
-    const value = JSON.stringify({ url, updatedAt, data } satisfies NavigationCache<T>);
     const current = partitionIndex((await loadIndex()).filter((entry) => entry.key !== key));
     // 前回の削除が失敗し続ける間は、新しい項目を積み増さない。
     if (current.removed.length) await AsyncStorage.multiRemove(current.removed);
     const next = [{ key, kind, updatedAt }, ...current.kept];
     const { kept, removed } = partitionIndex(next);
     // 削除に失敗しても、次回の保存で再び整理できるよう削除対象を索引に残しておく。
+    // 画面反映と同じタイミングで全件を直列化せず、索引の読込と古い項目の整理を先に済ませる。
+    const value = JSON.stringify({ url, updatedAt, data } satisfies NavigationCache<T>);
     await AsyncStorage.multiSet([
       [key, value],
       [CACHE_INDEX_KEY, JSON.stringify(next)],

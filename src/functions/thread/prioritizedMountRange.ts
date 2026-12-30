@@ -111,7 +111,9 @@ export function prioritizeMountRanges(
   let addedHeight = 0;
   let addedCost = 0;
   let addedCount = 0;
-  for (const index of pending.slice(0, Math.max(0, additionalCount))) {
+  const limit = Math.min(pending.length, Math.floor(additionalCount));
+  for (let i = 0; i < limit; i++) {
+    const index = pending[i];
     const cost = budget ? Math.max(0.5, budget.getCost(index)) : 0;
     if (budget && addedCount > 0 && (addedHeight >= budget.height || addedCost + cost > budget.cost)) break;
     selected.push({ start: index, end: index });

@@ -5,10 +5,6 @@ import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs"
 import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 import { createResponseIdentityIndex } from "../../functions/thread/responseIdentity.ts";
 
-const { createResponseContextModel } = loadProjectModule(
-  new URL("../../functions/thread/createResponseTree.ts", import.meta.url),
-);
-
 for (const initialScrollToEnd of [false, true]) {
   test(
     initialScrollToEnd
@@ -30,6 +26,10 @@ for (const initialScrollToEnd of [false, true]) {
         }
         setItemCount() {}
         dispose() {}
+        getRowLayout(index) {
+          const layout = layouts.findLast(([position]) => position === index);
+          return layout && { y: layout[1], height: layout[2] };
+        }
         setRowLayout(...args) {
           layouts.push(args);
         }
@@ -57,6 +57,7 @@ for (const initialScrollToEnd of [false, true]) {
           "@/global.css": {},
           react: {
             ...f.react,
+            useLayoutEffect: f.react.useEffect,
             memo: (component) => component,
             useRef: (initial) => {
               const ref = useRef(initial);
@@ -64,7 +65,7 @@ for (const initialScrollToEnd of [false, true]) {
               return ref;
             },
           },
-          "react/jsx-runtime": f.jsx,
+          "react/jsx-runtime": { ...f.jsx, jsx: (type, props, key) => ({ type, props, key }) },
           "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
           "react-native": new Proxy(
             {
@@ -125,7 +126,7 @@ for (const initialScrollToEnd of [false, true]) {
       }));
       const responseAnchorTargetIndexes = new Map(items.map((item) => [item.index, item.anchorTargets]));
       const props = {
-        contextModel: createResponseContextModel(items, responseAnchorTargetIndexes),
+        items,
         targets: [1, 10],
         sourceResponseNumber: 4,
         initialScrollToEnd,
@@ -152,6 +153,17 @@ for (const initialScrollToEnd of [false, true]) {
       const popup = f.nodes(f.render(Popup, props));
       const panel = popup.find((node) => typeof node.type === "function");
       assert.equal(panel.props.focusedResponseNumber, 4);
+      const dialog = popup.find((node) => node.props.accessibilityViewIsModal);
+      assert.notEqual(Object.assign({}, ...dialog.props.style).opacity, 0);
+      const getPanel = (targets) =>
+        f
+          .nodes(f.render(Popup, { ...props, targets, sourceResponseNumber: 2 }))
+          .find((node) => node.type === panel.type);
+      const nextPanel = getPanel([2, 4, 10]);
+      assert.equal(nextPanel.props.focusedResponseNumber, 2);
+      assert.equal(nextPanel.props.tree, panel.props.tree);
+      assert.equal(nextPanel.key, panel.key, "同じ表示列で安価先が変わってもパネルを再作成しない");
+      assert.notEqual(getPanel([2]).key, panel.key, "別の表示列では配置情報をリセットする");
       const measured = f
         .nodes(f.render(panel.type, panel.props))
         .find((node) => node.type?.name === "MeasuredPopupTree");
@@ -162,6 +174,16 @@ for (const initialScrollToEnd of [false, true]) {
       const rows = content.props.children;
       assert.deepEqual(initialMediaPosition, [5, initialScrollToEnd ? 4 : 3]);
       refs[0].current = { scrollTo: (value) => scrolls.push(value) };
+      if (!initialScrollToEnd) {
+        rows[1].props.onLayout({ nativeEvent: { layout: { y: 90, height: 60 } } }, 1, 2);
+        scroll.props.onLayout({ nativeEvent: { layout: { height: 100 } } });
+        content.props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+        f.render(measured.type, { ...measured.props, focusedResponseNumber: 2, initialIndex: 1 });
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.at(-1).y, 70, "再計測なしで安価の参照元に移動する");
+        f.render(measured.type, measured.props);
+        layouts.length = 0;
+      }
       const renderedRows = Array.from(rows, (row) => {
         const element = f.render(row.type, row.props);
         return element.type?.name === "ResponseTreeIndent" ? f.render(element.type, element.props) : element;
@@ -210,7 +232,8 @@ for (const initialScrollToEnd of [false, true]) {
             ...props,
             targets: [1],
             sourceResponseNumber: 1301,
-            contextModel: createResponseContextModel(many),
+            items: many,
+            responseAnchorTargetIndexes: new Map(many.map((row) => [row.index, row.anchorTargets])),
           }),
         )
         .find((node) => typeof node.type === "function");
@@ -226,6 +249,7 @@ for (const initialScrollToEnd of [false, true]) {
       const row = virtual.props.renderRow(virtual.props.tree[1300], 1300, () => {});
       assert.equal(row.props.indent, 8);
       assert.equal(row.props.sourceResponseNumber, 1301);
+      assert.equal(virtual.props.renderRow(virtual.props.tree[0], 0, () => {}).props.sourceResponseNumber, undefined);
     },
   );
 }

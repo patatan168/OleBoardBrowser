@@ -7,6 +7,7 @@ import type { ThreadDefaultNameChange } from "@/functions/board/puniThreadDefaul
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
+import type { DisplayedResponseLookup } from "@/functions/thread/displayedResponseCache";
 import { createResponseAliasMap } from "@/functions/thread/responseAliasStorage";
 import type { SearchTextCache } from "@/functions/thread/responseSearchMatcher";
 import type { AsciiArtDetectionCache, BodyTokenCache, MediaLinkCache } from "./responseContentTypes";
@@ -56,9 +57,10 @@ export function useThreadContentState(
   const [revealedWarningMediaUrls, setRevealedWarningMediaUrls] = useState<Set<string>>(() => new Set());
   const [ownPostHashes, setOwnPostHashes] = useState<Set<string>>(() => new Set());
   const parsedDatRef = useRef(parsedDat);
-  const displayedResponseCacheRef = useRef(new Map<string, TreeResponse>());
+  const searchTreeLookupRef = useRef<DisplayedResponseLookup | null>(null);
   const normalDisplayedDatCacheRef = useRef<{
     items: readonly TreeResponse[];
+    lookup: DisplayedResponseLookup;
     source: readonly typeParseDat[];
   } | null>(null);
   const displayedDatRef = useRef<readonly TreeResponse[]>([]);
@@ -79,6 +81,8 @@ export function useThreadContentState(
     () =>
       registerRuntimeMemoryCleanup(`thread-screen:${screenId}`, () => {
         releaseLazyEntries(lazyPresentationCache);
+        normalDisplayedDatCacheRef.current = null;
+        searchTreeLookupRef.current = null;
         asciiArtDetectionCacheRef.current.clear();
         searchTextCacheRef.current = null;
       }),
@@ -111,7 +115,7 @@ export function useThreadContentState(
     ownPostHashes,
     setOwnPostHashes,
     parsedDatRef,
-    displayedResponseCacheRef,
+    searchTreeLookupRef,
     normalDisplayedDatCacheRef,
     displayedDatRef,
     bodyTokenCacheRef,

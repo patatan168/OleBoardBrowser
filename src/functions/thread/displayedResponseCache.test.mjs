@@ -1,81 +1,71 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  getDisplayedResponseCacheKey,
-  pruneDisplayedResponseCache,
-  reuseAndPruneDisplayedResponses,
-} from "./displayedResponseCache.ts";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+import { createDisplayedResponseLookup } from "./displayedResponseCache.ts";
 
-const response = (hash, treeDepth = 0, treeParent = null) => ({ hash, treeDepth, treeParent });
+const { createResponseTree } = loadProjectModule(new URL("./createResponseTree.ts", import.meta.url));
+const row = (index, anchorTargets = []) => ({ index, hash: `row-${index}`, anchorTargets, body: "本文" });
+const tree = (items, previous) =>
+  createResponseTree(items, undefined, undefined, previous && createDisplayedResponseLookup(previous));
 
-test("同じ表示形状のレス参照を再利用する", () => {
-  const cached = response("same");
-  const cache = new Map([[getDisplayedResponseCacheKey(cached), cached]]);
-  const result = reuseAndPruneDisplayedResponses([response("same")], cache);
-
-  assert.equal(result[0], cached);
-  assert.equal(cache.size, 1);
-});
-
-test("ツリー属性のない通常レスを深さ0・親なしとして同じキーにする", () => {
-  assert.equal(getDisplayedResponseCacheKey({ hash: "same" }), getDisplayedResponseCacheKey(response("same")));
-});
-
-test("字下げや返信先が変わったレスは古い表示形状を再利用しない", () => {
-  const original = { ...response("same", 5, 10), treeIndentLevel: 2 };
-  const cache = new Map([[getDisplayedResponseCacheKey(original), original]]);
-  const indented = { ...original, treeIndentLevel: 3 };
-  const reparented = { ...indented, treeParent: 11 };
-
-  assert.equal(reuseAndPruneDisplayedResponses([indented], cache)[0], indented);
-  assert.equal(reuseAndPruneDisplayedResponses([reparented], cache)[0], reparented);
-});
-
-test("通常一覧を保持しながら現在の検索結果だけをキャッシュする", () => {
-  const normalItems = [response("one"), response("two")];
-  const oldSearchItem = response("old", 1, 1);
-  const cache = new Map([...normalItems, oldSearchItem].map((item) => [getDisplayedResponseCacheKey(item), item]));
-  const currentSearchItem = response("current", 2, 2);
-
-  reuseAndPruneDisplayedResponses([currentSearchItem], cache, normalItems);
-
-  assert.deepEqual(
-    [...cache.keys()].sort(),
-    [getDisplayedResponseCacheKey(currentSearchItem), ...normalItems.map(getDisplayedResponseCacheKey)].sort(),
+test("初回の連番は必要な位置だけを読み、同一内容の行を引き継ぐ", () => {
+  const previous = tree(Array.from({ length: 4000 }, (_, i) => row(i + 1)));
+  let scans = 0;
+  const lookup = createDisplayedResponseLookup(
+    new Proxy(previous, {
+      get(target, key) {
+        if (key === Symbol.iterator) scans++;
+        return target[key];
+      },
+    }),
   );
-  assert.equal(cache.has(getDisplayedResponseCacheKey(oldSearchItem)), false);
+  assert.equal(lookup(4000), previous[3999]);
+  assert.equal(lookup(30), previous[29]);
+  assert.equal(scans, 0);
+  const next = tree([row(1), row(2)], previous);
+  assert.equal(next[0], previous[0]);
+  assert.equal(next[1], previous[1]);
 });
 
-test("検索解除時に通常一覧以外の形状をすべて破棄する", () => {
-  const normalItem = response("same");
-  const treeItem = response("same", 1, 10);
-  const cache = new Map([normalItem, treeItem].map((item) => [getDisplayedResponseCacheKey(item), item]));
-
-  pruneDisplayedResponseCache(cache, [normalItem]);
-
-  assert.deepEqual([...cache.values()], [normalItem]);
+test("並べ替えや欠番のある検索結果でもレス番号と形状が合う行だけを再利用する", () => {
+  const source = [row(1), row(2), row(3, [1]), row(4, [3])];
+  const normal = tree(source);
+  assert.deepEqual(
+    Array.from(normal, (x) => x.index),
+    [1, 3, 4, 2],
+  );
+  const matched = tree([source[0], source[2], source[3]], normal);
+  assert.equal(matched[1], normal[1]);
+  assert.equal(matched[2], normal[2]);
+  const filtered = tree(source.slice(2), matched);
+  assert.notEqual(filtered[0], matched[1]);
+  assert.equal(filtered[0].treeParent, null);
+  assert.equal(filtered[1].treeDepth, 1);
+  assert.equal(normal[2].treeDepth, 2);
+  assert.equal(tree(source, normal)[3], normal[3]);
 });
 
-test("検索条件を繰り返しても通常一覧と現在表示件数を超えて増えない", () => {
-  const normalItems = Array.from({ length: 1_000 }, (_, index) => response(`normal-${index}`));
-  const cache = new Map(normalItems.map((item) => [getDisplayedResponseCacheKey(item), item]));
-
-  for (let searchIndex = 0; searchIndex < 500; searchIndex += 1) {
-    const currentItems = Array.from({ length: 20 }, (_, index) =>
-      response(`search-${searchIndex}-${index}`, 1, searchIndex + 1),
-    );
-    reuseAndPruneDisplayedResponses(currentItems, cache, normalItems);
-    assert.equal(cache.size, normalItems.length + currentItems.length);
+test("同じハッシュでも番号、親、字下げ、深さが異なる行は再利用しない", () => {
+  const source = [row(1), row(2), row(3, [2])];
+  const before = tree(source);
+  for (const change of [
+    { index: 7 },
+    { treeParent: 1 },
+    { treeDepth: 4 },
+    { treeIndentLevel: 2 },
+    { hash: "changed" },
+  ]) {
+    const different = { ...before[2], ...change };
+    assert.notEqual(tree(source, [different])[2], different);
   }
 });
 
-test("初回ツリーは配列を共有し、参照の差し替え時は元の配列を変更しない", () => {
-  const cache = new Map();
-  const rows = [response("one"), response("two")];
-  assert.equal(reuseAndPruneDisplayedResponses(rows, cache), rows);
-  const next = rows.map((row) => ({ ...row }));
-  const result = reuseAndPruneDisplayedResponses(next, cache);
-  assert.notEqual(result, next);
-  assert.equal(result[0], rows[0]);
-  assert.notEqual(next[0], rows[0]);
+test("返信の追記時は元の配列に手を加えず既存行を引き継ぐ", () => {
+  const source = [row(1), row(2, [1])];
+  const before = tree(source);
+  const next = tree([...source, row(3, [2])], before);
+  assert.equal(before.length, 2);
+  assert.equal(next[0], before[0]);
+  assert.equal(next[1], before[1]);
+  assert.equal(next[2].treeParent, 2);
 });

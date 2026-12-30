@@ -1,5 +1,5 @@
 /** 長い返信ツリーの可視行を描画し、実測した参照元または末尾へ初回だけ合わせる。 */
-import { type ReactElement, useCallback, useRef } from "react";
+import { type ReactElement, useCallback, useLayoutEffect, useRef } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
 import { getInitialItemViewPosition } from "@/functions/thread/virtualizedRenderRange";
@@ -17,7 +17,6 @@ type Props = {
   viewportHeight: number;
   interactionEnabled: boolean;
   layoutKey: string;
-  sourceResponseNumber?: number;
   estimatedHeight: number;
   getPreparedItemHeight: (item: TreeResponse) => number | undefined;
   mediaVisibility: PopupMediaVisibilityController;
@@ -36,7 +35,6 @@ export function VirtualPopupTree({
   viewportHeight,
   interactionEnabled,
   layoutKey,
-  sourceResponseNumber,
   estimatedHeight,
   getPreparedItemHeight,
   mediaVisibility,
@@ -48,22 +46,25 @@ export function VirtualPopupTree({
   const cancelAlignment = () => {
     interrupted.current = true;
   };
+  // ツリーの参照元は背景色だけが変わるため、実測高と高さ索引を共有できる。
   const prefix = `pt:${layoutKey}:`;
-  const cacheKey = useCallback(
-    (item: TreeResponse) =>
-      `${prefix}${item.index === sourceResponseNumber ? "s" : ""}${item.treeIndentLevel ?? 0}:${item.hash}`,
-    [prefix, sourceResponseNumber],
-  );
-  /** 遅れて届いた初回計測で利用者のスクロールを巻き戻さない。 */
-  const align = () => {
+  const cacheKey = useCallback((item: TreeResponse) => `${prefix}${item.treeIndentLevel ?? 0}:${item.hash}`, [prefix]);
+  /** 初回表示後の履歴移動でも、同じ一覧の実測座標から新しい参照元を求める。 */
+  const align = useCallback(() => {
     const list = ref.current;
-    // 先頭行の中央寄せは常に上端に収まるため、同じ位置への再移動を発行しない。
-    if (!list || interrupted.current || (initialIndex === 0 && !initialScrollToEnd)) return;
+    if (!list || interrupted.current) return;
     const layout = list.getLayout(initialIndex);
     if (!layout) return;
     const viewPosition = getInitialItemViewPosition(alignment, layout.height, viewportHeight);
     void list.scrollToIndex({ index: initialIndex, viewPosition, animated: false });
-  };
+  }, [alignment, initialIndex, viewportHeight]);
+  const previousFocus = useRef({ initialIndex, alignment });
+  useLayoutEffect(() => {
+    if (previousFocus.current.initialIndex === initialIndex && previousFocus.current.alignment === alignment) return;
+    previousFocus.current = { initialIndex, alignment };
+    interrupted.current = false;
+    align();
+  }, [align, alignment, initialIndex]);
   return (
     <ThreadVirtualizedList
       ref={ref}
@@ -84,7 +85,10 @@ export function VirtualPopupTree({
       onVisibleRangeChanged={mediaVisibility.onVisibleRangeChanged}
       onScrollBeginDrag={cancelAlignment}
       onWebUserScrollStart={cancelAlignment}
-      onLoad={align}
+      onLoad={() => {
+        // 初回の先頭配置だけは既に上端にある。履歴で先頭へ戻るときは移動が必要。
+        if (initialIndex !== 0 || initialScrollToEnd) align();
+      }}
       renderItem={({ item, index, onContentReady }) => renderRow(item, index, onContentReady)}
     />
   );

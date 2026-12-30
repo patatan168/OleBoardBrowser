@@ -6,10 +6,6 @@ import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mj
 import { createResponseIdentityIndex } from "../../functions/thread/responseIdentity.ts";
 import { createResponseBodyStyle } from "./responseBodyStyle.ts";
 
-const { createResponseContextModel } = loadProjectModule(
-  new URL("../../functions/thread/createResponseTree.ts", import.meta.url),
-);
-
 for (const name of ["Popup", "IdentityPostsPopup"]) {
   for (const isDark of [false, true]) {
     test(`${name}は本文スタイルを渡し、タップ元を共通の暖色で強調する（dark=${isDark}）`, () => {
@@ -47,7 +43,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ...children,
           "@/global.css": {},
           "../global.css": {},
-          react: { ...f.react, memo: (component) => component },
+          react: { ...f.react, useLayoutEffect: f.react.useEffect, memo: (component) => component },
           "react/jsx-runtime": f.jsx,
           "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
           "react-native": native,
@@ -83,7 +79,6 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       let formats = 0;
       const props = {
         items: [item],
-        contextModel: createResponseContextModel([item]),
         targets: [1],
         position: { x: 100, y: 100 },
         sourceResponseNumber: 1,
@@ -119,7 +114,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         f.render(module[name], {
           ...props,
           items: many,
-          contextModel: createResponseContextModel(many),
+          responseAnchorTargetIndexes: new Map(many.map((row) => [row.index, row.anchorTargets])),
         }),
       );
       const modal = largeNodes.find((node) => node.type === "Modal");

@@ -128,7 +128,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       if (ngMatchesByIndex.get(item.index)?.displayMode === "tap-to-reveal" && !revealedNgIndexes.has(item.index)) {
         return 48;
       }
-      const responseBodyWidth = treeMode
+      const responseBodyWidth = item.treeIndentLevel
         ? getResponseContentWidth(
             viewportWidth,
             getResponseTreeIndent(item),
@@ -246,7 +246,6 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       responseAliasMap,
       getResponseDisplayName,
       responseIdentityIndex,
-      treeMode,
       viewportWidth,
     ],
   );
@@ -437,9 +436,19 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
   const normalLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
   const treeLayoutKeySequenceRef = useRef<ResponseLayoutKeySequence | null>(null);
   const normalKeyBuilderRef = useRef<typeof getResponseLayoutCacheKey | null>(null);
+  // 非表示側のキー列と計算関数が以前のスレッドの本文・ID索引を保持しないようにする。
+  const layoutUrlRef = useRef(url);
+  if (layoutUrlRef.current !== url) {
+    layoutUrlRef.current = url;
+    normalLayoutKeySequenceRef.current = null;
+    treeLayoutKeySequenceRef.current = null;
+    normalKeyBuilderRef.current = null;
+  }
   // 検索中も更新後の通常一覧から照合キーを準備し、検索解除に全件計算を集中させない。
-  const layoutDat = treeMode ? (renderedSearchActive ? null : displayedDat) : ngFilteredDat;
-  const sequenceRef = treeMode ? treeLayoutKeySequenceRef : normalLayoutKeySequenceRef;
+  // 並びも字下げも同じツリーでは通常表示のキー列を共有する。
+  const treeLayout = treeMode && displayedDat !== ngFilteredDat;
+  const layoutDat = treeLayout ? (renderedSearchActive ? null : displayedDat) : ngFilteredDat;
+  const sequenceRef = treeLayout ? treeLayoutKeySequenceRef : normalLayoutKeySequenceRef;
   const layoutKeys = useMemo(() => {
     if (!layoutDat || layoutDat.length === 0) return undefined;
     const startedAt = performance.now();
@@ -447,7 +456,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     // 文字サイズ・NG・既読線などが変わるとキー生成関数も変わる。連番でない位置は通常の算出へ戻す。
     const normal = normalLayoutKeySequenceRef.current;
     const baseKeys =
-      treeMode && normalKeyBuilderRef.current === getResponseLayoutCacheKey && normal?.input.items === ngFilteredDat
+      treeLayout && normalKeyBuilderRef.current === getResponseLayoutCacheKey && normal?.input.items === ngFilteredDat
         ? normal.keys
         : undefined;
     const sequence = getOrCreateResponseLayoutKeySequence(
@@ -474,7 +483,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
           }
         : getResponseLayoutCacheKey,
     );
-    if (!treeMode) normalKeyBuilderRef.current = getResponseLayoutCacheKey;
+    if (!treeLayout) normalKeyBuilderRef.current = getResponseLayoutCacheKey;
     sequenceRef.current = sequence;
     traceThreadLayout("layout-cache-key-build", {
       durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
@@ -487,7 +496,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     expandedLongResponses,
     layoutDat,
     ngFilteredDat,
-    treeMode,
+    treeLayout,
     sequenceRef,
     getResponseLayoutCacheKey,
     ngMatchesByIndex,

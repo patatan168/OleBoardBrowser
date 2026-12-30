@@ -136,7 +136,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
     setInitialScrollbarPositionReady,
     parsedDatRef,
     storedReadPositionRef,
-    displayedResponseCacheRef,
+    searchTreeLookupRef,
     normalDisplayedDatCacheRef,
     asciiArtDetectionCacheRef,
     boardUrlRef,
@@ -950,7 +950,7 @@ export function useThreadLoader(runtime: ThreadLoaderRuntimeDependencies, core: 
     // 初回は状態所有者が初期化済み。最初の描画で作った同じURLのモデルを捨てない。
     if (initialThreadScopeUrlRef.current !== null && initialThreadScopeUrlRef.current !== scopeUrl) {
       initialContentVisibleUrlRef.current = null;
-      displayedResponseCacheRef.current.clear();
+      searchTreeLookupRef.current = null;
       normalDisplayedDatCacheRef.current = null;
       asciiArtDetectionCacheRef.current.clear();
       setOwnPostHashes(new Set());

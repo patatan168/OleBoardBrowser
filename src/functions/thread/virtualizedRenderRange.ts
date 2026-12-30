@@ -57,7 +57,7 @@ export function retainCommittedRangesUntilReady(
   requestedRangeReady: boolean,
   itemCount: number,
 ) {
-  return mergeVirtualizedRenderRanges(requestedRangeReady ? [...requested] : [...committed, ...requested], itemCount);
+  return mergeVirtualizedRenderRanges(requestedRangeReady ? requested : [...committed, ...requested], itemCount);
 }
 
 /**
@@ -425,22 +425,26 @@ export function mergeVirtualizedRenderRanges(
 ): VirtualizedRenderRange[] {
   if (itemCount <= 0) return [];
   const maximumIndex = Math.floor(itemCount) - 1;
-  const normalized = ranges
-    .filter((range) => range.end >= range.start && range.end >= 0 && range.start <= maximumIndex)
-    .map((range) => ({
-      start: Math.max(0, Math.floor(range.start)),
-      end: Math.min(maximumIndex, Math.floor(range.end)),
-    }))
-    .sort((left, right) => left.start - right.start || left.end - right.end);
+  // 大半は単一区間か昇順。入力を変更せず、有効な区間の配列をそのまま統合先にする。
   const merged: VirtualizedRenderRange[] = [];
-  for (const range of normalized) {
-    const previous = merged.at(-1);
-    if (!previous || range.start > previous.end + 1) {
-      merged.push(range);
-    } else {
-      previous.end = Math.max(previous.end, range.end);
-    }
+  let sorted = true;
+  for (const range of ranges) {
+    if (!(range.end >= range.start && range.end >= 0 && range.start <= maximumIndex)) continue;
+    const start = Math.max(0, Math.floor(range.start));
+    const end = Math.min(maximumIndex, Math.floor(range.end));
+    if (merged.length && merged[merged.length - 1].start > start) sorted = false;
+    merged.push({ start, end });
   }
+  if (merged.length < 2) return merged;
+  if (!sorted) merged.sort((left, right) => left.start - right.start);
+  let last = 0;
+  for (let i = 1; i < merged.length; i++) {
+    const range = merged[i];
+    const previous = merged[last];
+    if (range.start > previous.end + 1) merged[++last] = range;
+    else if (range.end > previous.end) previous.end = range.end;
+  }
+  merged.length = last + 1;
   return merged;
 }
 

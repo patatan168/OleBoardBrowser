@@ -56,6 +56,11 @@ export class PopupMediaVisibilityController {
     return index >= this.activeRange.start && index <= this.activeRange.end;
   }
 
+  /** 同じツリー内の参照元変更時に、メディア判定と同じ行座標を参照する。 */
+  getRowLayout(index: number): Readonly<RowLayout> | undefined {
+    return this.rowLayouts[index];
+  }
+
   /** 行のコンテンツ内位置を登録する。 */
   setRowLayout(index: number, y: number, height: number) {
     const previous = this.rowLayouts[index];
@@ -150,11 +155,13 @@ export class PopupMediaVisibilityController {
     this.activeRange = { start, end };
     for (let index = previous.start; index <= previous.end; index += 1) {
       if (index >= start && index <= end) continue;
-      for (const listener of this.listenersByIndex.get(index) ?? []) listener();
+      const listeners = this.listenersByIndex.get(index);
+      if (listeners) for (const listener of listeners) listener();
     }
     for (let index = start; index <= end; index += 1) {
       if (index >= previous.start && index <= previous.end) continue;
-      for (const listener of this.listenersByIndex.get(index) ?? []) listener();
+      const listeners = this.listenersByIndex.get(index);
+      if (listeners) for (const listener of listeners) listener();
     }
   }
 }

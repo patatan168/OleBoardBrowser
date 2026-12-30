@@ -112,7 +112,11 @@ import { useThreadInitialLoad } from "./useThreadInitialLoad";
 import { useThreadScrollGesture } from "./useThreadScrollGesture";
 import { useVisualCorrectionDebt } from "./useVisualCorrectionDebt";
 import { resolveThreadVirtualizedAnchorRequest } from "./virtualized/threadVirtualizedAnchor";
-import { type HeightIndex, rememberMeasuredHeight } from "./virtualized/threadVirtualizedHeightIndex";
+import {
+  createPreparedHeightReader,
+  type HeightIndex,
+  rememberMeasuredHeight,
+} from "./virtualized/threadVirtualizedHeightIndex";
 import { createThreadVirtualizedModelTransition } from "./virtualized/threadVirtualizedModelTransition";
 import { useThreadViewableItems } from "./virtualized/useThreadViewableItems";
 
@@ -382,16 +386,8 @@ const ThreadVirtualizedListInner = <T,>(
   ]);
   const model = modelTransition.model;
   const prepareItemHeight = useMemo(() => {
-    const preparedItemHeights = new Map<number, number | undefined>();
-    /** 同じ表示条件のセルは、移動先と可視範囲から準備を要求されても推定を繰り返さない。 */
-    return (index: number) => {
-      if (preparedItemHeights.has(index)) return preparedItemHeights.get(index);
-      const item = data[index];
-      if (item === undefined) return undefined;
-      const height = getPreparedItemHeight?.(item, index);
-      preparedItemHeights.set(index, height);
-      return height;
-    };
+    if (!getPreparedItemHeight) return () => undefined;
+    return createPreparedHeightReader(data, getPreparedItemHeight);
   }, [data, getPreparedItemHeight]);
   const modelRef = useRef(model);
 
@@ -1896,15 +1892,12 @@ const ThreadVirtualizedListInner = <T,>(
    */
   const handleItemContentReady = useCallback(
     (itemKey: string, contentKey: string) => {
-      contentReadyCacheKeysRef.current.add(contentKey);
-      scheduleInitialReadiness();
       const currentModel = modelRef.current;
       const currentIndex = currentModel.indexForItemKey(itemKey);
-      if (
-        currentIndex >= 0 &&
-        currentModel.getCacheKey(currentIndex) === contentKey &&
-        currentModel.isRangeMeasured(currentIndex, currentIndex)
-      ) {
+      if (currentIndex < 0 || currentModel.getCacheKey(currentIndex) !== contentKey) return;
+      contentReadyCacheKeysRef.current.add(contentKey);
+      scheduleInitialReadiness();
+      if (currentModel.isRangeMeasured(currentIndex, currentIndex)) {
         onItemLayoutMeasured?.(currentIndex);
       }
     },

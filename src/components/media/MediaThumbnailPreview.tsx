@@ -38,12 +38,14 @@ import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
 import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
 
-/** 通常の一覧は配置中の画像だけを保持し、つまみの往復ではメモリキャッシュを再利用する。 */
+/** Androidの一覧では高速移動で通過する画像をメモリキャッシュに残さず、つまみの減速後は往復に備える。 */
 function useThumbnailCachePolicy() {
   const cell = useContext(MediaPreviewPriorityContext);
   // 操作の切り替えで表示中の画像を読み直さないよう、生成時の方針を維持する。
   const [policy] = useState<"disk" | "memory-disk">(() =>
-    Platform.OS === "android" && cell && !cell.priorities.navigation ? "disk" : "memory-disk",
+    Platform.OS === "android" && cell && (!cell.priorities.navigation || cell.priorities.isDeferred())
+      ? "disk"
+      : "memory-disk",
   );
   return policy;
 }

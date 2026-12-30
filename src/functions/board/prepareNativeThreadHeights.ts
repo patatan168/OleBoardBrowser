@@ -22,6 +22,12 @@ export async function prepareNativeThreadHeights(items: readonly { key: string; 
     width,
     StyleSheet.hairlineWidth,
   );
-  if (heights.length !== items.length || heights.some((height) => !Number.isFinite(height) || height <= 0)) return null;
-  return new Map(items.map((item, index) => [item.key, heights[index]]));
+  if (heights.length !== items.length) return null;
+  const byKey = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    const height = heights[i];
+    if (!Number.isFinite(height) || height <= 0) return null;
+    byKey.set(items[i].key, height);
+  }
+  return byKey;
 }

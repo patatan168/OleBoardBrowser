@@ -17,6 +17,7 @@ type Props<Item extends HomeVirtualizedItem> = {
   renderModelId: number;
   stableMountHeight: number | undefined;
   stabilizeItemHeight: boolean;
+  naturalFlow: boolean;
 };
 
 /** 軽い板行は直接計測し、長いタイトルの行は外寸確定前に配置完了を公開しない。 */
@@ -32,6 +33,7 @@ function HomeVirtualizedCellInner<Item extends HomeVirtualizedItem>({
   renderModelId,
   stableMountHeight,
   stabilizeItemHeight,
+  naturalFlow,
 }: Props<Item>) {
   const measuredLayoutRef = useRef<ItemLayoutMeasurement | null>(null);
   const measureItem = useCallback(
@@ -62,6 +64,7 @@ function HomeVirtualizedCellInner<Item extends HomeVirtualizedItem>({
         auditModelId={renderModelId}
         expectedHeight={expectedHeight}
         animatePosition={false}
+        naturalFlow={naturalFlow}
         correctionDebt={correctionDebt}
         itemKey={item.key}
         minimumMountHeight={undefined}

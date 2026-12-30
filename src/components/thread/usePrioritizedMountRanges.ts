@@ -213,28 +213,8 @@ export function useTwoPhaseRenderRanges(
   includeLaidOutRanges = true,
   deferCommittedRangeCleanup = false,
 ) {
-  const windowRef = useRef<TwoPhaseRenderWindow>({
-    itemCount,
-    committed: [],
-    coverageDirty: true,
-    enabled,
-    indices: new Set(),
-    modelId,
-    mounted: [],
-    requested: [],
-    required,
-  });
-  const [, setRevision] = useState(0);
-  const coverageSourceRef = useRef<ReturnType<typeof createCoverageSource> | null>(null);
-  if (coverageSourceRef.current === null) {
-    coverageSourceRef.current = createCoverageSource((visible, expectedModelId) => {
-      const current = windowRef.current;
-      if (current.modelId !== expectedModelId) return null;
-      return findContiguousLaidOutRange(current.indices, visible, current.itemCount);
-    });
-  }
-  const coverageSource = coverageSourceRef.current;
-  if (windowRef.current.modelId !== modelId) {
+  const windowRef = useRef<TwoPhaseRenderWindow | null>(null);
+  if (!windowRef.current || windowRef.current.modelId !== modelId) {
     windowRef.current = {
       itemCount,
       committed: [],
@@ -247,12 +227,22 @@ export function useTwoPhaseRenderRanges(
       required,
     };
   }
+  const [, setRevision] = useState(0);
+  const coverageSourceRef = useRef<ReturnType<typeof createCoverageSource> | null>(null);
+  if (coverageSourceRef.current === null) {
+    coverageSourceRef.current = createCoverageSource((visible, expectedModelId) => {
+      const current = windowRef.current;
+      if (!current || current.modelId !== expectedModelId) return null;
+      return findContiguousLaidOutRange(current.indices, visible, current.itemCount);
+    });
+  }
+  const coverageSource = coverageSourceRef.current;
   const coverageFrameRef = useRef<number | null>(null);
   const coverageMicrotaskRef = useRef<object | null>(null);
   /** 現在commitの配置済みindexだけを公開し、未配置セルの解除を防ぐ。 */
   const publishCoverage = useCallback(() => {
     const current = windowRef.current;
-    if (!current.coverageDirty) return;
+    if (!current?.coverageDirty) return;
     current.coverageDirty = false;
     coverageSource.publish(collectLaidOutRenderRanges(current.mounted, current.indices));
   }, [coverageSource]);
@@ -282,7 +272,7 @@ export function useTwoPhaseRenderRanges(
 
   useLayoutEffect(() => {
     const current = windowRef.current;
-    if (current.modelId !== modelId) return;
+    if (!current || current.modelId !== modelId) return;
     const mountedChanged = !areRenderRangeListsEqual(current.mounted, mountRanges);
     if (enabled) {
       if (mountedChanged) {
@@ -294,9 +284,10 @@ export function useTwoPhaseRenderRanges(
         }
       }
     } else if (current.enabled || mountedChanged) {
-      current.indices = new Set(
-        mountRanges.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, offset) => start + offset)),
-      );
+      current.indices.clear();
+      for (const range of mountRanges) {
+        for (let i = range.start; i <= range.end; i++) current.indices.add(i);
+      }
       current.coverageDirty = true;
     }
     current.enabled = enabled;
@@ -336,29 +327,29 @@ export function useTwoPhaseRenderRanges(
       const current = windowRef.current;
       if (
         !activeRef.current ||
+        !current ||
         current.modelId !== modelId ||
         !current.mounted.some((range) => index >= range.start && index <= range.end) ||
         current.indices.has(index)
       )
         return;
-      const wasRequiredReady = isVirtualizedRangeLaidOut(current.required, current.indices);
       current.indices.add(index);
       current.coverageDirty = true;
-      const requiredReady = isVirtualizedRangeLaidOut(current.required, current.indices);
-      if (enabled && requiredReady) {
-        current.committed = current.requested;
-      }
       if (!enabled) return;
-      const visible = current.getVisibleRange?.();
-      const visibleItem = visible !== undefined && index >= visible.start && index <= visible.end;
-      if (requiredReady && !wasRequiredReady) {
+      // 今回初めて配置された行が必要範囲内なら、追加前には必ず未完成だった。
+      const { required } = current;
+      if (index >= required.start && index <= required.end && isVirtualizedRangeLaidOut(required, current.indices)) {
+        current.committed = current.requested;
         cancelCoverageFrame();
         publishCoverage();
         // 旧窓を解放する必要がある場合だけ、セル一覧へ更新を要求する。
         if (!deferCommittedRangeCleanup && !areRenderRangeListsEqual(current.mounted, current.requested)) {
           setRevision((revision) => revision + 1);
         }
-      } else if (visibleItem) {
+        return;
+      }
+      const visible = current.getVisibleRange?.();
+      if (visible && index >= visible.start && index <= visible.end) {
         scheduleVisibleCoverage();
       } else if (coverageFrameRef.current === null && coverageMicrotaskRef.current === null) {
         // 可視範囲の一部と先読みセルも配置済みとして公開し、通知の連発は1フレームへ集約する。

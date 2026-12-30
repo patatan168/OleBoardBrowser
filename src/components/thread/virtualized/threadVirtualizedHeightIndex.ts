@@ -23,7 +23,39 @@ registerRuntimeMemoryCleanup("thread-virtualized-heights", clearThreadVirtualize
 
 /** 新しく実測した高さから順に残し、スレッドを開き直した場合も初期座標へ反映する。 */
 export function rememberMeasuredHeight(key: string, height: number) {
+  // 実測後の同じキーで推定値を二重に保持しない。
+  estimatedHeightCache.delete(key);
   setRecentEntry(measuredHeightCache, key, height, LAYOUT_CACHE_LIMIT);
+}
+
+/**
+ * 可視範囲と移動先で高さの事前計算を共有する。通常レスの「補正なし」は1ビットで記録し、
+ * AAやポップアップなど実際に補正高を持つ行だけ数値を保持する。
+ */
+export function createPreparedHeightReader<T>(
+  data: readonly T[],
+  prepare: (item: T, index: number) => number | undefined,
+) {
+  let unchanged: Uint8Array | undefined;
+  let heights: Map<number, number> | undefined;
+  return (index: number) => {
+    const byte = index >>> 3;
+    const mask = 1 << (index & 7);
+    if (unchanged && unchanged[byte] & mask) return undefined;
+    const cached = heights?.get(index);
+    if (cached !== undefined) return cached;
+    const item = data[index];
+    if (item === undefined) return undefined;
+    const height = prepare(item, index);
+    if (height === undefined) {
+      unchanged ??= new Uint8Array(Math.ceil(data.length / 8));
+      unchanged[byte] |= mask;
+    } else {
+      heights ??= new Map();
+      heights.set(index, height);
+    }
+    return height;
+  };
 }
 
 // 実測キャッシュ・行の配置通知・現在のキーでの確定は独立して引き継ぐ。
@@ -33,10 +65,12 @@ const STABLE = 4;
 
 /** 可変高レスの累積高を対数時間で検索・更新するFenwick木。 */
 export class HeightIndex<T> {
-  private readonly cacheKeys: string[];
+  private readonly keyExtractor: (item: T, index: number) => string;
+  private readonly fixedAdjustment?: (item: T, index: number) => number;
+  private readonly cacheKeys: readonly string[];
   private readonly fixedHeightAdjustments?: number[];
   readonly heights: number[];
-  private readonly indexByItemKey = new Map<string, number>();
+  private readonly indexByItemKey?: Map<string, number>;
   private readonly itemKeys: string[];
   private readonly flags: Uint8Array;
   private readonly tree: Float64Array;
@@ -55,14 +89,45 @@ export class HeightIndex<T> {
     getFixedHeightAdjustment?: (item: T, index: number) => number,
     preserveMeasuredItemKey?: string,
   ) {
+    this.keyExtractor = getItemKey;
+    this.fixedAdjustment = getFixedHeightAdjustment;
     const constantHeight =
       typeof getEstimatedHeight === "number" && Number.isFinite(getEstimatedHeight)
         ? Math.max(1, getEstimatedHeight)
         : 1;
     let fixedHeightAdjustmentChangedFromPrevious = false;
-    const previousHasUniqueKeys = previous !== undefined && previous.indexByItemKey.size === previous.length;
-    this.cacheKeys = new Array(data.length);
-    if (getFixedHeightAdjustment) this.fixedHeightAdjustments = new Array(data.length);
+    const previousHasUniqueKeys =
+      previous !== undefined && (!previous.indexByItemKey || previous.indexByItemKey.size === previous.length);
+    // 既に揃っている高さキー列は共有し、欠けたキーを補うときだけコピーする。
+    const supplied = initialEstimates?.cacheKeys;
+    // 表示モードだけ変わり並び・高さ条件が同じなら、不変の索引を共有する。
+    // 実測で書き換える配列は旧モデルへの遅延通知に影響されないよう独立させる。
+    if (
+      previous &&
+      previousHasUniqueKeys &&
+      data === previous.data &&
+      supplied === previous.cacheKeys &&
+      getItemKey === previous.keyExtractor &&
+      getFixedHeightAdjustment === previous.fixedAdjustment
+    ) {
+      this.cacheKeys = supplied;
+      this.itemKeys = previous.itemKeys;
+      this.indexByItemKey = previous.indexByItemKey;
+      this.fixedHeightAdjustments = previous.fixedHeightAdjustments;
+      this.fixedHeightAdjustmentChangedFromPrevious = false;
+      this.heights = previous.heights.slice();
+      this.flags = previous.flags.slice();
+      this.tree = previous.tree.slice();
+      this.searchBit = previous.searchBit;
+      this.cachedTotal = previous.cachedTotal;
+      for (let i = 0; i < this.flags.length; i++) {
+        const flags = this.flags[i];
+        if (flags & STABLE || (flags & OBSERVED && this.itemKeys[i] === preserveMeasuredItemKey)) continue;
+        if (measuredHeightCache.has(supplied[i])) this.flags[i] |= STABLE;
+      }
+      return;
+    }
+    let generated = supplied?.length === data.length ? undefined : new Array<string>(data.length);
     this.heights = new Array(data.length);
     this.itemKeys = new Array(data.length);
     this.flags = new Uint8Array(data.length);
@@ -72,11 +137,20 @@ export class HeightIndex<T> {
     for (let index = 0; index < data.length; index += 1) {
       const item = data[index];
       if (item === undefined) continue;
-      const cacheKey = initialEstimates?.cacheKeys[index] ?? getCacheKey(item, index);
+      const cacheKey = supplied?.[index] ?? getCacheKey(item, index);
+      if (!generated && supplied && supplied[index] === undefined) generated = supplied.slice();
+      if (generated) generated[index] = cacheKey;
       const itemKey = getItemKey(item, index);
-      this.cacheKeys[index] = cacheKey;
       this.itemKeys[index] = itemKey;
-      this.indexByItemKey.set(itemKey, index);
+      // 通常の連番は直接引ける。並べ替えや重複が初めて現れた時だけ先頭から索引を補う。
+      if (!this.indexByItemKey && itemKey !== String(index + 1)) {
+        this.indexByItemKey = new Map();
+        for (let i = 0; i < index; i++) {
+          const key = this.itemKeys[i];
+          if (key !== undefined) this.indexByItemKey.set(key, i);
+        }
+      }
+      this.indexByItemKey?.set(itemKey, index);
       if (uniformStart) {
         const measured = measuredHeightCache.get(cacheKey);
         this.heights[index] = measured ?? constantHeight;
@@ -85,7 +159,7 @@ export class HeightIndex<T> {
       }
       // 末尾追加で位置が変わらないレスは、以前のキーが重複していなければMapを引かずに照合できる。
       const previousIndex =
-        previousHasUniqueKeys && previous.itemKeys[index] === itemKey ? index : previous?.indexByItemKey.get(itemKey);
+        previousHasUniqueKeys && previous.itemKeys[index] === itemKey ? index : previous?.findItemIndex(itemKey);
       const requestedFixedHeightAdjustment = getFixedHeightAdjustment?.(item, index) ?? 0;
       const fixedHeightAdjustment = Number.isFinite(requestedFixedHeightAdjustment)
         ? Math.max(0, requestedFixedHeightAdjustment)
@@ -106,7 +180,10 @@ export class HeightIndex<T> {
         previousIndex !== undefined &&
         (priorFlags & OBSERVED) !== 0 &&
         previousHeight !== undefined;
-      if (this.fixedHeightAdjustments) this.fixedHeightAdjustments[index] = fixedHeightAdjustment;
+      if (fixedHeightAdjustment > 0) {
+        this.fixedHeightAdjustments ??= new Array(data.length);
+        this.fixedHeightAdjustments[index] = fixedHeightAdjustment;
+      }
       if (previous && previousIndex !== undefined && previous.cacheKeys[previousIndex] === cacheKey) {
         this.flags[index] = priorFlags;
         if (!(priorFlags & STABLE) && !preservePreviousMeasuredHeight && measuredHeightCache.has(cacheKey)) {
@@ -146,6 +223,7 @@ export class HeightIndex<T> {
         );
       }
     }
+    this.cacheKeys = generated ?? supplied ?? [];
     this.fixedHeightAdjustmentChangedFromPrevious = fixedHeightAdjustmentChangedFromPrevious;
     this.tree = new Float64Array(data.length + 1);
     this.searchBit = data.length ? 2 ** (31 - Math.clz32(data.length)) : 0;
@@ -186,12 +264,20 @@ export class HeightIndex<T> {
     const retained = new Set<string>();
     for (const key of this.cacheKeys) {
       if (previous.has(key)) retained.add(key);
+      if (retained.size === previous.size) break;
     }
     return retained;
   }
 
+  /** 数値変換だけで「01」など別のキーを同一視しない。 */
+  private findItemIndex(key: string) {
+    if (this.indexByItemKey) return this.indexByItemKey.get(key);
+    const position = Number(key) - 1;
+    return this.itemKeys[position] === key ? position : undefined;
+  }
+
   indexForItemKey(key: string) {
-    return this.indexByItemKey.get(key) ?? -1;
+    return this.findItemIndex(key) ?? -1;
   }
 
   /** 指定項目より前の高さを合計する。末尾の次を指定すると一覧全体の高さになる。 */

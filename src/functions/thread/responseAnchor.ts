@@ -184,16 +184,23 @@ export function findResponseIndexesReferringToTargets(
   return responseIndexes;
 }
 
+/** 連番では配列、欠番のあるレス列では Map を使える返信の逆引き。 */
+export type ResponseSources = {
+  get(target: number): number | number[] | undefined;
+  set(target: number, sources: number | number[]): void;
+};
+
 /** 表示対象内の最大の過去番号を優先し、なければ最大の未来番号を返す。ポップアップ用の逆引きも同じ走査で作る。 */
 export function indexResponseAnchors(
   index: number,
   targets: readonly number[],
   existing: Pick<ReadonlySet<number>, "has">,
-  sourcesByTarget?: Map<number, number | number[]>,
+  sourcesByTarget?: ResponseSources,
 ): number | undefined {
   let past: number | undefined;
   let future: number | undefined;
-  for (const target of targets) {
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
     if (target === index || !existing.has(target)) continue;
     if (sourcesByTarget) {
       const sources = sourcesByTarget.get(target);
@@ -202,8 +209,9 @@ export function indexResponseAnchors(
       else if (typeof sources === "number") sourcesByTarget.set(target, [sources, index]);
       else sources.push(index);
     }
-    if (target < index) past = Math.max(past ?? target, target);
-    else future = Math.max(future ?? target, target);
+    if (target < index) {
+      if (past === undefined || target > past) past = target;
+    } else if (future === undefined || target > future) future = target;
   }
   return past ?? future;
 }

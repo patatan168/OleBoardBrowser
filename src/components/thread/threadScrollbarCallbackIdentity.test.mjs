@@ -182,6 +182,7 @@ function fixture() {
     ANDROID_DRAG_SETTLE_DURATION: 160,
     SCROLLBAR_LIST_DISPATCH_INTERVAL_MS: 16,
     THUMB_CATCH_UP_MS: Number(initializers.get("THUMB_CATCH_UP_MS")),
+    DISTANT_THUMB_PREVIEW_MS: Number(initializers.get("DISTANT_THUMB_PREVIEW_MS")),
     THUMB_AFTER_SCROLL_MS: Number(initializers.get("THUMB_AFTER_SCROLL_MS")),
     scrolledSinceDispatchRef: { current: false },
     pendingMetricsRef: { current: null },
@@ -562,4 +563,36 @@ test("自走中だけ大きな可視範囲の帯を直接描き、手動では�
   assert.equal(cached(12, true), false);
   assert.equal(cached(18, true), false);
   assert.equal(cached(18, false), true);
+});
+
+test("遠い中間位置は直前の配置通知で割り込まず、実行時の座標だけを読み直す", () => {
+  const f = fixture();
+  let now = 100;
+  const ownedThumbSampleRef = { current: { tag: 4, generation: 1 } };
+  const calls = [];
+  const timers = [];
+  let top = 50;
+  const { scheduleScrollIndex, scheduleMetricsUpdate } = f.render({
+    ownedThumbSampleRef,
+    metricsRef: { current: { totalCount: 1001, firstVisibleIndex: 0, lastVisibleIndex: 5 } },
+    ownedThumbModule: { takeOwnedThumbTop: () => top },
+    performance: { now: () => now },
+    setTimeout(callback, delay) {
+      timers.push({ callback, delay });
+      return timers.length;
+    },
+    onScrollToIndex: (index) => calls.push(index),
+    onDragEnd() {},
+  });
+  scheduleScrollIndex(50);
+  now = 120;
+  ownedThumbSampleRef.current = { tag: 4, generation: 1 };
+  scheduleScrollIndex(150);
+  scheduleMetricsUpdate(() => assert.fail(), true);
+  assert.deepEqual(calls, [50]);
+  assert.equal(timers[0].delay, 44);
+  top = 350;
+  now = 164;
+  timers[0].callback();
+  assert.deepEqual(calls, [50, 350]);
 });

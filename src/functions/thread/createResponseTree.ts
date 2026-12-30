@@ -1,6 +1,8 @@
 /** 通常一覧とポップアップの参照関係を、重複しない返信ツリーへ組み立てる。 */
+
 import type { typeParseDat } from "@/functions/dat/parseDat";
-import { indexResponseAnchors } from "@/functions/thread/responseAnchor";
+import { indexResponseAnchors, type ResponseSources } from "@/functions/thread/responseAnchor";
+import type { DisplayedResponseLookup } from "./displayedResponseCache";
 
 const MAX_TREE_INDENT_LEVEL = 10;
 
@@ -62,7 +64,10 @@ export function createResponseAnchorModel(items: readonly typeParseDat[]) {
 
 /** 先頭から欠番なしで並ぶときに限り、番号から配列位置を計算できる。 */
 function hasSequentialIndexes(items: readonly typeParseDat[]) {
-  return items.every((item, position) => item.index === position + 1);
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].index !== i + 1) return false;
+  }
+  return true;
 }
 
 /** 連番の通常一覧では番号から直接引き、NGや欠番がある場合だけ集合を構築する。 */
@@ -87,14 +92,14 @@ function filterExistingAnchorTargets(targets: readonly number[], hasIndex: (inde
   return existingTargets;
 }
 
-type ResponsePositions = Pick<ReadonlyMap<number, number>, "size" | "get" | "has">;
+type ResponsePositions = Pick<ReadonlyMap<number, number>, "size" | "get" | "has"> & { sequential?: boolean };
 
 /** 連番なら位置は番号から算出し、欠番や絞り込みがある場合だけ逆引きを作る。 */
 function createResponsePositions(items: readonly typeParseDat[]): ResponsePositions {
   if (hasSequentialIndexes(items)) {
     const size = items.length;
-    const has = (index: number) => Number.isInteger(index) && index >= 1 && index <= size;
-    return { size, has, get: (index) => (has(index) ? index - 1 : undefined) };
+    const has = (index: number) => index > 0 && items[index - 1]?.index === index;
+    return { size, sequential: true, has, get: (index) => (has(index) ? index - 1 : undefined) };
   }
   const positions = new Map<number, number>();
   for (let i = 0; i < items.length; i++) positions.set(items[i].index, i);
@@ -123,12 +128,34 @@ function findPastRoot(
   return root;
 }
 
+type ReplyIndex = {
+  sources: ResponseSources;
+  kind: "singlePast" | "multiplePast" | "future";
+};
+
+/** 連番で安価が多いときだけ番号をそのまま添字にし、疎な場合は返信先だけを保持する。 */
+function createReplyIndex(positions: ResponsePositions, targetCount: number): ReplyIndex {
+  if (!positions.sequential || targetCount < positions.size / 8) {
+    return { sources: new Map(), kind: "singlePast" };
+  }
+  const slots = new Array<number | number[] | undefined>(positions.size + 1);
+  return {
+    sources: {
+      get: (index) => slots[index],
+      set: (index, value) => {
+        slots[index] = value;
+      },
+    },
+    kind: "singlePast",
+  };
+}
+
 /** 親番号を表示位置順に集め、過去の親がない枝だけ最も先の未来番号へ一度つなぐ。 */
 function createResponseParentIndexes(
   items: readonly typeParseDat[],
   targetsByResponse: ResponseAnchorTargetIndexes,
   positions: ResponsePositions,
-  sourcesByTarget?: Map<number, number | number[]>,
+  replies?: ReplyIndex,
 ) {
   const parents = new Array<number | undefined>(items.length);
   const futureCandidates: [number, number][] = [];
@@ -136,7 +163,10 @@ function createResponseParentIndexes(
     const index = items[i].index;
     const targets = targetsByResponse.get(index);
     if (!targets?.length) continue;
-    const parent = indexResponseAnchors(index, targets, positions, sourcesByTarget);
+    if (replies && replies.kind !== "future" && (targets.length !== 1 || targets[0] >= index)) {
+      replies.kind = targets.some((target) => target > index) ? "future" : "multiplePast";
+    }
+    const parent = indexResponseAnchors(index, targets, positions, replies?.sources);
     if (parent !== undefined && parent > index) futureCandidates.push([index, parent]);
     else parents[i] = parent;
   }
@@ -182,34 +212,58 @@ function createResponseRelations(items: readonly typeParseDat[], parents: readon
 }
 
 /** 一覧・検索・ポップアップ・新着で共通の表示段を設定し、上限を超えた深さも保持する。 */
-export function createTreeRow(item: typeParseDat, depth: number, parent: number | null): TreeResponse {
-  return { ...item, treeDepth: depth, treeParent: parent, treeIndentLevel: Math.min(depth, MAX_TREE_INDENT_LEVEL) };
+export function createTreeRow(
+  item: typeParseDat,
+  depth: number,
+  parent: number | null,
+  previous?: DisplayedResponseLookup,
+): TreeResponse {
+  const indent = Math.min(depth, MAX_TREE_INDENT_LEVEL);
+  const cached = previous?.(item.index);
+  if (
+    cached &&
+    cached.hash === item.hash &&
+    cached.treeDepth === depth &&
+    cached.treeParent === parent &&
+    cached.treeIndentLevel === indent
+  )
+    return cached;
+  return {
+    ...item,
+    treeDepth: depth,
+    treeParent: parent,
+    treeIndentLevel: indent,
+  };
 }
 
 /** 深さ優先順でレスを追加し、親子を1段ずつ最大10段まで字下げする。 */
-function appendResponseBranches(
+function appendResponseBranches<T extends typeParseDat | number>(
   result: TreeResponse[],
-  roots: readonly typeParseDat[],
-  childrenByParent: ReadonlyMap<number, ResponseChildren>,
+  roots: readonly T[],
+  childrenByParent: Pick<ReadonlyMap<number, T | T[]>, "get">,
+  resolve: (entry: T) => typeParseDat,
+  initialParent: number | null = null,
+  initialDepth = 0,
+  previous?: DisplayedResponseLookup,
 ) {
   // 兄弟の数に比例して退避行を増やさず、分岐した階層ごとに続きの位置だけを持つ。
-  const stack: { items: readonly typeParseDat[]; next: number; parent: number | null; depth: number }[] = [];
-  if (roots.length) stack.push({ items: roots, next: 0, parent: null, depth: 0 });
+  const stack: { items: readonly T[]; next: number; parent: number | null; depth: number }[] = [];
+  if (roots.length) stack.push({ items: roots, next: 0, parent: initialParent, depth: initialDepth });
   while (stack.length) {
     const frame = stack[stack.length - 1];
-    let item = frame.items[frame.next++];
+    let item = resolve(frame.items[frame.next++]);
     if (frame.next === frame.items.length) stack.pop();
     let { parent, depth } = frame;
     while (true) {
-      result.push(createTreeRow(item, depth, parent));
+      result.push(createTreeRow(item, depth, parent, previous));
       const children = childrenByParent.get(item.index);
-      if (!children) break;
+      if (children === undefined) break;
       parent = item.index;
       depth++;
-      if (Array.isArray(children)) {
+      if (typeof children !== "number" && Array.isArray(children)) {
         stack.push({ items: children, next: 1, parent, depth });
-        item = children[0];
-      } else item = children;
+        item = resolve(children[0]);
+      } else item = resolve(children);
     }
   }
 }
@@ -282,7 +336,7 @@ function appendConversation(
   childrenByParent: ReadonlyMap<number, ResponseChildren>,
 ) {
   const start = result.length;
-  appendResponseBranches(result, roots, childrenByParent);
+  appendResponseBranches(result, roots, childrenByParent, (item) => item);
   for (let i = start; i < result.length; i++) result[i].treeConversationRoot = roots[0].index;
 }
 
@@ -317,13 +371,19 @@ function appendContextResponseGroups(
  * @param items - 通常の投稿順に並んだレス一覧。
  * @param rootIndex - 指定時はそのレスを根とする枝だけを返す。
  * @param targetsByResponse - 通常画面で解析済みなら再利用する安価索引。
+ * @param previous - 同じスレッドの前回表示行。ポップアップの会話情報とは共有しない。
  * @returns 親レスの直後へ子レスを再帰的に配置した表示用レス一覧。
  */
 export function createResponseTree(
   items: typeParseDat[],
   rootIndex?: number,
   targetsByResponse: ResponseAnchorTargetIndexes = createResponseAnchorTargetIndexes(items),
+  previous?: DisplayedResponseLookup,
 ): TreeResponse[] {
+  // 安価のない一覧では親子索引も探索用スタックも必要ない。
+  if (!targetsByResponse.size && rootIndex === undefined) {
+    return items.map((item) => createTreeRow(item, 0, null, previous));
+  }
   const positions = createResponsePositions(items);
   const parents = createResponseParentIndexes(items, targetsByResponse, positions);
   const { childrenByParent, roots } = createResponseRelations(items, parents);
@@ -331,10 +391,11 @@ export function createResponseTree(
   const result: TreeResponse[] = [];
   if (rootIndex !== undefined) {
     const position = positions.get(rootIndex);
-    if (position !== undefined) appendResponseBranches(result, [items[position]], childrenByParent);
+    if (position !== undefined)
+      appendResponseBranches(result, [items[position]], childrenByParent, (item) => item, null, 0, previous);
     return result;
   }
-  appendResponseBranches(result, roots, childrenByParent);
+  appendResponseBranches(result, roots, childrenByParent, (item) => item, null, 0, previous);
   return result;
 }
 
@@ -350,7 +411,7 @@ export function createResponseContextTree(items: typeParseDat[], targetIndex: nu
 }
 
 /**
- * 画面上の同じレス列を使うポップアップ間で、存在確認と返信の逆引きを共有する。
+ * ポップアップ内の安価移動で、存在確認と返信の逆引き、直前の表示列を共有する。
  * @param items NG表示を反映した不変のレス列。並び順はツリーの表示順に使う。
  * @param targetsByResponse 解析済みの安価先。省略時は最初のツリー作成時に算出する。
  * @returns レスの存在確認と、指定レスを起点にツリーを作る操作。
@@ -362,7 +423,16 @@ export function createResponseContextModel(
   let anchorTargets = targetsByResponse;
   let responsePositions: ResponsePositions | undefined;
   let parents: readonly (number | undefined)[] | undefined;
-  const sourcesByTarget = new Map<number, number | number[]>();
+  let replies: ReplyIndex | undefined;
+  let lastTree: TreeResponse[] | undefined;
+  let lastTarget: number | undefined;
+
+  /** 親への返信がこの子だけなら、どちらからたどっても祖先と返信の和集合は同じ。 */
+  function isOnlyReply(parent: number, child: number, positions: ResponsePositions) {
+    if (replies?.sources.get(parent) !== child) return false;
+    const position = positions.get(child);
+    return position !== undefined && parents?.[position] === parent;
+  }
 
   return {
     /** 現在のポップアップで指定レスを表示できるか判定する。 */
@@ -370,14 +440,54 @@ export function createResponseContextModel(
       responsePositions ??= createResponsePositions(items);
       return responsePositions.has(index);
     },
-    /** 返信の逆引きを初回だけ作り、次に別の安価を開いたときも使う。 */
+    /** 同じ会話では直前の配列を返すため、呼び出し側では表示列を変更しない。 */
     createTree(targetIndexes: readonly number[]): TreeResponse[] {
       if (targetIndexes.length === 0) return [];
       responsePositions ??= createResponsePositions(items);
       const positions = responsePositions;
       anchorTargets ??= createResponseAnchorTargetIndexes(items);
-      parents ??= createResponseParentIndexes(items, anchorTargets, positions, sourcesByTarget);
-      return buildResponseContextTrees(items, targetIndexes, anchorTargets, positions, sourcesByTarget, parents);
+      replies ??= createReplyIndex(positions, anchorTargets.size);
+      parents ??= createResponseParentIndexes(items, anchorTargets, positions, replies);
+      const target = targetIndexes.length === 1 ? targetIndexes[0] : undefined;
+      const previous = positions.size === items.length ? lastTree : undefined;
+      if (
+        previous &&
+        target !== undefined &&
+        lastTarget !== undefined &&
+        (lastTarget === target ||
+          isOnlyReply(lastTarget, target, positions) ||
+          isOnlyReply(target, lastTarget, positions))
+      ) {
+        lastTarget = target;
+        return previous;
+      }
+      if (
+        target !== undefined &&
+        replies.kind === "singlePast" &&
+        positions.size === items.length &&
+        positions.has(target)
+      ) {
+        lastTree = buildSingleParentTree(
+          items,
+          target,
+          positions,
+          replies.sources,
+          parents,
+          lastTarget === undefined ? undefined : previous,
+        );
+      } else {
+        lastTree = buildResponseContextTrees(
+          items,
+          targetIndexes,
+          anchorTargets,
+          positions,
+          replies,
+          parents,
+          previous,
+        );
+      }
+      lastTarget = target;
+      return lastTree;
     },
   };
 }
@@ -400,6 +510,41 @@ export function createResponseContextTrees(
   return createResponseContextModel(items).createTree(targetIndexes);
 }
 
+/** 単一の過去安価だけなら逆引きがそのまま子一覧になる。祖先から別の枝には広げない。 */
+function buildSingleParentTree(
+  items: readonly typeParseDat[],
+  target: number,
+  positions: ResponsePositions,
+  sources: ResponseSources,
+  parents: readonly (number | undefined)[],
+  previous?: TreeResponse[],
+) {
+  /** 逆引きに登録する時点で存在確認済みの番号だけを参照する。 */
+  const positionOf = (index: number) => {
+    const position = positions.get(index);
+    if (position === undefined) throw new Error("返信索引に存在しないレス番号です");
+    return position;
+  };
+  const path: number[] = [];
+  let parent = parents[positionOf(target)];
+  // 全件表示から、分岐を経ずに着く単一の子孫へ移る場合は同じ全件表示になる。
+  let coversAll = previous?.length === items.length;
+  while (parent !== undefined) {
+    path.push(parent);
+    if (coversAll && Array.isArray(sources.get(parent))) coversAll = false;
+    parent = parents[positionOf(parent)];
+  }
+  if (previous && coversAll) return previous;
+  const resolve = (index: number) => items[positionOf(index)];
+  const result: TreeResponse[] = [];
+  for (let i = path.length - 1; i >= 0; i--) {
+    result.push(createTreeRow(resolve(path[i]), result.length, path[i + 1] ?? null));
+  }
+  appendResponseBranches(result, [target], sources, resolve, path[0] ?? null, path.length);
+  for (const row of result) row.treeConversationRoot = result[0].index;
+  return result;
+}
+
 /** 親番号のない行が指定位置だけなら、その根から全件に到達できる。 */
 function isOnlyRoot(parents: readonly (number | undefined)[], position: number | undefined) {
   if (position === undefined || parents[position] !== undefined) return false;
@@ -415,11 +560,13 @@ function buildResponseContextTrees(
   targetIndexes: readonly number[],
   targetsByResponse: ResponseAnchorTargetIndexes,
   positions: ResponsePositions,
-  sourcesByTarget: ReadonlyMap<number, number | readonly number[]>,
+  replyIndex: ReplyIndex,
   parents: readonly (number | undefined)[],
+  previous?: TreeResponse[],
 ): TreeResponse[] {
   // 唯一の根を開いた場合は全行がその子孫。逆引きの再走査と全件分の集合を省く。
   if (positions.size === items.length && isOnlyRoot(parents, positions.get(targetIndexes[0]))) {
+    if (previous?.length === items.length) return previous;
     const { childrenByParent, roots } = createResponseRelations(items, parents);
     const tree: TreeResponse[] = [];
     appendConversation(tree, roots, childrenByParent);
@@ -441,7 +588,7 @@ function buildResponseContextTrees(
   // 祖先だけの行からは別の枝へ広げない。全件が集まった時点で逆引きは不要。
   for (const index of replies) {
     if (replies.size === positions.size) break;
-    const sources = sourcesByTarget.get(index);
+    const sources = replyIndex.sources.get(index);
     if (typeof sources === "number") replies.add(sources);
     else if (sources) for (const source of sources) replies.add(source);
   }
@@ -451,15 +598,37 @@ function buildResponseContextTrees(
     for (const index of includedIndexes === replies ? ancestors : replies) includedIndexes.add(index);
   }
 
+  // 元のレス列と返信索引はモデル内で不変。同じ集合なら親・深さ・表示順も変わらない。
+  if (
+    previous?.length === includedIndexes.size &&
+    (includedIndexes.size === items.length || previous.every((row) => includedIndexes.has(row.index)))
+  )
+    return previous;
   const result: TreeResponse[] = [];
   const visibleItems = collectContextResponses(items, includedIndexes, positions);
+  // 過去への安価だけなら循環は起きない。元の親を除外した行だけ、表示集合から選び直す。
+  let visibleParents = parents;
+  if (visibleItems !== items) {
+    if (replyIndex.kind === "future" || positions.size !== items.length) {
+      visibleParents = createResponseParentIndexes(
+        visibleItems,
+        targetsByResponse,
+        createResponsePositions(visibleItems),
+      );
+    } else {
+      visibleParents = visibleItems.map(({ index }) => {
+        const position = positions.get(index);
+        const parent = position === undefined ? undefined : parents[position];
+        if (parent === undefined || includedIndexes.has(parent)) return parent;
+        return indexResponseAnchors(index, targetsByResponse.get(index) ?? [], includedIndexes);
+      });
+    }
+  }
   const { childrenByParent, roots, conversationGroups } = createContextResponseBranches(
     visibleItems,
     includedIndexes,
     targetsByResponse,
-    visibleItems === items
-      ? parents
-      : createResponseParentIndexes(visibleItems, targetsByResponse, createResponsePositions(visibleItems)),
+    visibleParents,
   );
   appendContextResponseGroups(result, roots, childrenByParent, conversationGroups);
   return result;

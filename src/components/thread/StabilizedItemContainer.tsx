@@ -25,6 +25,8 @@ export type ItemLayoutMeasurement = { nativeEvent: { layout: Pick<CellLayout, "h
 type StabilizedItemContainerProps = {
   auditModelId: number;
   expectedHeight: number;
+  /** スレッド一覧の先頭では、タイトルの実測通知を待たずに行を隙間なく積む。 */
+  naturalFlow?: boolean;
   animatePosition: boolean;
   children: ReactElement | null;
   correctionDebt: number;
@@ -259,10 +261,14 @@ function FabricPositionedItemContainer(props: StabilizedItemContainerProps) {
     <View
       ref={containerRef}
       onLayout={handlePlacementLayout}
-      style={[
-        styles.item,
-        { top: 0, height: expectedHeight, overflow: "hidden", transform: [{ translateY: placementOffset }] },
-      ]}
+      style={
+        props.naturalFlow
+          ? styles.flowItem
+          : [
+              styles.item,
+              { top: 0, height: expectedHeight, overflow: "hidden", transform: [{ translateY: placementOffset }] },
+            ]
+      }
     >
       <View onLayout={handleNaturalLayout}>{children}</View>
       {isThreadLayoutTraceEnabled() ? <FabricCellLayoutAudit containerRef={containerRef} placement={props} /> : null}
@@ -349,4 +355,5 @@ export const StabilizedItemContainer =
 
 const styles = StyleSheet.create({
   item: { position: "absolute", right: 0, left: 0 },
+  flowItem: { flexShrink: 0 },
 });

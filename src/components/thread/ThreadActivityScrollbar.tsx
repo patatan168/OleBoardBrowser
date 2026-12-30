@@ -70,7 +70,8 @@ const COALESCE_NATIVE_THUMB_COMMANDS = Platform.OS === "android" && supportsNati
 const SCROLLBAR_LIST_DISPATCH_INTERVAL_MS = COALESCE_NATIVE_THUMB_COMMANDS ? 16 : 32;
 const THUMB_CATCH_UP_MS = 48;
 const THUMB_AFTER_SCROLL_MS = 16;
-type OwnedThumbSample = { tag: number; generation: number };
+const DISTANT_THUMB_PREVIEW_MS = 64;
+type OwnedThumbSample = { tag: number; generation: number; distant?: boolean };
 type NativeThumbEvent = NativeSyntheticEvent<{ top: number } & OwnedThumbSample>;
 type NativeThumbProps = ViewProps & {
   idleTop?: number;
@@ -431,7 +432,11 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       (metrics: PendingResponseScrollMetrics, fromScroll = false) => {
         if (fromScroll && draggingRef.current) {
           scrolledSinceDispatchRef.current = true;
-          if (ownedThumbSampleRef.current && scrollDispatchTimerRef.current !== null) {
+          if (
+            ownedThumbSampleRef.current &&
+            !ownedThumbSampleRef.current.distant &&
+            scrollDispatchTimerRef.current !== null
+          ) {
             clearTimeout(scrollDispatchTimerRef.current);
             dispatchPendingScrollIndex();
           }
@@ -454,7 +459,7 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
       [scheduleMetricsUpdate],
     );
 
-    /** 実つまみは前の配置を待ち、通知が途絶えた場合も48msを目安に最新位置を読み直す。 */
+    /** 実つまみは前の配置を待ち、遠くへ飛ぶときは途中位置の描画要求をまとめる。 */
     const scheduleScrollIndex = useCallback(
       (index: number) => {
         if (
@@ -468,6 +473,19 @@ export const ThreadActivityScrollbar = forwardRef<ThreadActivityScrollbarHandle,
         pendingScrollIndexRef.current = index;
         if (scrollDispatchTimerRef.current !== null) return;
         const elapsed = performance.now() - lastScrollDispatchAtRef.current;
+        const sample = ownedThumbSampleRef.current;
+        const last = lastDispatchedScrollIndexRef.current;
+        if (sample && last !== null) {
+          // 2画面以上飛ぶとセルをほぼ全て作り直す。指の追従はnativeへ任せ、
+          // 本文だけ最新座標で描く。離指時はこの予約を破棄して最終位置を即時確定する。
+          const { firstVisibleIndex, lastVisibleIndex } = metricsRef.current;
+          const visibleCount = Math.max(8, lastVisibleIndex - firstVisibleIndex + 1);
+          if (Math.abs(index - last) >= 2 * visibleCount && elapsed < DISTANT_THUMB_PREVIEW_MS) {
+            sample.distant = true;
+            scrollDispatchTimerRef.current = setTimeout(dispatchPendingScrollIndex, DISTANT_THUMB_PREVIEW_MS - elapsed);
+            return;
+          }
+        }
         // 移動先の計算でも寸法通知は届く。実際のスクロール通知が来たときだけ次の配信を早める。
         // 通知が遅れた場合も、通常のタイマーと時間経過による即時配信は維持する。
         const catchUpAfter = scrolledSinceDispatchRef.current ? THUMB_AFTER_SCROLL_MS : THUMB_CATCH_UP_MS;

@@ -6,10 +6,7 @@ import { applyAnchorTargetLimit, type typeParseDat } from "@/functions/dat/parse
 import { extractMediaLinks, type MediaLink } from "@/functions/media/mediaUrl";
 import { compileNgRules, createNgMatchesByIndex, filterNgResponses } from "@/functions/ng/ngRuleApplication";
 import { createResponseTree, type TreeResponse } from "@/functions/thread/createResponseTree";
-import {
-  pruneDisplayedResponseCache,
-  reuseAndPruneDisplayedResponses,
-} from "@/functions/thread/displayedResponseCache";
+import { createDisplayedResponseLookup } from "@/functions/thread/displayedResponseCache";
 import { formatResponseBodyForDisplay } from "@/functions/thread/formatResponseBodyForDisplay";
 import { getCollapsedResponseBody } from "@/functions/thread/longResponseCollapse";
 import { getResponseAliasName } from "@/functions/thread/responseAliasStorage";
@@ -100,7 +97,7 @@ export function useThreadPresentation(
     refreshedReadBoundaryResponseNumber,
     initialReadBoundaryResponseNumber,
     listRef,
-    displayedResponseCacheRef,
+    searchTreeLookupRef,
     normalDisplayedDatCacheRef,
     displayedDatRef,
     bodyTokenCacheRef,
@@ -559,38 +556,36 @@ export function useThreadPresentation(
   const filteredDat = useThreadSearchResults(ngFilteredDat, ownPostIndexes, replyToOwnPostIndexes, runtime);
 
   const orderedDat = useMemo(() => {
-    const responseCache = displayedResponseCacheRef.current;
-    const normalCache = normalDisplayedDatCacheRef.current;
-    const cachedTree = normalCache?.source === ngFilteredDat ? normalCache.items : undefined;
-    // 通常表示へ戻しても同じレス列のツリーは保持し、元の列が変わったら解放する。
-    if (!treeMode) {
-      if (!cachedTree) {
-        normalDisplayedDatCacheRef.current = null;
-        responseCache.clear();
-      }
+    const normal = normalDisplayedDatCacheRef.current;
+    const cached = normal?.source === ngFilteredDat ? normal : null;
+    const search = filteredDat !== ngFilteredDat;
+    const previousSearch = searchTreeLookupRef.current;
+    searchTreeLookupRef.current = null;
+    if (!cached) normalDisplayedDatCacheRef.current = null;
+    // 全件を解析した索引に安価がなければ、検索後も並びと字下げは通常表示と同じ。
+    if (!treeMode || (ngContentDat.length === ngFilteredDat.length && responseAnchorTargetIndexes.size === 0)) {
       return filteredDat;
     }
-    if (filteredDat === ngFilteredDat && cachedTree) {
-      if (responseCache.size > cachedTree.length) pruneDisplayedResponseCache(responseCache, cachedTree);
-      return cachedTree;
-    }
-    const reusableTreeAnchorTargetIndexes =
-      ngContentDat.length === ngFilteredDat.length ? responseAnchorTargetIndexes : undefined;
-    const nextItems = createResponseTree(filteredDat, undefined, reusableTreeAnchorTargetIndexes);
-    const displayedItems = reuseAndPruneDisplayedResponses(nextItems, responseCache, cachedTree);
-    if (filteredDat === ngFilteredDat) {
-      normalDisplayedDatCacheRef.current = { items: displayedItems, source: ngFilteredDat };
-    } else if (!cachedTree) {
-      normalDisplayedDatCacheRef.current = null;
-    }
-    return displayedItems;
+    if (!search && cached) return cached.items;
+
+    const targets = ngContentDat.length === ngFilteredDat.length ? responseAnchorTargetIndexes : undefined;
+    const items = createResponseTree(
+      filteredDat,
+      undefined,
+      targets,
+      search ? (previousSearch ?? cached?.lookup) : normal?.lookup,
+    );
+    const lookup = createDisplayedResponseLookup(items);
+    if (search) searchTreeLookupRef.current = lookup;
+    else normalDisplayedDatCacheRef.current = { items, source: ngFilteredDat, lookup };
+    return items;
   }, [
     filteredDat,
     ngContentDat.length,
     ngFilteredDat,
     responseAnchorTargetIndexes,
     treeMode,
-    displayedResponseCacheRef,
+    searchTreeLookupRef,
     normalDisplayedDatCacheRef,
   ]);
   const { displayedDat, applyTreeUpdate } = useThreadTreeUpdates(runtime, orderedDat, ngContentDat);

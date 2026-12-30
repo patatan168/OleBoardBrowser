@@ -4,10 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { createAsciiArtLayoutCache } from "../../functions/thread/asciiArtLayoutCore.ts";
-import {
-  pruneDisplayedResponseCache,
-  reuseAndPruneDisplayedResponses,
-} from "../../functions/thread/displayedResponseCache.ts";
+import { createDisplayedResponseLookup } from "../../functions/thread/displayedResponseCache.ts";
 import { getCollapsedResponseBody } from "../../functions/thread/longResponseCollapse.ts";
 import {
   estimateInitialResponseBodyHeight,
@@ -158,29 +155,34 @@ test("通常表示へ戻っても同じツリーを再利用し、検索の解�
       builds++;
       return items.map((item, i) => ({ ...item, treeParent: i ? 1 : null }));
     },
-    displayedResponseCacheRef: { current: new Map() },
+    searchTreeLookupRef: { current: null },
     normalDisplayedDatCacheRef: { current: null },
     ngFilteredDat: rows,
     ngContentDat: rows,
     responseAnchorTargetIndexes: new Map(),
-    pruneDisplayedResponseCache,
-    reuseAndPruneDisplayedResponses,
+    createDisplayedResponseLookup,
   });
   const display = (treeMode, filteredDat = rows) => {
     Object.assign(context, { treeMode, filteredDat });
     return loadCallback("./useThreadPresentation.tsx", "orderedDat", context);
   };
+  assert.equal(display(true), rows);
+  const filtered = [rows[1]];
+  assert.equal(display(true, filtered), filtered);
+  assert.equal(builds, 0);
+  context.responseAnchorTargetIndexes.set(2, [1]);
   const tree = display(true);
   assert.equal(display(false), rows);
   assert.equal(display(true), tree);
   assert.equal(builds, 1);
   assert.equal(display(true, [rows[1]])[0].treeParent, null);
   assert.equal(display(true), tree);
-  assert.equal(context.displayedResponseCacheRef.current.size, 2);
+  assert.equal(context.searchTreeLookupRef.current, null);
   const updated = [...rows, { index: 3, hash: "c" }];
+  context.responseAnchorTargetIndexes.clear();
   context.ngFilteredDat = updated;
   assert.equal(display(false, updated), updated);
-  assert.equal(context.displayedResponseCacheRef.current.size, 0);
+  assert.equal(context.normalDisplayedDatCacheRef.current, null);
   assert.equal(display(true, updated).length, 3);
   assert.equal(builds, 3);
 });

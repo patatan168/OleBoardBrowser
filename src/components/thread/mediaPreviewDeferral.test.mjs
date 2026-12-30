@@ -170,7 +170,7 @@ test("キャッシュ確認中と取得待ちの可視変更を再描画なし�
   for (const cleanup of cleanups) cleanup();
 });
 
-test("Androidの通常一覧だけ初回と再表示でメモリキャッシュを省き、表示中の方針は変えない", () => {
+test("Androidの通常一覧と高速通過中はメモリキャッシュを省き、減速しても表示中の方針は変えない", () => {
   for (const OS of ["android", "ios", "web"]) {
     const options = {
       Platform: { OS },
@@ -191,6 +191,11 @@ test("Androidの通常一覧だけ初回と再表示でメモリキャッシュ�
       assert.equal(render(props).props.cachePolicy, policy);
       priorities.navigation = true;
       assert.equal(render(props).props.cachePolicy, policy);
+      priorities.setDeferred(true);
+      const passing = createRenderer(component, settings);
+      assert.equal(passing(props).props.cachePolicy, policy);
+      priorities.setDeferred(false);
+      assert.equal(passing(props).props.cachePolicy, policy);
       assert.equal(createRenderer(component, settings)(props).props.cachePolicy, "memory-disk");
       assert.equal(createRenderer(component, options)(props).props.cachePolicy, "memory-disk");
     }

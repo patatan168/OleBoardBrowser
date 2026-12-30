@@ -128,17 +128,34 @@ export function mergeBoardVirtualizedRanges(
 export function createBoardVirtualizedLayout(
   keys: readonly string[],
   measuredHeights: ReadonlyMap<string, number>,
-  estimateHeight: (index: number) => number,
+  estimateHeight:
+    | ((index: number) => number)
+    | { estimates: readonly number[]; indexByKey: ReadonlyMap<string, number> },
 ): BoardVirtualizedLayout {
-  const offsets: number[] = [];
-  const heights: number[] = [];
+  const offsets = new Array<number>(keys.length);
+  // 実測が少ない間は既存の逆引き索引を使い、全タイトルのキー照合を省く。
+  const sparse =
+    typeof estimateHeight !== "function" &&
+    estimateHeight.indexByKey.size === keys.length &&
+    measuredHeights.size < keys.length / 2;
+  const heights = sparse ? estimateHeight.estimates.slice() : new Array<number>(keys.length);
+  if (sparse) {
+    for (const [key, height] of measuredHeights) {
+      const index = estimateHeight.indexByKey.get(key);
+      if (index !== undefined && height > 0) heights[index] = height;
+    }
+  }
   let totalHeight = 0;
   for (let index = 0; index < keys.length; index += 1) {
-    offsets.push(totalHeight);
-    const measured = measuredHeights.get(keys[index]);
-    const height = measured !== undefined && measured > 0 ? measured : Math.max(1, estimateHeight(index));
-    heights.push(height);
-    totalHeight += height;
+    offsets[index] = totalHeight;
+    if (!sparse) {
+      const measured = measuredHeights.get(keys[index]);
+      heights[index] =
+        measured !== undefined && measured > 0
+          ? measured
+          : Math.max(1, typeof estimateHeight === "function" ? estimateHeight(index) : estimateHeight.estimates[index]);
+    }
+    totalHeight += heights[index];
   }
   return { offsets, heights, totalHeight };
 }

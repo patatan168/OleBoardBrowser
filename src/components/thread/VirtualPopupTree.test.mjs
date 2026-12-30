@@ -12,7 +12,7 @@ for (const [end, height, position] of [
   test(`大規模ツリーを実測位置に合わせる end=${end} height=${height}`, () => {
     const f = componentFixture();
     const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
-      react: f.react,
+      react: { ...f.react, useLayoutEffect: f.react.useEffect },
       "react/jsx-runtime": f.jsx,
       "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
     });
@@ -49,10 +49,10 @@ for (const [end, height, position] of [
   });
 }
 
-test("参照元を切り替えても他の行の実測高を共有し、字下げと表示設定が違えば分ける", () => {
+test("参照元の強調色だけが変わる行は実測高を共有し、字下げと表示設定が違えば分ける", () => {
   const f = componentFixture();
   const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
-    react: f.react,
+    react: { ...f.react, useLayoutEffect: f.react.useEffect },
     "react/jsx-runtime": f.jsx,
     "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
   });
@@ -62,7 +62,7 @@ test("参照元を切り替えても他の行の実測高を共有し、字下�
       .props.getItemLayoutCacheKey({ hash: "item", index: 5, treeIndentLevel });
   const original = key(1, "normal");
   assert.equal(key(2, "normal"), original);
-  assert.notEqual(key(5, "normal"), original);
+  assert.equal(key(5, "normal"), original);
   assert.notEqual(key(1, "normal", 3), original);
   assert.notEqual(key(1, "wide"), original);
   for (let i = 0; i < 12; i++) key(1, String(i));
@@ -72,7 +72,7 @@ test("参照元を切り替えても他の行の実測高を共有し、字下�
 test("先頭のレスを開く場合は初回表示後のスクロールを重複発行しない", () => {
   const f = componentFixture();
   const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
-    react: f.react,
+    react: { ...f.react, useLayoutEffect: f.react.useEffect },
     "react/jsx-runtime": f.jsx,
     "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
   });
@@ -81,4 +81,23 @@ test("先頭のレスを開く場合は初回表示後のスクロールを重�
   assert.equal(list.props.getPreparedItemHeight, props.getPreparedItemHeight);
   list.props.ref.current = { getLayout: assert.fail, scrollToIndex: assert.fail };
   list.props.onLoad();
+});
+
+test("同じツリーで安価をたどり、手動スクロール後に戻っても先頭へ移動できる", () => {
+  const f = componentFixture();
+  const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
+    react: { ...f.react, useLayoutEffect: f.react.useEffect },
+    "react/jsx-runtime": f.jsx,
+    "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
+  });
+  const render = (initialIndex) =>
+    f.render(VirtualPopupTree, { initialIndex, initialScrollToEnd: false, viewportHeight: 600, mediaVisibility: {} });
+  const calls = [];
+  const first = render(0);
+  first.props.ref.current = { getLayout: () => ({ height: 100 }), scrollToIndex: ({ index }) => calls.push(index) };
+  first.props.onLoad();
+  render(25).props.onScrollBeginDrag();
+  render(25);
+  render(0);
+  assert.deepEqual(calls, [25, 0]);
 });

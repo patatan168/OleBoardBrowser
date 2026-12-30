@@ -3,8 +3,9 @@ import type { TreeResponse } from "@/functions/thread/createResponseTree";
 import type { ResponseIdentityIndex, ResponseIdentityOccurrence } from "@/functions/thread/responseIdentity";
 import { setRecentEntry } from "../common/setRecentEntry.ts";
 
-const RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT = 4;
-const RESPONSE_LAYOUT_ITEM_CACHE_LIMIT = 12_000;
+import { getConfiguredThreadMemoryCacheLimit } from "./threadMemoryCacheBudget.ts";
+
+const RESPONSE_LAYOUT_ITEM_CACHE_LIMIT = 4000;
 const RESPONSE_LAYOUT_HASH_BUCKET_LIMIT = 4;
 
 export type ResponseLayoutMarker = "normal" | "marker-before" | "marker-after";
@@ -125,6 +126,7 @@ type CachedResponseLayoutKey = Readonly<{
 
 type ResponseLayoutContextCache = {
   entries: Map<string, CachedResponseLayoutKey | CachedResponseLayoutKey[]>;
+  limit: number;
   oldest?: MapIterator<string>;
 };
 
@@ -157,8 +159,13 @@ function matchesCachedLayoutKey(cached: CachedResponseLayoutKey, input: Response
 function getContextCache(contextKey: string): ResponseLayoutContextCache {
   const cached = responseLayoutKeyCache.get(contextKey);
   if (cached) return cached;
-  const created: ResponseLayoutContextCache = { entries: new Map() };
-  setRecentEntry(responseLayoutKeyCache, contextKey, created, RESPONSE_LAYOUT_CONTEXT_CACHE_LIMIT);
+  // 初期化時にRAM別の保持枠を確定する。低メモリ端末でも4000レス1本分は保持する。
+  const contexts = getConfiguredThreadMemoryCacheLimit();
+  const created: ResponseLayoutContextCache = {
+    entries: new Map(),
+    limit: RESPONSE_LAYOUT_ITEM_CACHE_LIMIT * Math.min(3, contexts),
+  };
+  setRecentEntry(responseLayoutKeyCache, contextKey, created, contexts);
   return created;
 }
 
@@ -236,7 +243,7 @@ function getBaseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
     bucket.push(entry);
     return key;
   }
-  if (contextCache.entries.size >= RESPONSE_LAYOUT_ITEM_CACHE_LIMIT) {
+  if (contextCache.entries.size >= contextCache.limit) {
     // 挿入順を引き継ぎ、長いスレッドで毎回削除済みの先頭から探索し直すのを防ぐ。
     contextCache.oldest ??= contextCache.entries.keys();
     const oldestHash = contextCache.oldest.next().value;
