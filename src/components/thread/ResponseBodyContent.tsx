@@ -14,6 +14,10 @@ import {
 import { type LayoutChangeEvent, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { renderSearchHighlightedText } from "@/components/common/SearchHighlightedText";
 import { getThumbnailWidth } from "@/functions/media/mediaSettings";
+import {
+  getScrollbarResponseHighlightLevels,
+  resolveResponseHighlightLevel,
+} from "@/functions/settings/interactionSettings";
 import { getAsciiArtLayout } from "@/functions/thread/asciiArtLayout";
 import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
 import { getResponseBodyLayoutWidth } from "@/functions/thread/responseBodyLayoutWidth";
@@ -245,6 +249,10 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
       androidPixelRatio,
     ],
   );
+  const numberColors =
+    interactionSettings.simpleResponseDisplay && referenceCount > 0
+      ? renderTheme.responseHighlightBackgroundColors
+      : undefined;
   const getBodyChunks = useMemo(() => {
     const chunks: ReactElement[] = [];
     const layoutWidth = androidPixelRatio > 0 ? getResponseBodyLayoutWidth(responseBodyWidth, androidPixelRatio) : 0;
@@ -258,6 +266,14 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
       renderTheme.isDark,
       renderTheme.primaryTextStyle,
     );
+    // 人気安価の判定はスクロールバーと共通。番号の文字色は本文から継承する。
+    const numberHighlight = numberColors
+      ? resolveResponseHighlightLevel(
+          getScrollbarResponseHighlightLevels(interactionSettings.responseHighlightLevels),
+          referenceCount,
+        )
+      : null;
+    const linkNumber = referenceCount > 0 && !numberHighlight;
     /** 通常文は文字列、非AAは直接Textへ渡し、初回マウントの部品とフックを減らす。 */
     const createChunk = (chunkTokens: (typeof bodyTokenChunks)[number], chunkIndex: number) => {
       const plainText = getPlainResponseBodyText(chunkTokens, searchQuery);
@@ -322,13 +338,15 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
               onLongPress={textProps.onLongPress}
               style={[
                 styles.simpleResponseNumber,
-                referenceCount > 0 && styles.simpleResponseLink,
-                referenceCount > 0 && renderTheme.isDark && styles.linkDark,
-                referenceCount > 0 && renderTheme.linkTextStyle,
+                numberHighlight && numberColors && { backgroundColor: numberColors[numberHighlight.color] },
+                linkNumber && styles.simpleResponseLink,
+                linkNumber && renderTheme.isDark && styles.linkDark,
+                linkNumber && renderTheme.linkTextStyle,
               ]}
             >
-              {item.index}{" "}
+              {item.index}
             </ConfiguredLongPressText>
+            <Text> </Text>
             {body}
           </>
         ) : (
@@ -382,6 +400,8 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     interactionSettings.responseBodyLineHeight,
     bodyTopMargin,
     interactionSettings.simpleResponseDisplay,
+    interactionSettings.responseHighlightLevels,
+    numberColors,
     isOwnPost,
     referenceCount,
     renderTheme.linkTextStyle,

@@ -45,6 +45,30 @@ export function estimatePopupRowHeight(
   );
 }
 
+/** 少数の長文でも先頭から末尾への移動が見えないよう、解析済みの行幅だけで収まりを判定する。 */
+export function exceedsPopupViewport(
+  tree: readonly TreeResponse[],
+  viewportHeight: number,
+  panelWidth: number,
+  headerLineHeight: number,
+  bodyStyle: PopupResponseRowProps["responseBodyStyle"],
+) {
+  const margin = Number(bodyStyle.marginTop) || 0;
+  const baseHeight = getPopupInitialRowHeight(headerLineHeight, bodyStyle.lineHeight, margin);
+  let height = tree.length * baseHeight;
+  if (height > viewportHeight) return true;
+  for (const item of tree) {
+    if (item.bodyLayoutHint === undefined) continue;
+    const width = getPopupBodyWidth(panelWidth, getPopupTreeIndent(item), 1);
+    if (!width) continue;
+    height +=
+      estimatePopupRowHeight(item, width, headerLineHeight, bodyStyle.fontSize, bodyStyle.lineHeight, margin) -
+      baseHeight;
+    if (height > viewportHeight) return true;
+  }
+  return false;
+}
+
 const layoutSourceIds = new WeakMap<object, number>();
 let nextSourceId = 0;
 

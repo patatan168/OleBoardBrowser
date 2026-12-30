@@ -21,6 +21,7 @@ for (const index of [2, 5, 8]) {
     const noop = () => {};
     const context = {
       Platform: { OS: "android" },
+      initialScrollAlignment: undefined,
       PixelRatio: { roundToNearestPixel: (x) => x },
       contentReadyCacheKeysRef: { current: { has: () => true } },
       scheduleInitialReadiness() {},

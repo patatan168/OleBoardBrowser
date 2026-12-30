@@ -12,7 +12,7 @@ test("仮想一覧の件数変更はフレームを予約せず、行の購読�
   let calls = 0;
   const unsubscribe = media.subscribe(2000, () => calls++);
   media.setItemCount(4100);
-  media.onViewableItemsChanged({ viewableItems: [{ index: 30 }, { index: 29 }] });
+  media.onVisibleRangeChanged(29, 30);
   assert.equal(calls, 1);
   assert.ok(media.isActive(28) && media.isActive(31));
   assert.ok(!media.isActive(27) && !media.isActive(32));

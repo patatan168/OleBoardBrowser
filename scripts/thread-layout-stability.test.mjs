@@ -53,6 +53,8 @@ function loadItemLayoutCallback(context, callbackName = "handleItemLayout", sour
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   });
   return vm.runInNewContext(outputText, {
+    initialScrollAlignment: undefined,
+    initialLoadNotifiedRef: { current: false },
     searchStartPending: false,
     Platform: { OS: "web" },
     isThreadLayoutTraceEnabled: () => false,
@@ -1572,4 +1574,145 @@ test("最新の自分のレスは初期位置が決まってから、末尾到�
   assert.equal(prepare({ isModelTransition: true }), false);
   assert.equal(prepare({ preparePopupTree: false }), false);
   assert.equal(prepare({ Platform: { OS: "web" } }), false);
+});
+
+test("ポップアップの初回・再表示・安価での移動は実文字の配置確認で止めず、手動スクロール後だけ検査する", () => {
+  const context = {
+    preparePopupTree: true,
+    canCheckMountedCells: true,
+    initialScrollAlignment: "end",
+    initialTargetIndex: 99,
+    focusChanged: false,
+    popupFocus: { interrupted: false },
+  };
+  const check = (overrides) => {
+    const scope = { ...context, ...overrides };
+    scope.followingPopup = loadItemLayoutCallback(scope, "followingPopup");
+    return loadItemLayoutCallback(scope, "checkMountedPopupViewport");
+  };
+  assert.equal(check({}), false);
+  const dragged = { popupFocus: { interrupted: true } };
+  assert.equal(check(dragged), true);
+  assert.equal(check({ ...dragged, focusChanged: true, initialScrollAlignment: "center" }), false);
+  assert.equal(check({ ...dragged, canCheckMountedCells: false }), false);
+  assert.equal(check({ ...dragged, preparePopupTree: false }), false);
+  assert.equal(check({}), false);
+});
+
+test("同じワッチョイ4,000件の再表示は移動先の全行が現在の幅で配置されるまで待つ", () => {
+  const keys = new Set(["旧幅3997", "新幅3998", "新幅3999"]);
+  const model = {
+    indexAtOffset: (y) => Math.floor(y / 100),
+    getCacheKey: (index) => `新幅${index}`,
+    isRangeLayoutObserved: (start, end) => start === 3997 && end === 3999,
+  };
+  const layoutCommitFrameRef = { current: 123 };
+  const laidOutCoverageRef = { current: { getLaidOutRange: () => null } };
+  const read = loadItemLayoutCallback(
+    {
+      initialScrollAlignment: "start",
+      scrollRef: {},
+      onPositionTimeout: () => {},
+      usePopupInitialPosition: (_ref, enabled, readPosition) => enabled && readPosition,
+      model,
+      modelRef: { current: model },
+      viewportRevisionRef: { current: 1 },
+      viewportHeightRef: { current: 300 },
+      layoutCommitFrameRef,
+      correctionDebt: 10,
+      correctionDebtRef: { current: 10 },
+      getInitialLogicalOffset: () => 399700,
+      getLogicalContentHeight: () => 400000,
+      getThreadLayoutAuditModelId: () => 2,
+      laidOutCoverageRef,
+      contentReadyCacheKeysRef: { current: keys },
+    },
+    "popupReady",
+  );
+  assert.equal(read(), null);
+  layoutCommitFrameRef.current = null;
+  assert.equal(read(), null);
+  laidOutCoverageRef.current.getLaidOutRange = (range, id) => (id === 2 ? range : null);
+  assert.equal(read(), null);
+  keys.add("新幅3997");
+  assert.deepEqual({ ...read() }, { offset: 399690, contentHeight: 399990, viewportHeight: 300 });
+});
+
+test("Androidの中央寄せは4,000件の前方の累積誤差や実測前後で1px反転しない", () => {
+  const density = 2.625;
+  const readOffset = loadItemLayoutCallback(
+    {
+      Platform: { OS: "android" },
+      PixelRatio: { get: () => density },
+      useCallback: (fn) => fn,
+      initialScrollIndex: 2001,
+      initialScrollAlignment: "center",
+      getInitialItemViewPosition,
+      initialScrollReferenceIndex: undefined,
+      initialScrollOffsetWithinItem: 0,
+      initialScrollReferenceViewportOffset: undefined,
+      viewportHeightRef: { current: Math.fround(1791 / density) },
+    },
+    "getInitialLogicalOffset",
+  );
+  for (const start of [401200.00001, 399999.99999, 390012.4, 390012.6]) {
+    const offset = readOffset({
+      length: 4000,
+      totalHeight: 360000,
+      heights: { 2001: 760 / density },
+      offsetForIndex: () => start / density,
+    });
+    assert.equal(Math.round(start) - Math.round(offset * density), 516);
+  }
+});
+
+test("Androidの初回ポップアップだけ同一バッチの行高を次のフレーム前にまとめて反映する", () => {
+  const { context, flush } = createHeaderCorrectionRuntime(80);
+  const tasks = [];
+  let revisions = 0;
+  const notified = { current: false };
+  const commit = loadItemLayoutCallback(
+    {
+      ...context,
+      Platform: { OS: "android" },
+      initialPositionTransitionsReadyRef: { current: false },
+      initialScrollAlignment: "end",
+      initialLoadNotifiedRef: notified,
+      queueMicrotask: (fn) => tasks.push(fn),
+      forceLayoutRevision: () => revisions++,
+    },
+    "scheduleMeasuredLayoutCommit",
+  );
+  commit(10);
+  commit(8);
+  assert.equal(tasks.length, 1);
+  tasks.shift()();
+  assert.equal(revisions, 1);
+  notified.current = true;
+  commit(4);
+  assert.equal(tasks.length, 0);
+  flush();
+  assert.equal(revisions, 2);
+});
+
+test("長文を末尾から開く時だけ、可視行の伸縮を再スクロールなしで吸収する", () => {
+  for (const [alignment, loaded, dragging, correction] of [
+    ["end", false, false, 24],
+    ["end", true, false, 0],
+    ["end", false, true, 0],
+    ["center", false, false, 0],
+  ]) {
+    const { context, debt } = createHeaderCorrectionRuntime(300);
+    const measure = loadItemLayoutCallback({
+      ...context,
+      Platform: { OS: "android" },
+      PixelRatio: { roundToNearestPixel: (height) => height },
+      initialScrollAlignment: alignment,
+      initialLoadNotifiedRef: { current: loaded },
+      scrollActiveRef: { current: dragging },
+      viewportHeightRef: { current: 100 },
+    });
+    measure("2", "2", { nativeEvent: { layout: { height: 124 } } });
+    assert.equal(debt.current, correction);
+  }
 });

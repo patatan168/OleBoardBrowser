@@ -34,6 +34,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ["./PopupResponseMedia", "PopupResponseMedia"],
           ["./PopupResponseSeparator", "PopupResponseSeparator"],
           ["./IdentityPopupList", "IdentityPopupList"],
+
           ["./RenderBody", "ResponseBody"],
         ].map(([path, symbol]) => [path, { [symbol]: symbol }]),
       );
@@ -43,6 +44,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ...children,
           "@/global.css": {},
           "../global.css": {},
+          "./usePopupInitialPosition": { usePopupInitialPosition: () => true },
           react: { ...f.react, useLayoutEffect: f.react.useEffect, memo: (component) => component },
           "react/jsx-runtime": f.jsx,
           "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
@@ -145,7 +147,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         const panel = nodes.find((node) => typeof node.type === "function");
         assert.ok(panel, "返信ツリーのパネルが生成される");
         nodes = f.nodes(f.render(panel.type, panel.props));
-        const measured = nodes.find((node) => node.type?.name === "MeasuredPopupTree");
+        const measured = nodes.find((node) => node.type?.name === "MeasuredPopupList");
         nodes = f.nodes(f.render(measured.type, measured.props));
         const element = nodes.find((node) => node.props.item?.index === 1);
         assert.ok(element);
@@ -238,3 +240,23 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
     });
   }
 }
+
+test("Androidの見出しは物理ピクセルの境界で終わり、一覧の高さ計算に同じ値を使える", () => {
+  const density = 2.625;
+  const { TREE_POPUP_HEADER_HEIGHT, IDENTITY_POPUP_HEADER_HEIGHT } = loadProjectModule(
+    new URL("./ThreadPopupHeader.tsx", import.meta.url),
+    {
+      "react/jsx-runtime": componentFixture().jsx,
+      "react-native": {
+        Platform: { OS: "android" },
+        PixelRatio: { get: () => density },
+        StyleSheet: { create: (styles) => styles },
+      },
+      "@/components/theme/AppThemeProvider": {},
+      "@/constants/theme": { LINK_COLORS: { dark: "#fff" } },
+      "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
+    },
+  );
+  assert.equal(TREE_POPUP_HEADER_HEIGHT * density, 137);
+  assert.equal(IDENTITY_POPUP_HEADER_HEIGHT * density, 152);
+});

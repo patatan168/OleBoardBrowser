@@ -10,6 +10,7 @@ import { ThreadVirtualizedList, type ThreadVirtualizedListHandle } from "./Threa
 const getRowKey = (item: TreeResponse) => String(item.index);
 
 type Props = {
+  onPositionTimeout: () => void;
   tree: readonly TreeResponse[];
   initialIndex: number;
   initialScrollToEnd: boolean;
@@ -31,6 +32,7 @@ type Props = {
 export function VirtualPopupTree({
   tree,
   initialIndex,
+  onPositionTimeout,
   initialScrollToEnd,
   decelerationRate,
   viewportHeight,
@@ -57,6 +59,7 @@ export function VirtualPopupTree({
     <ThreadVirtualizedList
       decelerationRate={decelerationRate}
       ref={ref}
+      onPositionTimeout={onPositionTimeout}
       data={tree}
       initialScrollIndex={initialIndex}
       initialScrollAlignment={alignment}

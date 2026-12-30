@@ -1,12 +1,19 @@
 /** レスツリーと投稿者別レス一覧で、ポップアップの見出しと戻る・閉じる操作を共有する。 */
-import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
+import { type LayoutChangeEvent, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { LINK_COLORS } from "@/constants/theme";
 
+/** 見出しが半ピクセルで終わると、Yogaの絶対座標の丸めで一覧の実寸が1px変動する。 */
+function popupHeaderHeight(height: number) {
+  if (Platform.OS !== "android") return height;
+  const density = PixelRatio.get();
+  return Math.round(height * density) / density;
+}
+
 /** 投稿者別ポップアップの初期表示で、一覧に割り当てる高さの計算にも使う。 */
-export const IDENTITY_POPUP_HEADER_HEIGHT = 58;
-export const TREE_POPUP_HEADER_HEIGHT = 52;
+export const IDENTITY_POPUP_HEADER_HEIGHT = popupHeaderHeight(58);
+export const TREE_POPUP_HEADER_HEIGHT = popupHeaderHeight(52);
 
 type Props = {
   appearance: "tree" | "identity";

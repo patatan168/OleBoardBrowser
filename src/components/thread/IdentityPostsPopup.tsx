@@ -89,14 +89,14 @@ export function IdentityPostsPopup({
       ),
     [items, kind, responseIdentityIndex, sourceResponseNumber],
   );
-  const mediaVisibility = usePopupMediaVisibility(items.length, initialIndex);
+  const virtualized = items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT;
+  const mediaVisibility = usePopupMediaVisibility(items.length, initialIndex, !virtualized);
   const longPressFlick = useResponseLongPressFlick({
     onStart: onResponseLongPress,
     onMove: onResponseLongPressMove,
     onEnd: onResponseLongPressEnd,
     onCancel: onResponseLongPressCancel,
   });
-  const virtualized = items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT;
   const layoutKey = popupLayoutKey(estimatedWidth, {
     getResponseDisplay,
     getResponseAlias: rowProps.getResponseAlias,

@@ -85,18 +85,6 @@ export class PopupMediaVisibilityController {
     this.scheduleUpdate();
   }
 
-  /** 投稿者一覧と返信ツリーで仮想リストの可視行通知を共有する。 */
-  onViewableItemsChanged = ({ viewableItems }: { viewableItems: readonly { index: number | null | undefined }[] }) => {
-    let first = this.itemCount;
-    let last = -1;
-    for (const { index } of viewableItems) {
-      if (index == null) continue;
-      first = Math.min(first, index);
-      last = Math.max(last, index);
-    }
-    this.onVisibleRangeChanged(first, last);
-  };
-
   /** 仮想リストの表示範囲は行別の通知へ展開せずに使う。 */
   onVisibleRangeChanged = (first: number, last: number) => {
     if (last < first) return;

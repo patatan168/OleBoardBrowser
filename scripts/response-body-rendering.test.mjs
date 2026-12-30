@@ -16,7 +16,11 @@ import {
   advanceResponseBodyRenderCount,
   getDeferredMediaMountHeight,
 } from "../src/functions/thread/responseBodyRenderProgress.ts";
+import { loadProjectModule } from "./helpers/loadProjectModule.mjs";
 
+const settings = loadProjectModule(new URL("../src/functions/settings/interactionSettings.ts", import.meta.url), {
+  "@react-native-async-storage/async-storage": {},
+});
 const source = await readFile(new URL("../src/components/thread/ResponseBodyContent.tsx", import.meta.url), "utf8");
 const output = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -94,7 +98,7 @@ function createRenderer(platform = "android", scheduler = null) {
       },
     },
     "@/functions/media/mediaSettings": { getThumbnailWidth: () => 180 },
-    "@/functions/settings/interactionSettings": { getSearchHighlightPalette: () => ({ backgroundColor: "yellow" }) },
+    "@/functions/settings/interactionSettings": settings,
     "@/functions/thread/responseBodyRenderProgress": { advanceResponseBodyRenderCount, getDeferredMediaMountHeight },
     "@/functions/thread/responseBodyPlainText": { getPlainResponseBodyText },
     "@/functions/thread/responseBodyLayoutWidth": { getResponseBodyLayoutWidth },
@@ -656,21 +660,39 @@ test("分割AAの寸法は本文・幅・設定文字サイズの変更時だけ
   assert.equal(renderer.asciiArtLayoutsCalculated, 4, "通常文では計算しない");
 });
 
-test("シンプル表示は先頭に番号だけを置き、返信色とタップ・長押しを維持する", () => {
-  for (const referenceCount of [0, 2]) {
-    const props = createProps(1);
-    const linkTextStyle = { color: "#123abc" };
-    const body = createRenderer().render({
+test("シンプル表示は人気安価の番号だけに背景を付け、タップと長押しを維持する", () => {
+  const props = createProps(1);
+  const linkTextStyle = { color: "#123abc" };
+  const renderer = createRenderer();
+  const levels = settings.DEFAULT_INTERACTION_SETTINGS.responseHighlightLevels;
+  const custom = levels.map((level) => ({ ...level, showInScrollbar: level.threshold === 3 }));
+  for (const [referenceCount, responseHighlightLevels, marker] of [
+    [0, levels, null],
+    [1, levels, null],
+    [6, levels, null],
+    [7, levels, "red"],
+    [7, custom, "orange"],
+    [2, custom, null],
+    [3, custom, "orange"],
+  ]) {
+    const body = renderer.render({
       ...props,
       referenceCount,
       bodyTokenChunks: [[{ type: "text", text: "本文\n次の行" }]],
-      interactionSettings: { ...props.interactionSettings, simpleResponseDisplay: true },
-      renderTheme: { ...props.renderTheme, linkTextStyle },
+      interactionSettings: { ...props.interactionSettings, simpleResponseDisplay: true, responseHighlightLevels },
+      renderTheme: {
+        ...props.renderTheme,
+        linkTextStyle,
+        responseHighlightBackgroundColors: { red: "red", orange: "orange" },
+      },
     }).body;
-    const [number, text] = body.props.children.props.children;
-    assert.equal(number.props.children.join(""), "12 ");
+    const [number, space, text] = body.props.children.props.children;
+    assert.equal(number.props.children, 12);
+    assert.equal(space.props.children, " ");
+    assert.equal(space.props.style, undefined);
     assert.equal(text, "本文\n次の行");
-    assert.equal(number.props.style.includes(linkTextStyle), referenceCount > 0);
+    assert.equal(number.props.style.includes(linkTextStyle), referenceCount > 0 && !marker);
+    assert.equal(number.props.style.find((style) => style?.backgroundColor)?.backgroundColor ?? null, marker);
     assert.equal(number.props.onPress, body.props.onPress);
     assert.equal(number.props.onLongPress, body.props.onLongPress);
   }

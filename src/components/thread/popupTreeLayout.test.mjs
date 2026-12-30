@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   estimatePopupRowHeight,
+  exceedsPopupViewport,
   getPopupBodyWidth,
   getPopupInitialRowHeight,
   getPopupTreeIndent,
@@ -49,4 +50,18 @@ test("短文の初期行高と幅補正後の見積もりを揃え、本文の�
     assert.equal(estimate("短文"), initial);
     assert.equal(estimate("一行目\n二行目\n三行目"), initial + 2 * line);
   }
+});
+
+test("少数でも一画面を超えるツリーを本文の再解析なしで検出する", () => {
+  const style = { fontSize: 15, lineHeight: 23, marginTop: 4 };
+  const row = {
+    get body() {
+      throw new Error("本文を読まない");
+    },
+  };
+  assert.equal(exceedsPopupViewport(Array(8).fill(row), 680, 360, 20, style), false);
+  assert.equal(exceedsPopupViewport(Array(12).fill(row), 680, 360, 20, style), true);
+  const multiline = { body: "", bodyLayoutHint: Array(20).fill(200) };
+  assert.equal(exceedsPopupViewport([multiline, multiline], 680, 360, 20, style), true);
+  assert.equal(exceedsPopupViewport([multiline], 680, 360, 20, style), false);
 });

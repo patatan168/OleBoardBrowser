@@ -107,6 +107,7 @@ import type {
 import { isExplicitEndpointJumpOwner, useEndpointJumpRender } from "./useEndpointJumpRender";
 import { useFastMediaPreparation } from "./useFastMediaPreparation";
 import { useNativeScrollCorrection } from "./useNativeScrollCorrection";
+import { usePopupInitialPosition } from "./usePopupInitialPosition";
 import {
   type LaidOutCoverageSource,
   usePrioritizedMountRanges,
@@ -198,6 +199,7 @@ const ThreadVirtualizedListInner = <T,>(
     initialDataReady = true,
     initialScrollIndex,
     initialScrollAlignment,
+    onPositionTimeout,
     preparePopupTree = false,
     initialViewportHeight = 0,
     drawDistance = Platform.OS === "android"
@@ -292,7 +294,7 @@ const ThreadVirtualizedListInner = <T,>(
   const measuredLayoutRevisionRef = useRef(0);
   const pendingLayoutStartRef = useRef(Infinity);
   const committedMeasurementRef = useRef<{ model: HeightIndex<T>; revision: number } | null>(null);
-  const layoutCommitFrameRef = useRef<number | null>(null);
+  const layoutCommitFrameRef = useRef<number | "microtask" | null>(null);
   const [responseEndController] = useState(createResponseEndNavigationController);
   const pullUpFooterSettleRef = useRef<{ requestId: number; resolve: (settled: boolean) => void } | null>(null);
   const {
@@ -354,6 +356,8 @@ const ThreadVirtualizedListInner = <T,>(
   );
   const searchStartPending = isSearchStartPending();
   const captureInitialHeights = !!onInitialEstimatedItemHeightsReady;
+  // 推定高と実測高の端数が混在すると、再表示時に行の原点だけが1px動く。
+  const snapPopupHeights = Platform.OS === "android" && !!initialScrollAlignment;
   const modelTransition = useMemo(() => {
     // 先頭移動を確定した直後は同じレス列の高さを再構築しない。
     const startingSearch = isSearchStartPending();
@@ -361,7 +365,10 @@ const ThreadVirtualizedListInner = <T,>(
     return createThreadVirtualizedModelTransition({
       captureInitialHeights,
       data,
-      estimatedItemHeight,
+      estimatedItemHeight:
+        snapPopupHeights && typeof estimatedItemHeight === "number"
+          ? PixelRatio.roundToNearestPixel(estimatedItemHeight)
+          : estimatedItemHeight,
       getItemFixedHeightAdjustment,
       getItemLayoutCacheKey,
       initialEstimatedItemHeights,
@@ -381,6 +388,7 @@ const ThreadVirtualizedListInner = <T,>(
     });
   }, [
     captureInitialHeights,
+    snapPopupHeights,
     data,
     estimatedItemHeight,
     getItemFixedHeightAdjustment,
@@ -396,8 +404,12 @@ const ThreadVirtualizedListInner = <T,>(
   const model = modelTransition.model;
   const prepareItemHeight = useMemo(() => {
     if (!getPreparedItemHeight) return () => undefined;
-    return createPreparedHeightReader(data, getPreparedItemHeight);
-  }, [data, getPreparedItemHeight]);
+    if (!snapPopupHeights) return createPreparedHeightReader(data, getPreparedItemHeight);
+    return createPreparedHeightReader(data, (item, index) => {
+      const height = getPreparedItemHeight(item, index);
+      return height === undefined ? undefined : PixelRatio.roundToNearestPixel(height);
+    });
+  }, [data, getPreparedItemHeight, snapPopupHeights]);
   const modelRef = useRef(model);
 
   /** 初期位置の表示が安定してから、高さ列を保存側へ渡す。 */
@@ -1692,7 +1704,7 @@ const ThreadVirtualizedListInner = <T,>(
       // 境界や本文内の位置補正では既定値の0を使い、画面全体の配置を待つ。
       pendingLayoutStartRef.current = Math.min(pendingLayoutStartRef.current, firstChangedIndex);
       if (layoutCommitFrameRef.current !== null) return;
-      layoutCommitFrameRef.current = requestAnimationFrame(() => {
+      const commit = () => {
         layoutCommitFrameRef.current = null;
         scheduleInitialReadiness();
         const boundaryLayouts = [...pendingBoundaryLayoutsRef.current.entries()];
@@ -1772,9 +1784,18 @@ const ThreadVirtualizedListInner = <T,>(
         onContentSizeChange?.(0, getLogicalContentHeight());
         onResponseContentSizeChange?.(modelRef.current.totalHeight + CONTENT_BOTTOM_PADDING);
         invalidateAnchorSettlement();
-      });
+      };
+      // 初回の外寸通知を同じJS処理の末尾でまとめ、次の描画フレームまで補正を持ち越さない。
+      if (Platform.OS === "android" && initialScrollAlignment && !initialLoadNotifiedRef.current) {
+        layoutCommitFrameRef.current = "microtask";
+        queueMicrotask(() => {
+          if (layoutCommitFrameRef.current === "microtask") commit();
+        });
+      } else layoutCommitFrameRef.current = requestAnimationFrame(commit);
     },
     [
+      initialScrollAlignment,
+      initialLoadNotifiedRef,
       getLogicalContentHeight,
       getRefreshViewportOffset,
       getVisibleReadBoundary,
@@ -1867,9 +1888,17 @@ const ThreadVirtualizedListInner = <T,>(
       // 外寸は既にnativeで変わっている。後続セルだけを補間すると停止直後に本文が重なる。
       itemPositionTransitionSuppressionRef.current = true;
       invalidateResponseEndGeometry();
+      // 末尾を開く初回は最終行の下端を固定する。可視行の実測差分も行の配置側で吸収し、
+      // 内容高の変更とネイティブの再スクロールが別フレームに分かれるのを防ぐ。
+      const pinPopupEnd =
+        Platform.OS === "android" &&
+        initialScrollAlignment === "end" &&
+        !initialLoadNotifiedRef.current &&
+        !scrollActiveRef.current &&
+        currentModel.totalHeight - Math.max(0, delta) > viewportHeightRef.current * 2;
       const correction =
         refreshOffsetBefore === null
-          ? currentIndex < anchorIndex
+          ? pinPopupEnd || currentIndex < anchorIndex
             ? delta
             : 0
           : (getRefreshViewportOffset() ?? refreshOffsetBefore) - refreshOffsetBefore;
@@ -1883,6 +1912,8 @@ const ThreadVirtualizedListInner = <T,>(
     },
     [
       contentReadyCacheKeysRef,
+      initialScrollAlignment,
+      initialLoadNotifiedRef,
       getLogicalOffset,
       getRefreshViewportOffset,
       getVisibleReadBoundary,
@@ -1931,10 +1962,21 @@ const ThreadVirtualizedListInner = <T,>(
           return Math.max(0, currentModel.totalHeight - viewport);
         }
         const height = currentModel.heights[targetIndex] ?? 0;
-        const before = (viewport - height) * getInitialItemViewPosition(initialScrollAlignment, height, viewport);
+        const position = getInitialItemViewPosition(initialScrollAlignment, height, viewport);
+        if (Platform.OS === "android") {
+          // 中央の半ピクセルを常に同じ側へ寄せる。大きな累積座標から引いた後では丸めが反転する。
+          const density = PixelRatio.get();
+          const start = Math.round(currentModel.offsetForIndex(targetIndex) * density);
+          const gap = Math.round(viewport * density) - Math.round(height * density);
+          const inset = Math.round(gap * position);
+          return Math.max(0, Math.min(currentModel.totalHeight - viewport, (start - inset) / density));
+        }
         return Math.max(
           0,
-          Math.min(currentModel.totalHeight - viewport, currentModel.offsetForIndex(targetIndex) - before),
+          Math.min(
+            currentModel.totalHeight - viewport,
+            currentModel.offsetForIndex(targetIndex) - (viewport - height) * position,
+          ),
         );
       }
       const referenceIndex =
@@ -2166,7 +2208,8 @@ const ThreadVirtualizedListInner = <T,>(
   useEffect(
     () => () => {
       if (rangeFrameRef.current !== null) cancelAnimationFrame(rangeFrameRef.current);
-      if (layoutCommitFrameRef.current !== null) cancelAnimationFrame(layoutCommitFrameRef.current);
+      if (typeof layoutCommitFrameRef.current === "number") cancelAnimationFrame(layoutCommitFrameRef.current);
+      layoutCommitFrameRef.current = null;
       webScrollCommand?.clear();
       cancelAnchorSettlementFrame();
     },
@@ -2195,11 +2238,49 @@ const ThreadVirtualizedListInner = <T,>(
       MAX_RENDERED_ITEMS,
     );
   }
+  const popupReady = usePopupInitialPosition(
+    scrollRef,
+    !!initialScrollAlignment,
+    () => {
+      if (
+        !viewportRevisionRef.current ||
+        layoutCommitFrameRef.current !== null ||
+        Math.abs(correctionDebt - correctionDebtRef.current) > 0.5 ||
+        model !== modelRef.current
+      )
+        return null;
+      const logical = getInitialLogicalOffset(model);
+      const height = viewportHeightRef.current;
+      const visible = { start: model.indexAtOffset(logical), end: model.indexAtOffset(logical + height - 1) };
+      if (
+        !model.isRangeLayoutObserved(visible.start, visible.end) ||
+        !laidOutCoverageRef.current?.getLaidOutRange(visible, getThreadLayoutAuditModelId(model))
+      )
+        return null;
+      for (let index = visible.start; index <= visible.end; index++) {
+        const key = model.getCacheKey(index);
+        if (!key || !contentReadyCacheKeysRef.current.has(key)) return null;
+      }
+      return {
+        offset: logical - correctionDebt,
+        contentHeight: Math.max(height, getLogicalContentHeight() - correctionDebt),
+        viewportHeight: height,
+      };
+    },
+    onPositionTimeout,
+  );
   // 同じツリー内の移動も初回と同じ座標で描く。旧位置の可視行を先に配置しない。
   const pendingInitialOffset =
-    (!loadedRef.current && initialTargetIndex >= 0) || (followingPopup && focusChanged)
+    (!loadedRef.current && initialTargetIndex >= 0) || (followingPopup && (focusChanged || !popupReady))
       ? getInitialLogicalOffset(model)
       : null;
+  // 最初の配置と同時に移動し、実測後の補正は通常の命令に任せる。
+  // 同じScrollViewへ新しいcontentOffsetを渡すと手動スクロールが巻き戻るため、初回だけ保持する。
+  const [popupMountOffset] = useState(() =>
+    snapPopupHeights && pendingInitialOffset !== null
+      ? { x: 0, y: PixelRatio.roundToNearestPixel(Math.max(0, pendingInitialOffset - correctionDebt)) }
+      : undefined,
+  );
   const isModelTransition = committedModelRef.current !== model;
   const usesAtomicCellPlacement = Platform.OS === "android" && supportsNativeScrollCorrection;
   // Fabricで直接配置するセルには、補間と旧Android用の高さ保持の変化を渡さない。
@@ -2313,6 +2394,9 @@ const ThreadVirtualizedListInner = <T,>(
   // Android 17の準備済み組版はTextViewを使わないため、TextViewの実配置確認は従来組版でだけ行う。
   const canCheckMountedCells =
     Platform.OS === "android" && Platform.Version < 37 && supportsNativeResponseMountedCellCoverage;
+  // 初期位置・安価・戻るの絶対移動は文字配置を待たせない。移動先が未配置だと
+  // nativeが命令を保留したまま、JSだけが到達済みと判断する。手動操作後に限り実配置を使う。
+  const checkMountedPopupViewport = preparePopupTree && canCheckMountedCells && !followingPopup;
   const checkMountedThumbViewport =
     canCheckMountedCells &&
     supportsNativeMomentumStop &&
@@ -2448,7 +2532,7 @@ const ThreadVirtualizedListInner = <T,>(
     setInitialRequiredRange(required, (index) => model.getCacheKey(index));
   }, [mediaPriorities, model, prioritizeTargetMedia, requiredEnd, requiredStart, setInitialRequiredRange]);
   // 初回はモデル生成と同じcommitから可視セルを優先し、先読みの実測で安定待ちを延長しない。
-  const deferInitialOffscreenMount = !initialPositionTransitionsReady;
+  const deferInitialOffscreenMount = !initialPositionTransitionsReady || !popupReady;
   // ツリー・検索の切り替えと位置復元は可視行から配置し、画面外は通常のフレーム予算で追加する。
   const prioritizeResponseMount =
     deferInitialOffscreenMount ||
@@ -2636,7 +2720,9 @@ const ThreadVirtualizedListInner = <T,>(
           expectedHeight={model.heights[index] ?? 0}
           animatePosition={!suppressItemPositionTransition}
           correctionDebt={correctionDebt}
-          key={itemKey}
+          // ポップアップは表示幅の確定で計測条件だけ変わる。旧Viewと同じ高さでも
+          // 新しいキーで本文と配置を必ず通知し、旧条件の実測値と混ぜない。
+          key={initialScrollAlignment ? layoutCacheKey : itemKey}
           itemKey={itemKey}
           layoutCacheKey={layoutCacheKey}
           item={item}
@@ -2725,7 +2811,7 @@ const ThreadVirtualizedListInner = <T,>(
     Platform.OS === "web" ? { onTouchMove: handleWebUserScroll, onWheel: handleWebUserScroll } : {};
   return (
     <ThreadCompetingGestureProvider cancelCompetingGesture={cancelCompetingTouchGesture}>
-      <View style={styles.scroller}>
+      <View style={[styles.scroller, !popupReady && styles.preparing]} pointerEvents={popupReady ? "auto" : "none"}>
         {Platform.OS === "android" ? (
           <LaidOutScrollPlaceholder
             scrollViewRef={scrollRef}
@@ -2736,7 +2822,7 @@ const ThreadVirtualizedListInner = <T,>(
             correctionOffset={nativeCorrection.offset}
             correctionStopsMomentum={nativeCorrection.stopsMomentum || checkMountedThumbViewport}
             mountedCellContainerRef={mountedCellContainerRef}
-            useMountedCellCoverage={checkMountedThumbViewport || (preparePopupTree && canCheckMountedCells)}
+            useMountedCellCoverage={checkMountedThumbViewport || checkMountedPopupViewport}
             stopMomentumSequence={stopMomentumSequence}
             responseSkeletonBorder
             diagnosticsEnabled={isThreadLayoutTraceEnabled()}
@@ -2750,6 +2836,7 @@ const ThreadVirtualizedListInner = <T,>(
           userSelect={ignoreHistorySwipe ? "auto" : undefined}
         >
           <Animated.ScrollView
+            contentOffset={popupMountOffset}
             {...webUserScrollProps}
             ref={scrollRef}
             scrollViewOffset={requiresAnimatedScrollPlaceholderOffset ? nativeScrollOffset : undefined}
@@ -2838,5 +2925,6 @@ export const ThreadVirtualizedList = forwardRef(ThreadVirtualizedListInner) as <
 
 const styles = StyleSheet.create({
   scroller: { flex: 1 },
+  preparing: { opacity: 0 },
   footer: { position: "absolute", right: 0, left: 0 },
 });

@@ -1,12 +1,13 @@
 /** 少数の投稿は同時に計測し、大きな投稿者一覧は通常レスと同じ高さ補正で表示する。 */
 import type { ReactElement } from "react";
-import { FlatList } from "react-native";
+import type { LayoutChangeEvent } from "react-native";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import { IDENTITY_POPUP_INITIAL_RENDER_COUNT } from "./identityPopupPosition";
+import { MeasuredPopupList } from "./MeasuredPopupList";
 import type { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { popupBodyUsesChunks } from "./popupTreeLayout";
 import { ThreadVirtualizedList } from "./ThreadVirtualizedList";
-import { useIdentityPopupInitialScroll } from "./useIdentityPopupInitialScroll";
+import { usePopupPositionRecovery } from "./usePopupPositionRecovery";
 
 const getRowKey = (item: typeParseDat) => String(item.index);
 
@@ -20,11 +21,15 @@ type Props = {
   initialRowHeight?: number;
   estimatedItemHeight: (item: typeParseDat) => number;
   getItemLayoutCacheKey: (item: typeParseDat) => string;
-  mediaVisibility: Pick<PopupMediaVisibilityController, "onViewableItemsChanged" | "onVisibleRangeChanged">;
-  renderItem: (info: { item: typeParseDat; index: number; onItemLayout: () => void }) => ReactElement;
+  mediaVisibility: PopupMediaVisibilityController;
+  renderItem: (info: {
+    item: typeParseDat;
+    index: number;
+    onItemLayout: (event: LayoutChangeEvent, position: number, number: number) => void;
+  }) => ReactElement;
 };
 
-/** 未計測の前置きスペーサーを作るFlatListの途中開始を使わず、タップ元の位置を維持する。 */
+/** 返信一覧と同じ実測処理で、タップ元の位置を維持する。 */
 export function IdentityPopupList({
   items,
   initialIndex,
@@ -37,10 +42,13 @@ export function IdentityPopupList({
   mediaVisibility,
   renderItem,
 }: Props) {
-  const initialScroll = useIdentityPopupInitialScroll(initialIndex);
+  const { attempt, onPositionTimeout, retry } = usePopupPositionRecovery();
+  if (retry) return retry;
   if (items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT) {
     return (
       <ThreadVirtualizedList
+        key={attempt}
+        onPositionTimeout={onPositionTimeout}
         decelerationRate={decelerationRate}
         data={items}
         initialScrollIndex={initialIndex}
@@ -61,23 +69,17 @@ export function IdentityPopupList({
     );
   }
   return (
-    <FlatList
+    <MeasuredPopupList
+      key={attempt}
+      onPositionTimeout={onPositionTimeout}
+      items={items}
+      initialIndex={initialIndex}
+      alignment="start"
+      focusedResponseNumber={items[initialIndex]?.index ?? null}
+      interactionEnabled={scrollEnabled}
+      mediaVisibility={mediaVisibility}
       decelerationRate={decelerationRate}
-      ref={initialScroll.listRef}
-      data={items}
-      initialNumToRender={IDENTITY_POPUP_INITIAL_RENDER_COUNT}
-      removeClippedSubviews={false}
-      keyExtractor={getRowKey}
-      onScrollToIndexFailed={initialScroll.onScrollToIndexFailed}
-      onContentSizeChange={initialScroll.onContentSizeChange}
-      onLayout={initialScroll.scheduleAlign}
-      onScrollBeginDrag={initialScroll.cancel}
-      onViewableItemsChanged={mediaVisibility.onViewableItemsChanged}
-      scrollEnabled={scrollEnabled}
-      showsVerticalScrollIndicator
-      renderItem={({ item, index }) =>
-        renderItem({ item, index, onItemLayout: index === initialIndex ? initialScroll.onTargetLayout : () => {} })
-      }
+      renderRow={(item, index, onItemLayout) => renderItem({ item, index, onItemLayout })}
     />
   );
 }

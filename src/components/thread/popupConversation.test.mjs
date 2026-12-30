@@ -66,6 +66,7 @@ for (const initialScrollToEnd of [false, true]) {
             },
           },
           "react/jsx-runtime": { ...f.jsx, jsx: (type, props, key) => ({ type, props, key }) },
+          "./usePopupInitialPosition": { usePopupInitialPosition: () => true },
           "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
           "react-native": new Proxy(
             {
@@ -166,9 +167,16 @@ for (const initialScrollToEnd of [false, true]) {
       assert.equal(nextPanel.props.tree, panel.props.tree);
       assert.equal(nextPanel.key, panel.key, "同じ表示列で安価先が変わってもパネルを再作成しない");
       assert.notEqual(getPanel([2]).key, panel.key, "別の表示列では配置情報をリセットする");
+      if (initialScrollToEnd) {
+        const withReplies = getPanel([1]);
+        assert.equal(withReplies.props.tree.at(-1).index, 4);
+        assert.equal(withReplies.props.initialIndex, 0);
+        assert.equal(withReplies.props.initialScrollToEnd, false);
+        assert.equal(withReplies.props.highlightedTargetResponseNumbers.has(4), false, "返信を自分の投稿扱いにしない");
+      }
       const measured = f
         .nodes(f.render(panel.type, panel.props))
-        .find((node) => node.type?.name === "MeasuredPopupTree");
+        .find((node) => node.type?.name === "MeasuredPopupList");
       refs.length = 0;
       const nodes = f.nodes(f.render(measured.type, measured.props));
       const scroll = nodes.find((node) => node.type === "ScrollView");
@@ -200,10 +208,28 @@ for (const initialScrollToEnd of [false, true]) {
         content.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
         while (frames.length) frames.shift()();
         assert.equal(scrolls.at(-1).y, 500);
+        const observed = (y) => scroll.props.onScroll({ nativeEvent: { contentOffset: { y } } });
+        const count = scrolls.length;
+        observed(300);
+        observed(320);
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.length, count + 1, "古い寸法で移動が止まったら再試行する");
+        assert.equal(scrolls.at(-1).y, 500);
+        observed(320);
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.length, count + 1, "同じ命令を繰り返さない");
+        observed(500);
+        observed(320);
+        observed(500);
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.length, count + 1, "到達済みなら予約を取り消す");
+        observed(320);
         scroll.props.onScrollBeginDrag();
+        observed(100);
         content.props.onLayout({ nativeEvent: { layout: { height: 800 } } });
         while (frames.length) frames.shift()();
         assert.equal(scrolls.at(-1).y, 500);
+        assert.equal(scrolls.length, count + 1, "ドラッグが補正予約に優先する");
       }
       if (!initialScrollToEnd) {
         const before = scrolls.length;

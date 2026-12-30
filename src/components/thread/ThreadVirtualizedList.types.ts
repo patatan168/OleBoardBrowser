@@ -183,6 +183,7 @@ export type ThreadVirtualizedListProps<T> = Pick<
   initialScrollIndex?: number;
   /** 可変高のポップアップで、初回から対象行の前後を描画する。 */
   initialScrollAlignment?: "start" | "center" | "end";
+  onPositionTimeout?: () => void;
   /** 親レイアウトで先に確定した初回表示領域高。初回描画範囲の算出だけに使う。 */
   initialViewportHeight?: number;
   /** 保存レス内の位置。既読境界アンカーがなければ初期座標へ直接加算する。 */
