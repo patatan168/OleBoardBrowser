@@ -236,15 +236,33 @@ export function createTreeRow(
   };
 }
 
+/** 同じレス列内で直前の会話と配置が一致する行を共有し、履歴用の別索引を持たない。 */
+function createConversationAppender(result: TreeResponse[], root: number, previous?: readonly TreeResponse[]) {
+  return (item: typeParseDat, depth: number, parent: number | null) => {
+    const row = previous?.[result.length];
+    if (
+      row?.index === item.index &&
+      row.treeParent === parent &&
+      row.treeDepth === depth &&
+      row.treeConversationRoot === root
+    ) {
+      result.push(row);
+      return;
+    }
+    const next = createTreeRow(item, depth, parent);
+    next.treeConversationRoot = root;
+    result.push(next);
+  };
+}
+
 /** 深さ優先順でレスを追加し、親子を1段ずつ最大10段まで字下げする。 */
 function appendResponseBranches<T extends typeParseDat | number>(
-  result: TreeResponse[],
+  append: (item: typeParseDat, depth: number, parent: number | null) => void,
   roots: readonly T[],
   childrenByParent: Pick<ReadonlyMap<number, T | T[]>, "get">,
   resolve: (entry: T) => typeParseDat,
   initialParent: number | null = null,
   initialDepth = 0,
-  previous?: DisplayedResponseLookup,
 ) {
   // 兄弟の数に比例して退避行を増やさず、分岐した階層ごとに続きの位置だけを持つ。
   const stack: { items: readonly T[]; next: number; parent: number | null; depth: number }[] = [];
@@ -255,7 +273,7 @@ function appendResponseBranches<T extends typeParseDat | number>(
     if (frame.next === frame.items.length) stack.pop();
     let { parent, depth } = frame;
     while (true) {
-      result.push(createTreeRow(item, depth, parent, previous));
+      append(item, depth, parent);
       const children = childrenByParent.get(item.index);
       if (children === undefined) break;
       parent = item.index;
@@ -334,10 +352,15 @@ function appendConversation(
   result: TreeResponse[],
   roots: readonly typeParseDat[],
   childrenByParent: ReadonlyMap<number, ResponseChildren>,
+  previous?: readonly TreeResponse[],
 ) {
-  const start = result.length;
-  appendResponseBranches(result, roots, childrenByParent, (item) => item);
-  for (let i = start; i < result.length; i++) result[i].treeConversationRoot = roots[0].index;
+  if (!roots.length) return;
+  appendResponseBranches(
+    createConversationAppender(result, roots[0].index, previous),
+    roots,
+    childrenByParent,
+    (item) => item,
+  );
 }
 
 /** 会話ごとに根を集め、親に続けて返信の枝全体を深さ優先順で追加する。 */
@@ -346,9 +369,10 @@ function appendContextResponseGroups(
   roots: readonly typeParseDat[],
   childrenByParent: ReadonlyMap<number, ResponseChildren>,
   conversationGroups: Map<number, number>,
+  previous?: readonly TreeResponse[],
 ) {
   if (roots.length === 1) {
-    appendConversation(result, roots, childrenByParent);
+    appendConversation(result, roots, childrenByParent, previous);
     return;
   }
   const rootsByConversation = new Map<number, typeParseDat[]>();
@@ -358,7 +382,8 @@ function appendContextResponseGroups(
     groupRoots.push(root);
     rootsByConversation.set(group, groupRoots);
   }
-  for (const groupRoots of rootsByConversation.values()) appendConversation(result, groupRoots, childrenByParent);
+  for (const groupRoots of rootsByConversation.values())
+    appendConversation(result, groupRoots, childrenByParent, previous);
 }
 
 /**
@@ -389,13 +414,15 @@ export function createResponseTree(
   const { childrenByParent, roots } = createResponseRelations(items, parents);
 
   const result: TreeResponse[] = [];
+  const append = (item: typeParseDat, depth: number, parent: number | null) => {
+    result.push(createTreeRow(item, depth, parent, previous));
+  };
   if (rootIndex !== undefined) {
     const position = positions.get(rootIndex);
-    if (position !== undefined)
-      appendResponseBranches(result, [items[position]], childrenByParent, (item) => item, null, 0, previous);
+    if (position !== undefined) appendResponseBranches(append, [items[position]], childrenByParent, (item) => item);
     return result;
   }
-  appendResponseBranches(result, roots, childrenByParent, (item) => item, null, 0, previous);
+  appendResponseBranches(append, roots, childrenByParent, (item) => item);
   return result;
 }
 
@@ -525,23 +552,24 @@ function buildSingleParentTree(
     if (position === undefined) throw new Error("返信索引に存在しないレス番号です");
     return position;
   };
-  const path: number[] = [];
+  const path: typeParseDat[] = [];
   let parent = parents[positionOf(target)];
   // 全件表示から、分岐を経ずに着く単一の子孫へ移る場合は同じ全件表示になる。
   let coversAll = previous?.length === items.length;
   while (parent !== undefined) {
-    path.push(parent);
+    const position = positionOf(parent);
+    path.push(items[position]);
     if (coversAll && Array.isArray(sources.get(parent))) coversAll = false;
-    parent = parents[positionOf(parent)];
+    parent = parents[position];
   }
   if (previous && coversAll) return previous;
   const resolve = (index: number) => items[positionOf(index)];
   const result: TreeResponse[] = [];
+  const append = createConversationAppender(result, path.at(-1)?.index ?? target, previous);
   for (let i = path.length - 1; i >= 0; i--) {
-    result.push(createTreeRow(resolve(path[i]), result.length, path[i + 1] ?? null));
+    append(path[i], result.length, path[i + 1]?.index ?? null);
   }
-  appendResponseBranches(result, [target], sources, resolve, path[0] ?? null, path.length);
-  for (const row of result) row.treeConversationRoot = result[0].index;
+  appendResponseBranches(append, [target], sources, resolve, path[0]?.index ?? null, path.length);
   return result;
 }
 
@@ -569,7 +597,7 @@ function buildResponseContextTrees(
     if (previous?.length === items.length) return previous;
     const { childrenByParent, roots } = createResponseRelations(items, parents);
     const tree: TreeResponse[] = [];
-    appendConversation(tree, roots, childrenByParent);
+    appendConversation(tree, roots, childrenByParent, previous);
     return tree;
   }
   const ancestors = new Set<number>();
@@ -630,6 +658,6 @@ function buildResponseContextTrees(
     targetsByResponse,
     visibleParents,
   );
-  appendContextResponseGroups(result, roots, childrenByParent, conversationGroups);
+  appendContextResponseGroups(result, roots, childrenByParent, conversationGroups, previous);
   return result;
 }

@@ -4,12 +4,8 @@ import test from "node:test";
 import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
 import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
 
-for (const [end, height, position] of [
-  [false, 80, 0.5],
-  [false, 900, 0],
-  [true, 900, 1],
-]) {
-  test(`大規模ツリーを実測位置に合わせる end=${end} height=${height}`, () => {
+for (const end of [false, true]) {
+  test(`大規模ツリーは中央寄せを二重発行せず末尾だけ到達確認する end=${end}`, () => {
     const f = componentFixture();
     const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
       react: { ...f.react, useLayoutEffect: f.react.useEffect },
@@ -41,11 +37,15 @@ for (const [end, height, position] of [
     const ready = () => {};
     list.props.renderItem({ item: tree[initialIndex], index: initialIndex, onContentReady: ready });
     assert.deepEqual(rows, [[tree[initialIndex], initialIndex, ready]]);
-    list.props.ref.current = { getLayout: () => ({ height }), scrollToIndex: (args) => calls.push({ ...args }) };
+    list.props.ref.current = {
+      getLayout: assert.fail,
+      scrollToEnd: (owner) => calls.push(owner),
+      scrollToIndex: (args) => calls.push({ ...args }),
+    };
     list.props.onLoad();
     list.props.onScrollBeginDrag();
     list.props.onLoad();
-    assert.deepEqual(calls, [{ index: initialIndex, viewPosition: position, animated: false }]);
+    assert.deepEqual(calls, end ? ["initial-restore"] : []);
   });
 }
 
@@ -56,14 +56,15 @@ test("参照元の強調色だけが変わる行は実測高を共有し、字�
     "react/jsx-runtime": f.jsx,
     "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
   });
-  const key = (sourceResponseNumber, layoutKey, treeIndentLevel = 2) =>
+  const key = (sourceResponseNumber, layoutKey, treeIndentLevel = 2, index = 5) =>
     f
       .render(VirtualPopupTree, { mediaVisibility: {}, sourceResponseNumber, layoutKey })
-      .props.getItemLayoutCacheKey({ hash: "item", index: 5, treeIndentLevel });
+      .props.getItemLayoutCacheKey({ hash: "item", index, treeIndentLevel });
   const original = key(1, "normal");
   assert.equal(key(2, "normal"), original);
   assert.equal(key(5, "normal"), original);
   assert.notEqual(key(1, "normal", 3), original);
+  assert.notEqual(key(1, "normal", 2, 6), original, "同文の別レスから高さや本文配置状態を流用しない");
   assert.notEqual(key(1, "wide"), original);
   for (let i = 0; i < 12; i++) key(1, String(i));
   assert.notEqual(key(1, "new"), original);
@@ -92,12 +93,12 @@ test("同じツリーで安価をたどり、手動スクロール後に戻っ�
   });
   const render = (initialIndex) =>
     f.render(VirtualPopupTree, { initialIndex, initialScrollToEnd: false, viewportHeight: 600, mediaVisibility: {} });
-  const calls = [];
   const first = render(0);
-  first.props.ref.current = { getLayout: () => ({ height: 100 }), scrollToIndex: ({ index }) => calls.push(index) };
+  first.props.ref.current = { getLayout: assert.fail, scrollToIndex: assert.fail };
   first.props.onLoad();
-  render(25).props.onScrollBeginDrag();
-  render(25);
-  render(0);
-  assert.deepEqual(calls, [25, 0]);
+  const next = render(25);
+  assert.equal(next.props.initialScrollIndex, 25);
+  next.props.onScrollBeginDrag();
+  assert.equal(render(25).props.initialScrollIndex, 25);
+  assert.equal(render(0).props.initialScrollIndex, 0);
 });

@@ -1,5 +1,5 @@
 /** ポップアップ内でメディアを読み込む範囲と行単位の購読を管理する。 */
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 type RowLayout = { height: number; y: number };
 type IndexRange = { end: number; start: number };
@@ -11,7 +11,7 @@ const VERTICAL_OVERSCAN_RATIO = 0.75;
 export class PopupMediaVisibilityController {
   private activeRange: IndexRange;
   private frame: number | null = null;
-  private readonly listenersByIndex = new Map<number, Set<() => void>>();
+  private listenersByIndex?: Map<number, Set<() => void>>;
   private updatesEnabled: boolean;
   private readonly rowLayouts: Array<RowLayout | undefined> = [];
   private scrollOffset = 0;
@@ -105,12 +105,14 @@ export class PopupMediaVisibilityController {
 
   /** 指定行の表示許可が変わった場合だけ通知を受け取る。 */
   subscribe = (index: number, listener: () => void) => {
-    const listeners = this.listenersByIndex.get(index) ?? new Set<() => void>();
+    this.listenersByIndex ??= new Map();
+    const subscriptions = this.listenersByIndex;
+    const listeners = subscriptions.get(index) ?? new Set<() => void>();
     listeners.add(listener);
-    this.listenersByIndex.set(index, listeners);
+    subscriptions.set(index, listeners);
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) this.listenersByIndex.delete(index);
+      if (!listeners.size && subscriptions.get(index) === listeners) subscriptions.delete(index);
     };
   };
 
@@ -118,7 +120,8 @@ export class PopupMediaVisibilityController {
   dispose() {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
-    this.listenersByIndex.clear();
+    this.listenersByIndex?.clear();
+    this.listenersByIndex = undefined;
   }
 
   private scheduleUpdate() {
@@ -153,17 +156,30 @@ export class PopupMediaVisibilityController {
     if (start === this.activeRange.start && end === this.activeRange.end) return;
     const previous = this.activeRange;
     this.activeRange = { start, end };
-    for (let index = previous.start; index <= previous.end; index += 1) {
-      if (index >= start && index <= end) continue;
-      const listeners = this.listenersByIndex.get(index);
-      if (listeners) for (const listener of listeners) listener();
-    }
-    for (let index = start; index <= end; index += 1) {
-      if (index >= previous.start && index <= previous.end) continue;
-      const listeners = this.listenersByIndex.get(index);
+    if (!this.listenersByIndex?.size) return;
+    this.notifyOutside(previous, this.activeRange);
+    this.notifyOutside(this.activeRange, previous);
+  }
+
+  /** 移動前後で重なる行と、ジャンプで飛び越えた区間には通知しない。 */
+  private notifyOutside(range: IndexRange, other: IndexRange) {
+    for (let index = range.start; index <= range.end; index++) {
+      if (index >= other.start && index <= other.end) {
+        index = other.end;
+        continue;
+      }
+      const listeners = this.listenersByIndex?.get(index);
       if (listeners) for (const listener of listeners) listener();
     }
   }
+}
+
+/** 表示中のパネルだけがメディアの購読と実測更新を所有する。 */
+export function usePopupMediaVisibility(itemCount: number, initialIndex: number, holdInitialRange = false) {
+  const [controller] = useState(() => new PopupMediaVisibilityController(itemCount, initialIndex, holdInitialRange));
+  useEffect(() => controller.setItemCount(itemCount), [controller, itemCount]);
+  useEffect(() => () => controller.dispose(), [controller]);
+  return controller;
 }
 
 /** 行ごとに取得許可だけを購読し、範囲外レスの再描画を避ける。 */

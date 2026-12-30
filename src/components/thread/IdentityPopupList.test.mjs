@@ -47,7 +47,7 @@ function fixture(items, initialIndex, initialRowHeight) {
     },
   };
 }
-test("25・26は一緒に描画し、26の実測後に一度だけ先頭へ合わせる", () => {
+test("25・26は一緒に描画し、全高が変わる間は26に合わせてドラッグで解除する", () => {
   const { node, rows, flush } = fixture([{ index: 25 }, { index: 26 }], 1),
     calls = [];
   assert.equal(node.type, "FlatList");
@@ -62,9 +62,17 @@ test("25・26は一緒に描画し、26の実測後に一度だけ先頭へ合�
   rows[0].onItemLayout();
   flush();
   assert.deepEqual(calls, [{ index: 1, animated: false, viewPosition: 0 }]);
-  node.props.onContentSizeChange();
+  node.props.onContentSizeChange(300, 500);
+  node.props.onContentSizeChange(300, 520);
   flush();
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
+  node.props.onContentSizeChange(300, 520);
+  flush();
+  assert.equal(calls.length, 2);
+  node.props.onScrollBeginDrag();
+  node.props.onContentSizeChange(300, 600);
+  flush();
+  assert.equal(calls.length, 2);
 });
 test("20件の12番は通常レスと同じ高さ補正一覧で直接開き、本文配置済みを通知する", () => {
   const items = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, hash: String(i) }));
@@ -73,6 +81,7 @@ test("20件の12番は通常レスと同じ高さ補正一覧で直接開き、�
   assert.equal(node.props.persistentScrollbar, true);
   assert.equal(node.props.mayRenderItemBodyInChunks(), false);
   assert.equal(node.props.initialScrollIndex, 11);
+  assert.equal(node.props.initialScrollAlignment, "start");
   assert.equal(node.props.initialViewportHeight, 600);
   let ready = 0;
   node.props.renderItem({ item: items[11], index: 11, onContentReady: () => ready++ });

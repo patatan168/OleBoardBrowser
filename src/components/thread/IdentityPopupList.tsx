@@ -41,6 +41,7 @@ export function IdentityPopupList({
       <ThreadVirtualizedList
         data={items}
         initialScrollIndex={initialIndex}
+        initialScrollAlignment="start"
         initialViewportHeight={viewportHeight}
         drawDistance={viewportHeight}
         estimatedItemHeight={initialRowHeight ?? estimatedItemHeight}
@@ -65,7 +66,7 @@ export function IdentityPopupList({
       removeClippedSubviews={false}
       keyExtractor={getRowKey}
       onScrollToIndexFailed={initialScroll.onScrollToIndexFailed}
-      onContentSizeChange={initialScroll.scheduleAlign}
+      onContentSizeChange={initialScroll.onContentSizeChange}
       onLayout={initialScroll.scheduleAlign}
       onScrollBeginDrag={initialScroll.cancel}
       onViewableItemsChanged={mediaVisibility.onViewableItemsChanged}

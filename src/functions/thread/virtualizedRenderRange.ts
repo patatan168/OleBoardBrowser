@@ -2,11 +2,34 @@
 import { canKeepVirtualizedWindow } from "../common/virtualizedWindow.ts";
 
 /** 末尾は下端、通常の対象は中央、画面に収まらない対象は冒頭を見せる。 */
-export function getInitialItemViewPosition(alignment: "center" | "end", itemHeight: number, viewportHeight: number) {
-  return alignment === "end" ? 1 : itemHeight > viewportHeight ? 0 : 0.5;
+export function getInitialItemViewPosition(
+  alignment: "start" | "center" | "end",
+  itemHeight: number,
+  viewportHeight: number,
+) {
+  return alignment === "end" ? 1 : alignment === "start" || itemHeight > viewportHeight ? 0 : 0.5;
 }
 
 export type VirtualizedRenderRange = { start: number; end: number };
+
+/** ポップアップの再計測で上下に入る行を、可視帯と同じcommitに含める。余白は片側半画面、最大6行。 */
+export function getPopupMountRange(
+  visible: VirtualizedRenderRange,
+  target: VirtualizedRenderRange,
+  offset: number,
+  viewportHeight: number,
+  indexAtOffset: (offset: number) => number,
+): VirtualizedRenderRange {
+  if (viewportHeight <= 0 || visible.end < visible.start) return visible;
+  const reserve = viewportHeight / 2;
+  return {
+    start: Math.min(
+      visible.start,
+      Math.max(target.start, visible.start - 6, indexAtOffset(Math.max(0, offset - reserve))),
+    ),
+    end: Math.max(visible.end, Math.min(target.end, visible.end + 6, indexAtOffset(offset + viewportHeight + reserve))),
+  };
+}
 
 /** 端点ジャンプ到達後に通常の先読み距離へ戻すまでの最終段階。 */
 export const ENDPOINT_JUMP_RENDER_FINAL_PHASE = 3;

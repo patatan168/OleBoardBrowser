@@ -22,6 +22,7 @@ import {
 } from "../src/functions/thread/responseLayoutTestData.ts";
 import { getTextarAdvanceRatio } from "../src/functions/thread/textarAdvance.ts";
 import { getThreadScrollbarDragDistance } from "../src/functions/thread/threadScrollbar.ts";
+import { getInitialItemViewPosition } from "../src/functions/thread/virtualizedRenderRange.ts";
 import { loadProjectModule } from "./helpers/loadProjectModule.mjs";
 
 const listSource = await readFile(
@@ -708,6 +709,138 @@ test("小数indexの中心移動は、途中に入るAAも座標計算前に準�
   assert.equal(model.heights[0], head);
 });
 
+test("4000件のポップアップは対象周辺だけを推定し、先行行や対象行の実測後も位置を補正する", () => {
+  const { HeightIndex } = loadHeightIndex();
+  const rows = Array.from({ length: 4000 }, (_, index) => String(index));
+  const model = new HeightIndex(
+    rows,
+    (key) => key,
+    120,
+    (key) => key,
+  );
+  const readOffset = (initialScrollIndex, initialScrollAlignment) =>
+    loadItemLayoutCallback(
+      {
+        useCallback: (fn) => fn,
+        initialScrollIndex,
+        initialScrollAlignment,
+        getInitialItemViewPosition,
+        initialScrollReferenceIndex: undefined,
+        initialScrollOffsetWithinItem: 0,
+        initialScrollReferenceViewportOffset: undefined,
+        viewportHeightRef: { current: 600 },
+      },
+      "getInitialLogicalOffset",
+    );
+  const center = readOffset(2000, "center");
+  const tail = readOffset(3999, "end");
+  const prepared = [];
+  prepareVirtualizedScrollTarget(model, 2000, 600, (index) => {
+    prepared.push(index);
+    return 200;
+  });
+  assert.deepEqual(prepared, [2000, 1999, 1998, 1997, 2001, 2002, 2003]);
+  const initial = center(model);
+  const end = tail(model);
+  model.update(1999, 350);
+  assert.equal(center(model), initial + 150);
+  model.update(2000, 400);
+  assert.equal(center(model), initial + 250);
+  model.update(2000, 900);
+  assert.equal(center(model), model.offsetForIndex(2000), "画面を超える本文は先頭を見せる");
+  assert.equal(tail(model), end + 850);
+});
+
+test("同じツリー内のフォーカス変更は末尾追従を解除し、実測の1px差だけ補正する", () => {
+  const source = ts.createSourceFile("list.tsx", listSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText(source) === "useLayoutEffect" &&
+      node.arguments[0]?.getText(source).includes("popupFocusRef.current")
+    )
+      effect = node.arguments[0].getText(source);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(effect);
+  const commands = [];
+  let current = 50;
+  let end = true;
+  const scope = {
+    initialScrollIndex: 74,
+    initialScrollAlignment: "center",
+    loadedRef: { current: true },
+    model: { length: 4000 },
+    focusChanged: true,
+    popupFocusRef: { current: { index: 3999, alignment: "end", interrupted: true } },
+    viewportHeightRef: { current: 600 },
+    pendingInitialOffset: 200,
+    isContentEndNavigationActive: () => end,
+    interruptContentEndNavigation: () => {
+      end = false;
+    },
+    getInitialLogicalOffset: () => 200,
+    getLogicalOffset: () => current,
+    scrollToLogicalOffset: (value, ...args) => {
+      commands.push([value, ...args]);
+      current = value;
+    },
+    Platform: { OS: "android" },
+    PixelRatio: { roundToNearestPixel: (x) => Math.round(x * 3) / 3 },
+  };
+  const correct = vm.runInNewContext(`(${effect})`, scope);
+  correct();
+  assert.equal(end, false);
+  assert.equal(scope.popupFocusRef.current.interrupted, false);
+  scope.focusChanged = false;
+  scope.pendingInitialOffset = null;
+  correct();
+  current = 200.1;
+  correct();
+  assert.deepEqual(commands, [[200, false, true, true]]);
+  current = 200 + 1 / 3;
+  correct();
+  assert.equal(commands.length, 2);
+  scope.popupFocusRef.current.interrupted = true;
+  current = 35;
+  correct();
+  assert.equal(commands.length, 2);
+});
+
+test("ポップアップの累積高は一律推定・部分実測・更新後とも単純加算と一致する", () => {
+  const { HeightIndex, rememberMeasuredHeight } = loadHeightIndex();
+  const key = (value) => String(value);
+  for (const size of [1, 9, 17, 63, 128, 4000]) {
+    const rows = Array.from({ length: size }, (_, i) => i + 1);
+    const cacheKey = (value) => `popup-${size}-${value}`;
+    for (const cached of [false, true]) {
+      const heights = rows.map(() => 120.25);
+      if (cached) {
+        const middle = Math.floor(size / 2);
+        heights[middle] = 310.5;
+        rememberMeasuredHeight(cacheKey(middle + 1), 310.5);
+      }
+      const model = new HeightIndex(rows, cacheKey, 120.25, key);
+      for (let round = 0; round < 3; round++) {
+        let y = 0;
+        for (let i = 0; i < size; i++) {
+          assert.equal(model.offsetForIndex(i), y);
+          assert.equal(model.indexAtOffset(y), i);
+          y += heights[i];
+          assert.equal(model.indexAtOffset(y - 0.25), i);
+        }
+        assert.equal(model.totalHeight, y);
+        for (let i = round; i < size; i += 7) {
+          heights[i] = 15.5 + (i % 37) * 10;
+          model.update(i, heights[i]);
+        }
+      }
+    }
+  }
+});
+
 test("小数dpの実測差を累積高と再マウント用の高さへ反映する", () => {
   const { HeightIndex } = loadHeightIndex();
   const rows = Array.from({ length: 400 }, (_, index) => String(index));
@@ -988,7 +1121,7 @@ test("Androidの同一ピクセル高のセル再測定では保存高・補正�
   }
   assert.equal(commits, 0);
   assert.equal(runtime.debt.current, 0);
-  assert.ok(remembered.every((height) => height === 485 / density));
+  assert.deepEqual(remembered, [], "同じ実測高でキャッシュを書き直さない");
   // 実際に1ピクセル増えた場合は再測定として採用する。
   onLayout("1", "1", { nativeEvent: { layout: { height: 486 / density } } });
   assert.equal(commits, 1);
@@ -1293,11 +1426,13 @@ test("AndroidのつまみViewから始まる操作は親Responderが奪わず、
 
 test("つまみジャンプ後に本文フリックを開始したら初回2レス制限を解除する", () => {
   const priority = { current: true };
+  const popupFocusRef = { current: { interrupted: false } };
   const active = { current: false };
   const begin = loadItemLayoutCallback(
     {
       useCallback: (fn) => fn,
       prioritizeJumpMountRef: priority,
+      popupFocusRef,
       nativeAutoScroll: { finish() {} },
       modeSwitchPendingRef: { current: false },
       scrollActiveRef: active,
@@ -1314,6 +1449,7 @@ test("つまみジャンプ後に本文フリックを開始したら初回2レ�
     "beginUserScroll",
   );
   begin();
+  assert.equal(popupFocusRef.current.interrupted, true);
   assert.equal(priority.current, false);
   assert.equal(active.current, true);
 });

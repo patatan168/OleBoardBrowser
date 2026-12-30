@@ -64,6 +64,7 @@ import {
   getDirectionalVirtualizedPriorityRange,
   getEndpointJumpRenderDrawDistance,
   getInitialItemViewPosition,
+  getPopupMountRange,
   getThreadVirtualizedWindowMinimumReserve,
   getVirtualizedScrollVelocity,
   mergeVirtualizedRenderRanges,
@@ -1081,7 +1082,9 @@ const ThreadVirtualizedListInner = <T,>(
   });
 
   /** 全platformの利用者スクロール開始時に、自動移動の所有権を同じ順序で停止する。 */
+  const popupFocusRef = useRef({ index: initialScrollIndex, alignment: initialScrollAlignment, interrupted: false });
   const beginUserScroll = useCallback(() => {
+    popupFocusRef.current.interrupted = true;
     nativeAutoScroll.finish();
     modeSwitchPendingRef.current = false;
     prioritizeJumpMountRef.current = false;
@@ -1495,7 +1498,7 @@ const ThreadVirtualizedListInner = <T,>(
           currentModel.offsetForIndex(index) - (viewportHeightRef.current - height) * viewPosition - viewOffset;
         if (continuous) observeScrollMotion(Math.max(0, offset), performance.now());
         else scrollMotionRef.current = { offset: physicalOffsetRef.current, time: 0, velocity: 0 };
-        scrollToLogicalOffset(offset, animated);
+        scrollToLogicalOffset(offset, animated, true, !!initialScrollAlignment);
         return Promise.resolve();
       },
       scrollToOffset({ offset, animated = false, continuous = false, source }) {
@@ -1516,6 +1519,7 @@ const ThreadVirtualizedListInner = <T,>(
       canAdvanceAutoScroll,
       getPreparedItemHeight,
       prepareItemHeight,
+      initialScrollAlignment,
       cancelCompetingTouchGesture,
       cancelEndpointJumpRender,
       contentReadyCacheKeysRef,
@@ -1795,7 +1799,6 @@ const ThreadVirtualizedListInner = <T,>(
       // 同じピクセル高の小数誤差を別の実測高として保存すると、位置補正が往復し続ける。
       const measuredHeight = Platform.OS === "android" ? PixelRatio.roundToNearestPixel(rawHeight) : rawHeight;
       if (!Number.isFinite(measuredHeight) || measuredHeight <= 0) return;
-      rememberMeasuredHeight(measuredCacheKey, measuredHeight);
       const currentModel = modelRef.current;
       const currentIndex = currentModel.indexForItemKey(itemKey);
       if (currentIndex < 0 || currentModel.getCacheKey(currentIndex) !== measuredCacheKey) return;
@@ -1813,6 +1816,7 @@ const ThreadVirtualizedListInner = <T,>(
         if (contentReadyCacheKeysRef.current.has(measuredCacheKey)) onItemLayoutMeasured?.(currentIndex);
         return;
       }
+      rememberMeasuredHeight(measuredCacheKey, measuredHeight);
       measuredLayoutRevisionRef.current += 1;
       // 本文補正のcommit前にセルが縮んでも、隣のレスへアンカーを取り違えて二重補正しない。
       const pendingContentCorrection = pendingItemContentCorrectionRef.current;
@@ -1915,6 +1919,9 @@ const ThreadVirtualizedListInner = <T,>(
       const targetIndex = Math.min(currentModel.length - 1, Math.max(0, initialScrollIndex ?? 0));
       if (initialScrollAlignment) {
         const viewport = viewportHeightRef.current;
+        if (initialScrollAlignment === "end" && targetIndex === currentModel.length - 1) {
+          return Math.max(0, currentModel.totalHeight - viewport);
+        }
         const height = currentModel.heights[targetIndex] ?? 0;
         const before = (viewport - height) * getInitialItemViewPosition(initialScrollAlignment, height, viewport);
         return Math.max(
@@ -1963,7 +1970,7 @@ const ThreadVirtualizedListInner = <T,>(
     const currentModel = modelRef.current;
     if (loadedRef.current || viewportHeightRef.current <= 0 || currentModel.length === 0) return;
     const initialLogicalOffset = getInitialLogicalOffset(currentModel);
-    scrollToLogicalOffset(initialLogicalOffset);
+    scrollToLogicalOffset(initialLogicalOffset, false, true, !!initialScrollAlignment);
     loadedRef.current = true;
     traceThreadLayout("initial-position-load", {
       initialLogicalOffset,
@@ -1971,7 +1978,7 @@ const ThreadVirtualizedListInner = <T,>(
       totalHeight: currentModel.totalHeight,
     });
     beginInitialLoad(readInitialLayout);
-  }, [beginInitialLoad, getInitialLogicalOffset, readInitialLayout, scrollToLogicalOffset]);
+  }, [beginInitialLoad, getInitialLogicalOffset, initialScrollAlignment, readInitialLayout, scrollToLogicalOffset]);
 
   /**
    * ビューポートの寸法変更を、高さ計算と位置復元へ反映する。
@@ -1988,6 +1995,9 @@ const ThreadVirtualizedListInner = <T,>(
         refreshViewportAnchorRef.current = null;
         invalidateResponseEndGeometry();
       }
+      // モーダルの見出し実測で高さだけ変わると、同じ先読み範囲のままonScrollが来ない。
+      // 実寸で可視行と仮表示の解除範囲を再計算する。
+      if (viewportChanged && initialScrollAlignment) forceLayoutRevision((revision) => revision + 1);
       viewportHeightRef.current = nextViewportHeight;
       viewportRevisionRef.current += 1;
       loadInitialPosition();
@@ -1999,6 +2009,7 @@ const ThreadVirtualizedListInner = <T,>(
       invalidateAnchorSettlement,
       invalidateResponseEndGeometry,
       isContentEndNavigationActive,
+      initialScrollAlignment,
       loadInitialPosition,
       updateResponseEndNavigationLayout,
       updateVisibleRange,
@@ -2161,7 +2172,26 @@ const ThreadVirtualizedListInner = <T,>(
       ? nativeCorrection.offset + correctionDebtRef.current
       : getLogicalOffset();
   const initialTargetIndex = model.length > 0 ? Math.min(model.length - 1, Math.max(0, initialScrollIndex ?? 0)) : -1;
-  const pendingInitialOffset = !loadedRef.current && initialTargetIndex >= 0 ? getInitialLogicalOffset(model) : null;
+  const popupFocus = popupFocusRef.current;
+  const focusChanged = popupFocus.index !== initialScrollIndex || popupFocus.alignment !== initialScrollAlignment;
+  const followingPopup =
+    !!initialScrollAlignment && (focusChanged || !popupFocus.interrupted) && initialTargetIndex >= 0;
+  // ポップアップは一律の推定高で末尾・途中の座標を決める前に、移動先の前後だけを見積もる。
+  const preparingPopupTarget = followingPopup && (!loadedRef.current || focusChanged) && !!getPreparedItemHeight;
+  if (preparingPopupTarget) {
+    prepareVirtualizedScrollTarget(
+      model,
+      initialTargetIndex,
+      viewportHeightRef.current,
+      prepareItemHeight,
+      MAX_RENDERED_ITEMS,
+    );
+  }
+  // 同じツリー内の移動も初回と同じ座標で描く。旧位置の可視行を先に配置しない。
+  const pendingInitialOffset =
+    (!loadedRef.current && initialTargetIndex >= 0) || (followingPopup && focusChanged)
+      ? getInitialLogicalOffset(model)
+      : null;
   const isModelTransition = committedModelRef.current !== model;
   const usesAtomicCellPlacement = Platform.OS === "android" && supportsNativeScrollCorrection;
   // Fabricで直接配置するセルには、補間と旧Android用の高さ保持の変化を渡さない。
@@ -2198,6 +2228,7 @@ const ThreadVirtualizedListInner = <T,>(
     Platform.OS === "android" &&
     !searchStartPending &&
     prioritizeJumpMountRef.current &&
+    !initialScrollAlignment &&
     loadedRef.current &&
     !anchorRequest &&
     !endpointJumpRender &&
@@ -2224,6 +2255,8 @@ const ThreadVirtualizedListInner = <T,>(
     Platform.OS === "android" &&
     supportsNativeScrollCorrection &&
     getPreparedItemHeight &&
+    // 初回は対象の前後を準備済み。同じ可視行をもう一度探索しない。
+    !preparingPopupTarget &&
     !anchorRequest &&
     !endpointJumpRender &&
     !refreshViewportAnchorRef.current
@@ -2243,6 +2276,22 @@ const ThreadVirtualizedListInner = <T,>(
       MAX_RENDERED_ITEMS,
     );
   }
+  // 仮の高さを更新した後で一度だけ補正する。操作開始後は同じ対象へ引き戻さない。
+  useLayoutEffect(() => {
+    if (!initialScrollAlignment || !loadedRef.current || !model.length) return;
+    if (focusChanged) {
+      popupFocusRef.current = { index: initialScrollIndex, alignment: initialScrollAlignment, interrupted: false };
+      if (isContentEndNavigationActive()) interruptContentEndNavigation("navigation");
+    } else if (popupFocusRef.current.interrupted || isContentEndNavigationActive()) return;
+    if (viewportHeightRef.current <= 0) return;
+    const target = pendingInitialOffset ?? getInitialLogicalOffset(model);
+    const delta = target - getLogicalOffset();
+    if (delta === 0) return;
+    if (Platform.OS === "android" ? PixelRatio.roundToNearestPixel(delta) !== 0 : Math.abs(delta) > 0.5) {
+      scrollToLogicalOffset(target, false, true, true);
+    }
+  });
+
   const deferOffscreenPreparation = useScrollPreparationIdle(
     nativeCorrection.sequence,
     Platform.OS === "android" &&
@@ -2425,14 +2474,18 @@ const ThreadVirtualizedListInner = <T,>(
     ? getTallResponseMountRange(requiredRenderRange, model.heights, viewportHeight)
     : requiredRenderRange;
   // 移動中は直近の反転で入る範囲も揃え、反転後に初めて画像レスを配置するのを避ける。
-  const bodyScrollMountRange = normalScrollPreparation
-    ? getResponseScrollMountRange(
-        requiredRenderRange,
-        (offset) => model.indexAtOffset(offset),
-        transitionOffset,
-        viewportHeight,
+  const bodyScrollMountRange = initialScrollAlignment
+    ? getPopupMountRange(requiredRenderRange, targetRenderRange, transitionOffset, viewportHeight, (offset) =>
+        model.indexAtOffset(offset),
       )
-    : requiredRenderRange;
+    : normalScrollPreparation
+      ? getResponseScrollMountRange(
+          requiredRenderRange,
+          (offset) => model.indexAtOffset(offset),
+          transitionOffset,
+          viewportHeight,
+        )
+      : requiredRenderRange;
   const requiredMountRange =
     tallResponseMountRange === requiredRenderRange
       ? bodyScrollMountRange

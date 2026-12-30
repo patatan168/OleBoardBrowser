@@ -10,8 +10,10 @@ import {
   getAdaptiveVirtualizedDrawDistance,
   getDirectionalVirtualizedPriorityRange,
   getEndpointJumpRenderDrawDistance,
+  getInitialItemViewPosition,
   getInitialMountRenderDrawDistance,
   getMountLayoutMinimumHeight,
+  getPopupMountRange,
   getRemountLayoutMinimumHeight,
   getVirtualizedScrollVelocity,
   hasFixedHeightAdjustmentChanged,
@@ -424,4 +426,21 @@ test("配置だけの計算は通常2回の座標検索で済み、描画件数�
       assert.ok(rendered.start <= visible.start && rendered.end >= visible.end);
     }
   }
+});
+
+test("ポップアップは上下半画面を確保し、端と短い行の大量生成を抑える", () => {
+  const row = (offset) => Math.floor(offset / 100);
+  const target = { start: 0, end: 59 };
+  assert.deepEqual(getPopupMountRange({ start: 0, end: 5 }, target, 0, 600, row), { start: 0, end: 9 });
+  assert.deepEqual(getPopupMountRange({ start: 10, end: 15 }, target, 1000, 600, row), { start: 7, end: 19 });
+  assert.deepEqual(getPopupMountRange({ start: 54, end: 59 }, target, 5400, 600, row), { start: 51, end: 59 });
+  assert.deepEqual(
+    getPopupMountRange({ start: 10, end: 15 }, target, 1000, 600, (y) => (y < 1000 ? 0 : 50)),
+    { start: 4, end: 21 },
+  );
+  const empty = { start: 0, end: -1 };
+  assert.equal(getPopupMountRange(empty, empty, 0, 600, assert.fail), empty);
+  assert.equal(getInitialItemViewPosition("start", 100, 600), 0);
+  assert.equal(getInitialItemViewPosition("center", 100, 600), 0.5);
+  assert.equal(getInitialItemViewPosition("end", 900, 600), 1);
 });

@@ -107,6 +107,27 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         onIdentityPress: (kind, key, value, source) => actions.push(["identity", kind, key, value, source]),
         onClose: () => {},
       };
+      const embedded = f.nodes(
+        f.render(module[name], { ...props, embedded: true, gestureOverlay: f.jsx.jsx("Actions", {}) }),
+      );
+      assert.equal(
+        embedded.some((node) => node.type === "Modal"),
+        false,
+        "履歴移動のたびに別のモーダルを開かない",
+      );
+      assert.ok(embedded.some((node) => node.props.accessibilityViewIsModal));
+      assert.ok(
+        embedded.some((node) => node.type === "Actions"),
+        "長押しメニューを維持する",
+      );
+      if (name === "Popup") {
+        let closed = 0;
+        assert.equal(
+          f.render(module[name], { ...props, embedded: true, targets: [999], onClose: () => closed++ }),
+          null,
+        );
+        assert.equal(closed, 1, "対象の消えた透明ダイアログを残さない");
+      }
       let nodes = f.nodes(f.render(module[name], props));
       assert.equal(nodes.find((node) => node.type === "Modal").props.animationType, "fade");
       const many = Array.from({ length: 100 }, (_, i) => ({ ...item, index: i + 1, anchorTargets: i ? [1] : [] }));
@@ -139,6 +160,10 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       } else {
         const list = nodes.find((node) => node.type === "IdentityPopupList");
         assert.ok(list);
+        assert.notEqual(
+          list.props.getItemLayoutCacheKey({ ...item, index: 3 }),
+          list.props.getItemLayoutCacheKey({ ...item, index: 4 }),
+        );
         for (let i = 0; i < 4000; i++) {
           const row = { ...item, index: i + 1, hash: String(i) };
           assert.ok(list.props.getItemLayoutCacheKey(row).length < 100);

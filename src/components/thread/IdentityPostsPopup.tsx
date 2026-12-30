@@ -1,5 +1,5 @@
 /** レスの本文スタイルを通常一覧と共有し、専用ヘッダーを持つポップアップを表示する。 */
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo } from "react";
 import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,7 +11,7 @@ import type { typeParseDat } from "@/functions/dat/parseDat";
 import { getResponseIdentityOccurrence, type ResponseIdentityKind } from "@/functions/thread/responseIdentity";
 import { IdentityPopupList } from "./IdentityPopupList";
 import { IDENTITY_POPUP_INITIAL_RENDER_COUNT, resolveIdentityPopupPosition } from "./identityPopupPosition";
-import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
+import { usePopupMediaVisibility } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
 import {
   estimatePopupRowHeight,
@@ -31,6 +31,7 @@ type Props = PopupResponseRowProps &
     kind: ResponseIdentityKind;
     value: string;
     items: readonly typeParseDat[];
+    embedded?: boolean;
     gestureOverlay?: ReactNode;
     interactionEnabled: boolean;
     onGestureClose: () => void;
@@ -57,6 +58,7 @@ export function IdentityPostsPopup({
   onResponseLongPressMove,
   onResponseLongPressEnd,
   onResponseLongPressCancel,
+  embedded = false,
   gestureOverlay,
   interactionEnabled,
   onGestureClose,
@@ -85,18 +87,13 @@ export function IdentityPostsPopup({
       ),
     [items, kind, responseIdentityIndex, sourceResponseNumber],
   );
-  const mediaVisibilityRef = useRef<PopupMediaVisibilityController | null>(null);
+  const mediaVisibility = usePopupMediaVisibility(items.length, initialIndex);
   const longPressFlick = useResponseLongPressFlick({
     onStart: onResponseLongPress,
     onMove: onResponseLongPressMove,
     onEnd: onResponseLongPressEnd,
     onCancel: onResponseLongPressCancel,
   });
-  if (!mediaVisibilityRef.current)
-    mediaVisibilityRef.current = new PopupMediaVisibilityController(items.length, initialIndex);
-  const mediaVisibility = mediaVisibilityRef.current;
-  useEffect(() => mediaVisibility.setItemCount(items.length), [items.length, mediaVisibility]);
-  useEffect(() => () => mediaVisibility.dispose(), [mediaVisibility]);
   const virtualized = items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT;
   const layoutKey = popupLayoutKey(estimatedWidth, {
     getResponseDisplay,
@@ -108,7 +105,8 @@ export function IdentityPostsPopup({
     mediaSettings,
   });
   const getItemLayoutCacheKey = useCallback(
-    (item: typeParseDat) => `ip:${layoutKey}:${item.index === sourceResponseNumber ? "s" : ""}:${item.hash}`,
+    (item: typeParseDat) =>
+      `ip:${layoutKey}:${item.index}:${item.index === sourceResponseNumber ? "s" : ""}:${item.hash}`,
     [layoutKey, sourceResponseNumber],
   );
   const bodyFontSize = responseBodyStyle.fontSize;
@@ -127,6 +125,73 @@ export function IdentityPostsPopup({
     [bodyFontSize, bodyLineHeight, bodyTopMargin, estimatedWidth, responseHeaderLineHeight],
   );
 
+  const content = (
+    <SafeAreaView style={styles.safeArea}>
+      <GestureHandlerRootView style={[styles.overlay, { paddingVertical: verticalMargin }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="同じ投稿者のレス一覧を閉じる"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
+          accessibilityViewIsModal
+          onLayout={onPanelLayout}
+          style={[
+            styles.dialog,
+            !(virtualized && Platform.OS === "android") && styles.dialogShadow,
+            isDark && styles.dialogDark,
+            { maxHeight: maxDialogHeight },
+            virtualized && { height: maxDialogHeight },
+          ]}
+        >
+          <ThreadPopupHeader
+            appearance="identity"
+            title={identityLabel}
+            caption={`${items.length}件`}
+            closeLabel="同じ投稿者のレス一覧を閉じる"
+            onBack={canGoBack ? onBack : undefined}
+            onClose={onClose}
+          />
+          <IdentityPopupList
+            items={items}
+            initialIndex={initialIndex}
+            viewportHeight={Math.max(1, maxDialogHeight - IDENTITY_POPUP_HEADER_HEIGHT)}
+            initialRowHeight={
+              Platform.OS === "android" ? getPopupInitialRowHeight(responseHeaderLineHeight, bodyLineHeight) : undefined
+            }
+            estimatedItemHeight={estimatedItemHeight}
+            getItemLayoutCacheKey={getItemLayoutCacheKey}
+            mediaVisibility={mediaVisibility}
+            scrollEnabled={interactionEnabled}
+            renderItem={({ item, index, onItemLayout }) => (
+              <PopupResponseRow
+                key={item.index}
+                {...rowProps}
+                item={item}
+                variant="identity"
+                bodyWidth={bodyWidth}
+                isDark={isDark}
+                sourceResponseNumber={sourceResponseNumber}
+                mediaSettings={mediaSettings}
+                getResponseDisplay={getResponseDisplay}
+                responseBodyStyle={responseBodyStyle}
+                responseHeaderFontSize={responseHeaderFontSize}
+                responseHeaderLineHeight={responseHeaderLineHeight}
+                responseIdentityIndex={responseIdentityIndex}
+                flick={longPressFlick}
+                mediaRowIndex={index}
+                mediaVisibility={mediaVisibility}
+                onLayout={onItemLayout}
+              />
+            )}
+          />
+        </View>
+        {gestureOverlay}
+      </GestureHandlerRootView>
+    </SafeAreaView>
+  );
+  if (embedded) return content;
   return (
     <Modal
       visible
@@ -134,72 +199,7 @@ export function IdentityPostsPopup({
       {...popupModalPresentation(Platform.OS === "android", virtualized)}
       onRequestClose={interactionEnabled ? onBack : onGestureClose}
     >
-      <SafeAreaView style={styles.safeArea}>
-        <GestureHandlerRootView style={[styles.overlay, { paddingVertical: verticalMargin }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="同じ投稿者のレス一覧を閉じる"
-            onPress={onClose}
-            style={StyleSheet.absoluteFill}
-          />
-          <View
-            accessibilityViewIsModal
-            onLayout={onPanelLayout}
-            style={[
-              styles.dialog,
-              !(virtualized && Platform.OS === "android") && styles.dialogShadow,
-              isDark && styles.dialogDark,
-              { maxHeight: maxDialogHeight },
-              virtualized && { height: maxDialogHeight },
-            ]}
-          >
-            <ThreadPopupHeader
-              appearance="identity"
-              title={identityLabel}
-              caption={`${items.length}件`}
-              closeLabel="同じ投稿者のレス一覧を閉じる"
-              onBack={canGoBack ? onBack : undefined}
-              onClose={onClose}
-            />
-            <IdentityPopupList
-              items={items}
-              initialIndex={initialIndex}
-              viewportHeight={Math.max(1, maxDialogHeight - IDENTITY_POPUP_HEADER_HEIGHT)}
-              initialRowHeight={
-                Platform.OS === "android"
-                  ? getPopupInitialRowHeight(responseHeaderLineHeight, bodyLineHeight)
-                  : undefined
-              }
-              estimatedItemHeight={estimatedItemHeight}
-              getItemLayoutCacheKey={getItemLayoutCacheKey}
-              mediaVisibility={mediaVisibility}
-              scrollEnabled={interactionEnabled}
-              renderItem={({ item, index, onItemLayout }) => (
-                <PopupResponseRow
-                  key={item.index}
-                  {...rowProps}
-                  item={item}
-                  variant="identity"
-                  bodyWidth={bodyWidth}
-                  isDark={isDark}
-                  sourceResponseNumber={sourceResponseNumber}
-                  mediaSettings={mediaSettings}
-                  getResponseDisplay={getResponseDisplay}
-                  responseBodyStyle={responseBodyStyle}
-                  responseHeaderFontSize={responseHeaderFontSize}
-                  responseHeaderLineHeight={responseHeaderLineHeight}
-                  responseIdentityIndex={responseIdentityIndex}
-                  flick={longPressFlick}
-                  mediaRowIndex={index}
-                  mediaVisibility={mediaVisibility}
-                  onLayout={onItemLayout}
-                />
-              )}
-            />
-          </View>
-          {gestureOverlay}
-        </GestureHandlerRootView>
-      </SafeAreaView>
+      {content}
     </Modal>
   );
 }

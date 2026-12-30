@@ -96,7 +96,9 @@ for (const initialScrollToEnd of [false, true]) {
               cancel: () => gestures.push("cancel"),
             }),
           },
-          "./PopupMediaVisibility": { PopupMediaVisibilityController: MediaVisibility },
+          "./PopupMediaVisibility": {
+            usePopupMediaVisibility: (count, index) => f.react.useState(() => new MediaVisibility(count, index))[0],
+          },
         },
         {
           requestAnimationFrame: (fn) => {
@@ -152,7 +154,7 @@ for (const initialScrollToEnd of [false, true]) {
       };
       const popup = f.nodes(f.render(Popup, props));
       const panel = popup.find((node) => typeof node.type === "function");
-      assert.equal(panel.props.focusedResponseNumber, 4);
+      assert.equal(panel.props.focusedResponseNumber, initialScrollToEnd ? 10 : 4);
       const dialog = popup.find((node) => node.props.accessibilityViewIsModal);
       assert.notEqual(Object.assign({}, ...dialog.props.style).opacity, 0);
       const getPanel = (targets) =>
@@ -160,7 +162,7 @@ for (const initialScrollToEnd of [false, true]) {
           .nodes(f.render(Popup, { ...props, targets, sourceResponseNumber: 2 }))
           .find((node) => node.type === panel.type);
       const nextPanel = getPanel([2, 4, 10]);
-      assert.equal(nextPanel.props.focusedResponseNumber, 2);
+      assert.equal(nextPanel.props.focusedResponseNumber, initialScrollToEnd ? 10 : 2);
       assert.equal(nextPanel.props.tree, panel.props.tree);
       assert.equal(nextPanel.key, panel.key, "同じ表示列で安価先が変わってもパネルを再作成しない");
       assert.notEqual(getPanel([2]).key, panel.key, "別の表示列では配置情報をリセットする");
@@ -194,6 +196,26 @@ for (const initialScrollToEnd of [false, true]) {
       while (frames.length) frames.shift()();
       assert.deepEqual(layouts, [[3, 200, 80]]);
       assert.equal(scrolls.at(-1).y, initialScrollToEnd ? 300 : 190);
+      if (initialScrollToEnd) {
+        content.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.at(-1).y, 500);
+        scroll.props.onScrollBeginDrag();
+        content.props.onLayout({ nativeEvent: { layout: { height: 800 } } });
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.at(-1).y, 500);
+      }
+      if (!initialScrollToEnd) {
+        const before = scrolls.length;
+        for (const y of [225, 240, 260]) renderedRows[3].props.onLayout({ nativeEvent: { layout: { y, height: 80 } } });
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.length, before + 1);
+        assert.equal(scrolls.at(-1).y, 250);
+        renderedRows[3].props.onLayout({ nativeEvent: { layout: { y: 310, height: 160 } } });
+        scroll.props.onScrollBeginDrag();
+        while (frames.length) frames.shift()();
+        assert.equal(scrolls.length, before + 1, "ドラッグ前の予約で戻さない");
+      }
       const style = (row) => Object.assign({}, ...row.props.style.flat(Infinity).filter(Boolean));
       assert.deepEqual(
         renderedRows.map((row) => row.props.style.paddingLeft ?? 0),
@@ -230,7 +252,7 @@ for (const initialScrollToEnd of [false, true]) {
         .nodes(
           f.render(Popup, {
             ...props,
-            targets: [1],
+            targets: [1, 74],
             sourceResponseNumber: 1301,
             items: many,
             responseAnchorTargetIndexes: new Map(many.map((row) => [row.index, row.anchorTargets])),
@@ -239,7 +261,8 @@ for (const initialScrollToEnd of [false, true]) {
         .find((node) => typeof node.type === "function");
       const largeNodes = f.nodes(f.render(largePanel.type, largePanel.props));
       const virtual = largeNodes.find((node) => node.type?.name === "VirtualPopupTree");
-      assert.equal(virtual.props.initialIndex, initialScrollToEnd ? 1999 : 1300);
+      assert.equal(virtual.props.initialIndex, initialScrollToEnd ? 73 : 1300);
+      assert.equal(virtual.props.initialScrollToEnd, false, "最終投稿の後に続く返信まで送らない");
       assert.equal(virtual.props.tree.length, 2000);
       const hint = { ...items[0], bodyLayoutHint: 18000, body: "" };
       const estimate = virtual.props.getPreparedItemHeight;

@@ -376,3 +376,30 @@ test("欠番のある一本道から分岐に移っても、祖先や兄弟の�
     assert.deepEqual(context.createTree([target]), createResponseContextTrees(items, [target, target]));
   }
 });
+
+test("深い枝の往復は直前の共通祖先だけを共有し、元の表示列を書き換えない", () => {
+  for (const parents of [[3500], [3500, 3499]]) {
+    const rows = Array.from({ length: 4000 }, (_, i) => item(i + 1, i === 0 ? [] : i < 3500 ? [i] : parents));
+    const context = createResponseContextModel(rows);
+    const first = context.createTree([3501]);
+    const next = context.createTree([4000]);
+    assert.equal(next.length, 3501);
+    assert.equal(first.at(-1).index, 3501);
+    assert.equal(next.at(-1).index, 4000);
+    for (let i = 0; i < 3500; i++) assert.equal(next[i], first[i]);
+    assert.notEqual(next.at(-1), first.at(-1));
+    assert.deepEqual(next, createResponseContextTrees(rows, [4000]));
+  }
+});
+
+test("同じ位置・同じ親でも会話の起点が変われば表示行を作り直す", () => {
+  const rows = [item(1), item(2), item(3), item(4, [1, 3])];
+  const context = createResponseContextModel(rows);
+  const first = context.createTree([2, 3]);
+  const next = context.createTree([1, 3]);
+  assert.equal(first[1].index, 3);
+  assert.equal(next[1].index, 3);
+  assert.equal(first[1].treeConversationRoot, 3);
+  assert.equal(next[1].treeConversationRoot, 1);
+  assert.notEqual(first[1], next[1]);
+});

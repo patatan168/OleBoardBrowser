@@ -1,6 +1,6 @@
 /** レス一覧・初回ローディング・検索・操作部品をスレッド画面へ配置する。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, View } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
 import { TransientErrorBadge } from "@/components/common/TransientErrorBadge";
@@ -505,6 +505,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   let responsePopup = null;
   if (popupState) {
     const popupProps = {
+      embedded: Platform.OS === "android",
       sourceResponseNumber: popupState.sourceResponseNumber,
       mediaSettings,
       getResponseDisplay,
@@ -563,6 +564,20 @@ export default function ThreadScreen(props: ThreadScreenProps) {
           items={getResponsesByIdentity(responseIdentityIndex, popupState.identityKind, popupState.key)}
         />
       );
+    // Androidでは種類をまたいでも同じDialogを維持し、開き直しで背後のスレッドが露出するのを防ぐ。
+    if (popupProps.embedded) {
+      responsePopup = (
+        <Modal
+          visible
+          transparent
+          hardwareAccelerated
+          animationType="none"
+          onRequestClose={popupProps.interactionEnabled ? popupProps.onBack : popupProps.onGestureClose}
+        >
+          {responsePopup}
+        </Modal>
+      );
+    }
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: URLの切り替え時に手動取得の許可を破棄する。

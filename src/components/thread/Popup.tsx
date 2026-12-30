@@ -9,7 +9,7 @@ import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { DARK_THREAD_POPUP_SURFACE_COLOR, LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { createResponseContextModel, type TreeResponse } from "@/functions/thread/createResponseTree";
 import { getInitialItemViewPosition } from "@/functions/thread/virtualizedRenderRange";
-import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
+import { type PopupMediaVisibilityController, usePopupMediaVisibility } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
 import {
   estimatePopupRowHeight,
@@ -36,6 +36,7 @@ type PopupProps = PopupResponseRowProps &
     title?: string;
     initialScrollToEnd?: boolean;
     position: PopupPosition | null;
+    embedded?: boolean;
     gestureOverlay?: ReactNode;
     interactionEnabled: boolean;
     onGestureClose: () => void;
@@ -104,18 +105,11 @@ function TreePanel({
     onEnd: onResponseLongPressEnd,
     onCancel: onResponseLongPressCancel,
   });
-  const mediaVisibilityRef = useRef<PopupMediaVisibilityController | null>(null);
-  if (!mediaVisibilityRef.current) {
-    mediaVisibilityRef.current = new PopupMediaVisibilityController(
-      tree.length,
-      initialIndex,
-      !virtualized && (initialScrollToEnd || focusedResponseNumber !== null),
-    );
-  }
-  const mediaVisibility = mediaVisibilityRef.current;
-  useEffect(() => mediaVisibility.setItemCount(tree.length), [mediaVisibility, tree.length]);
-
-  useEffect(() => () => mediaVisibility.dispose(), [mediaVisibility]);
+  const mediaVisibility = usePopupMediaVisibility(
+    tree.length,
+    initialIndex,
+    !virtualized && (initialScrollToEnd || focusedResponseNumber !== null),
+  );
   /** 見出しの実寸を保持し、ポップアップ外枠の適正高を算出できるようにする。 */
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = event.nativeEvent.layout.height;
@@ -240,48 +234,40 @@ function MeasuredPopupTree({
   const [viewportHeight, setViewportHeight] = useState(0);
 
   const [contentHeight, setContentHeight] = useState(0);
-  const initialScrollHandledRef = useRef(!initialScrollToEnd && focusedResponseNumber === null);
+  const alignmentInterruptedRef = useRef(!initialScrollToEnd && focusedResponseNumber === null);
+  const lastOffsetRef = useRef<number | null>(null);
   const initialScrollFrameRef = useRef<number | null>(null);
   const scrollRequired = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
-  /** 安価の参照先と表示領域の最新寸法が揃った後、参照先を初回だけ見える位置へ合わせる。 */
+  /** 安価の参照先と表示領域の最新寸法が揃った後、参照先をユーザー操作まで追従させる。 */
   const scrollFocusedResponseToCenter = useCallback(() => {
-    if (initialScrollHandledRef.current || (!initialScrollToEnd && focusedResponseNumber === null)) return;
-    const responseLayout = mediaVisibility.getRowLayout(initialIndex);
-    const latestViewportHeight = viewportHeightRef.current;
-    const latestContentHeight = contentHeightRef.current;
-    if (latestViewportHeight <= 0 || latestContentHeight <= 0) return;
-    if (latestContentHeight <= latestViewportHeight + 1) {
-      initialScrollHandledRef.current = true;
-      mediaVisibility.resumeUpdates();
-      return;
-    }
-    if (!initialScrollToEnd && !responseLayout) return;
-    if (initialScrollFrameRef.current !== null) cancelAnimationFrame(initialScrollFrameRef.current);
+    if (alignmentInterruptedRef.current || (!initialScrollToEnd && focusedResponseNumber === null)) return;
+    if (initialScrollFrameRef.current !== null) return;
+    if (viewportHeightRef.current <= 0 || contentHeightRef.current <= 0) return;
     initialScrollFrameRef.current = requestAnimationFrame(() => {
-      initialScrollFrameRef.current = requestAnimationFrame(() => {
-        initialScrollFrameRef.current = null;
-        const latestResponseLayout = mediaVisibility.getRowLayout(initialIndex);
-        const settledViewportHeight = viewportHeightRef.current;
-        const settledContentHeight = contentHeightRef.current;
-        if (
-          (!initialScrollToEnd && !latestResponseLayout) ||
-          settledViewportHeight <= 0 ||
-          settledContentHeight <= settledViewportHeight + 1
-        ) {
-          return;
-        }
-        const height = latestResponseLayout?.height ?? 0;
-        const centeredY = initialScrollToEnd
-          ? settledContentHeight - settledViewportHeight
-          : (latestResponseLayout?.y ?? 0) -
-            (settledViewportHeight - height) * getInitialItemViewPosition("center", height, settledViewportHeight);
-        const targetY = Math.min(settledContentHeight - settledViewportHeight, Math.max(0, centeredY));
-        scrollViewRef.current?.scrollTo({ y: targetY, animated: false });
+      initialScrollFrameRef.current = null;
+      if (alignmentInterruptedRef.current) return;
+      const latestResponseLayout = initialScrollToEnd ? undefined : mediaVisibility.getRowLayout(initialIndex);
+      const settledViewportHeight = viewportHeightRef.current;
+      const settledContentHeight = contentHeightRef.current;
+      if (settledViewportHeight <= 0 || settledContentHeight <= 0) return;
+      if (settledContentHeight <= settledViewportHeight + 1) {
+        lastOffsetRef.current = null;
         mediaVisibility.resumeUpdates();
-        mediaVisibility.setScrollOffset(targetY);
-        initialScrollHandledRef.current = true;
-      });
+        return;
+      }
+      if (!initialScrollToEnd && !latestResponseLayout) return;
+      const height = latestResponseLayout?.height ?? 0;
+      const centeredY = initialScrollToEnd
+        ? settledContentHeight - settledViewportHeight
+        : (latestResponseLayout?.y ?? 0) -
+          (settledViewportHeight - height) * getInitialItemViewPosition("center", height, settledViewportHeight);
+      const targetY = Math.min(settledContentHeight - settledViewportHeight, Math.max(0, centeredY));
+      if (lastOffsetRef.current === targetY) return;
+      lastOffsetRef.current = targetY;
+      scrollViewRef.current?.scrollTo({ y: targetY, animated: false });
+      mediaVisibility.resumeUpdates();
+      mediaVisibility.setScrollOffset(targetY);
     });
   }, [focusedResponseNumber, initialIndex, initialScrollToEnd, mediaVisibility]);
 
@@ -289,7 +275,8 @@ function MeasuredPopupTree({
   // 再利用した行では onLayout が再発火しない。保存済みの実寸で新しい参照元に合わせる。
   useLayoutEffect(() => {
     focusRef.current = { focusedResponseNumber, scrollFocusedResponseToCenter };
-    initialScrollHandledRef.current = !initialScrollToEnd && focusedResponseNumber === null;
+    lastOffsetRef.current = null;
+    alignmentInterruptedRef.current = !initialScrollToEnd && focusedResponseNumber === null;
     scrollFocusedResponseToCenter();
     return () => {
       if (initialScrollFrameRef.current !== null) cancelAnimationFrame(initialScrollFrameRef.current);
@@ -336,10 +323,19 @@ function MeasuredPopupTree({
     [scrollFocusedResponseToCenter],
   );
 
+  const interruptAlignment = () => {
+    alignmentInterruptedRef.current = true;
+    mediaVisibility.resumeUpdates();
+  };
+
   return (
     <ScrollView
       ref={scrollViewRef}
       onLayout={handleViewportLayout}
+      onScrollBeginDrag={interruptAlignment}
+      {...(Platform.OS === "web"
+        ? { onWheel: interruptAlignment, onTouchStart: interruptAlignment, onPointerDown: interruptAlignment }
+        : {})}
       onScroll={(event) => mediaVisibility.setScrollOffset(event.nativeEvent.contentOffset.y)}
       scrollEventThrottle={48}
       scrollEnabled={interactionEnabled && scrollRequired}
@@ -378,6 +374,7 @@ export function Popup({
   initialScrollToEnd = false,
   position,
   responseAnchorTargetIndexes,
+  embedded = false,
   gestureOverlay,
   interactionEnabled,
   onGestureClose,
@@ -409,10 +406,15 @@ export function Popup({
   const highlightedTargetResponseNumbers = useMemo(() => new Set(availableTargets), [availableTargets]);
   const tree = useMemo(() => contextModel.createTree(availableTargets), [availableTargets, contextModel]);
   const focusIndex = useMemo(() => {
+    // 自分の最終投稿より後ろに、その投稿への返信が並ぶことがある。
+    if (initialScrollToEnd) {
+      const latest = availableTargets.at(-1);
+      return tree.findIndex((item) => item.index === latest);
+    }
     const sourceIndex =
       sourceResponseNumber === undefined ? -1 : tree.findIndex((item) => item.index === sourceResponseNumber);
     return sourceIndex >= 0 ? sourceIndex : tree.findIndex((item) => item.index === availableTargets[0]);
-  }, [tree, sourceResponseNumber, availableTargets]);
+  }, [tree, sourceResponseNumber, availableTargets, initialScrollToEnd]);
   const focusedResponseNumber = tree[focusIndex]?.index ?? null;
   const virtualized = tree.length > MAX_MEASURED_TREE_ROWS;
   // 同じ表示列への安価・戻る操作では、外枠の実測高とマウント済みの行を維持する。
@@ -427,7 +429,12 @@ export function Popup({
     },
     [panelKey],
   );
-  if (availableTargets.length === 0 || tree.length === 0) return null;
+  const empty = availableTargets.length === 0 || tree.length === 0;
+  // 更新で表示対象が消えても、透明な共通モーダルがスレッド操作を遮らないようにする。
+  useEffect(() => {
+    if (embedded && empty) onClose();
+  }, [embedded, empty, onClose]);
+  if (empty) return null;
   const title = titleOverride ?? formatPopupTitle(availableTargets, resolvedTargets.length);
   const maxDialogHeight = Math.max(1, windowHeight - insets.top - insets.bottom - verticalMargin * 2);
   const maxPopupHeight = Math.min(POPUP_MAX_HEIGHT, Math.max(1, windowHeight - POPUP_MARGIN * 2));
@@ -445,13 +452,13 @@ export function Popup({
       tree={tree}
       maxHeight={maxHeight}
       virtualized={virtualized}
-      initialIndex={initialScrollToEnd ? tree.length - 1 : Math.max(0, focusIndex)}
+      initialIndex={Math.max(0, focusIndex)}
       initialWidth={windowWidth - insets.left - insets.right}
       title={title}
       highlightedTargetResponseNumbers={highlightedTargetResponseNumbers}
       sourceResponseNumber={sourceResponseNumber}
       focusedResponseNumber={focusedResponseNumber}
-      initialScrollToEnd={initialScrollToEnd}
+      initialScrollToEnd={initialScrollToEnd && focusIndex === tree.length - 1}
       responseAnchorTargetIndexes={responseAnchorTargetIndexes}
       interactionEnabled={interactionEnabled}
       onBack={onBack}
@@ -462,6 +469,31 @@ export function Popup({
 
   if (Platform.OS !== "web") {
     // 短いツリーは見出しと本文の自然高で配置し、計測待ちでパネルを透明にしない。
+    const content = (
+      <SafeAreaView style={styles.modalSafeArea}>
+        <GestureHandlerRootView style={[styles.modalOverlay, { paddingVertical: verticalMargin }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="レスツリーを閉じる"
+            onPress={onClose}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            accessibilityViewIsModal
+            style={[
+              styles.dialog,
+              !(virtualized && Platform.OS === "android") && styles.dialogShadow,
+              isDark && styles.surfaceDark,
+              virtualized ? { height: maxDialogHeight } : { maxHeight: maxDialogHeight },
+            ]}
+          >
+            {panel}
+          </View>
+          {gestureOverlay}
+        </GestureHandlerRootView>
+      </SafeAreaView>
+    );
+    if (embedded) return content;
     return (
       <Modal
         visible
@@ -469,28 +501,7 @@ export function Popup({
         {...popupModalPresentation(Platform.OS === "android", virtualized)}
         onRequestClose={interactionEnabled ? onBack : onGestureClose}
       >
-        <SafeAreaView style={styles.modalSafeArea}>
-          <GestureHandlerRootView style={[styles.modalOverlay, { paddingVertical: verticalMargin }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="レスツリーを閉じる"
-              onPress={onClose}
-              style={StyleSheet.absoluteFill}
-            />
-            <View
-              accessibilityViewIsModal
-              style={[
-                styles.dialog,
-                !(virtualized && Platform.OS === "android") && styles.dialogShadow,
-                isDark && styles.surfaceDark,
-                virtualized ? { height: maxDialogHeight } : { maxHeight: maxDialogHeight },
-              ]}
-            >
-              {panel}
-            </View>
-            {gestureOverlay}
-          </GestureHandlerRootView>
-        </SafeAreaView>
+        {content}
       </Modal>
     );
   }

@@ -1,8 +1,7 @@
 /** 長い返信ツリーの可視行を描画し、実測した参照元または末尾へ初回だけ合わせる。 */
-import { type ReactElement, useCallback, useLayoutEffect, useRef } from "react";
+import { type ReactElement, useCallback, useRef } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
-import { getInitialItemViewPosition } from "@/functions/thread/virtualizedRenderRange";
 import type { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { popupBodyUsesChunks } from "./popupTreeLayout";
 import { ThreadVirtualizedList, type ThreadVirtualizedListHandle } from "./ThreadVirtualizedList";
@@ -48,23 +47,10 @@ export function VirtualPopupTree({
   };
   // ツリーの参照元は背景色だけが変わるため、実測高と高さ索引を共有できる。
   const prefix = `pt:${layoutKey}:`;
-  const cacheKey = useCallback((item: TreeResponse) => `${prefix}${item.treeIndentLevel ?? 0}:${item.hash}`, [prefix]);
-  /** 初回表示後の履歴移動でも、同じ一覧の実測座標から新しい参照元を求める。 */
-  const align = useCallback(() => {
-    const list = ref.current;
-    if (!list || interrupted.current) return;
-    const layout = list.getLayout(initialIndex);
-    if (!layout) return;
-    const viewPosition = getInitialItemViewPosition(alignment, layout.height, viewportHeight);
-    void list.scrollToIndex({ index: initialIndex, viewPosition, animated: false });
-  }, [alignment, initialIndex, viewportHeight]);
-  const previousFocus = useRef({ initialIndex, alignment });
-  useLayoutEffect(() => {
-    if (previousFocus.current.initialIndex === initialIndex && previousFocus.current.alignment === alignment) return;
-    previousFocus.current = { initialIndex, alignment };
-    interrupted.current = false;
-    align();
-  }, [align, alignment, initialIndex]);
+  const cacheKey = useCallback(
+    (item: TreeResponse) => `${prefix}${item.index}:${item.treeIndentLevel ?? 0}:${item.hash}`,
+    [prefix],
+  );
   return (
     <ThreadVirtualizedList
       ref={ref}
@@ -86,8 +72,8 @@ export function VirtualPopupTree({
       onScrollBeginDrag={cancelAlignment}
       onWebUserScrollStart={cancelAlignment}
       onLoad={() => {
-        // 初回の先頭配置だけは既に上端にある。履歴で先頭へ戻るときは移動が必要。
-        if (initialIndex !== 0 || initialScrollToEnd) align();
+        // 中央寄せは一覧の実測補正に任せ、末尾だけnativeの到達確認を開始する。
+        if (initialScrollToEnd && !interrupted.current) ref.current?.scrollToEnd("initial-restore");
       }}
       renderItem={({ item, index, onContentReady }) => renderRow(item, index, onContentReady)}
     />

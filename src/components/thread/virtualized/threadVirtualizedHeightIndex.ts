@@ -134,9 +134,13 @@ export class HeightIndex<T> {
     // 返信ツリーの初回は共通推定高と実測キャッシュだけで決まる。行ごとの引き継ぎ判定を省く。
     const uniformStart =
       !previous && !getFixedHeightAdjustment && !initialEstimates && typeof getEstimatedHeight === "number";
+    let allConstant = uniformStart;
     for (let index = 0; index < data.length; index += 1) {
       const item = data[index];
-      if (item === undefined) continue;
+      if (item === undefined) {
+        allConstant = false;
+        continue;
+      }
       const cacheKey = supplied?.[index] ?? getCacheKey(item, index);
       if (!generated && supplied && supplied[index] === undefined) generated = supplied.slice();
       if (generated) generated[index] = cacheKey;
@@ -154,7 +158,10 @@ export class HeightIndex<T> {
       if (uniformStart) {
         const measured = measuredHeightCache.get(cacheKey);
         this.heights[index] = measured ?? constantHeight;
-        if (measured !== undefined) this.flags[index] = MEASURED | STABLE;
+        if (measured !== undefined) {
+          this.flags[index] = MEASURED | STABLE;
+          if (measured !== constantHeight) allConstant = false;
+        }
         continue;
       }
       // 末尾追加で位置が変わらないレスは、以前のキーが重複していなければMapを引かずに照合できる。
@@ -227,6 +234,13 @@ export class HeightIndex<T> {
     this.fixedHeightAdjustmentChangedFromPrevious = fixedHeightAdjustmentChangedFromPrevious;
     this.tree = new Float64Array(data.length + 1);
     this.searchBit = data.length ? 2 ** (31 - Math.clz32(data.length)) : 0;
+    // 一律高の初回は各区間の要素数が最下位ビットから分かる。親への加算と再読み込みを省く。
+    if (allConstant) {
+      for (let index = 1; index < this.tree.length; index += 1) {
+        this.tree[index] = (index & -index) * constantHeight;
+      }
+      return;
+    }
     for (let index = 1; index < this.tree.length; index += 1) {
       this.tree[index] = (this.tree[index] ?? 0) + (this.heights[index - 1] ?? 0);
       const parent = index + (index & -index);
