@@ -6,16 +6,15 @@ import type { ResponseBodyToken } from "@/functions/thread/responseBodyTokens";
 export type BodyTokenCache = {
   knownBoardUrls: ReadonlySet<string> | null;
   knownWacchois: ReadonlySet<string> | null;
-  entries: Map<
-    string,
-    {
-      targetLimit: number;
-      asciiArtEnabled: boolean;
-      body: string;
-      chunks: readonly (readonly ResponseBodyToken[])[];
-      tokens: readonly ResponseBodyToken[];
-    }
-  >;
+  entries: Map<string, BodyTokenCacheEntry>;
+};
+
+export type BodyTokenCacheEntry = {
+  targetLimit: number;
+  asciiArtEnabled: boolean;
+  body: string;
+  chunks: readonly (readonly ResponseBodyToken[])[];
+  tokens?: readonly ResponseBodyToken[];
 };
 
 /** AA判定と空白設定を反映した、レス本文の実表示値。 */

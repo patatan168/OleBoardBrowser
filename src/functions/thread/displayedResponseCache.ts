@@ -19,22 +19,29 @@ export function getDisplayedResponseCacheKey(item: DisplayedResponseCacheItem): 
  * @returns 同じ表示形状では既存参照を再利用したレス一覧。
  */
 export function reuseAndPruneDisplayedResponses<T extends DisplayedResponseCacheItem>(
-  items: readonly T[],
+  items: T[],
   cache: Map<string, T>,
   retainedItems: readonly T[] = [],
 ): T[] {
-  const retainedKeys = new Set(retainedItems.map(getDisplayedResponseCacheKey));
-  const displayedItems = items.map((item) => {
+  // 初回のツリーには破棄候補がない。新しい配列も参照の差し替えが必要になるまで作らない。
+  const staleKeys = cache.size ? new Set(cache.keys()) : undefined;
+  if (staleKeys) {
+    for (const item of retainedItems) staleKeys.delete(getDisplayedResponseCacheKey(item));
+  }
+  let displayedItems = items;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
     const key = getDisplayedResponseCacheKey(item);
-    retainedKeys.add(key);
+    staleKeys?.delete(key);
     const cachedItem = cache.get(key);
-    if (cachedItem) return cachedItem;
-    cache.set(key, item);
-    return item;
-  });
-
-  for (const key of cache.keys()) {
-    if (!retainedKeys.has(key)) cache.delete(key);
+    if (!cachedItem) cache.set(key, item);
+    else if (cachedItem !== item) {
+      if (displayedItems === items) displayedItems = items.slice();
+      displayedItems[index] = cachedItem;
+    }
+  }
+  if (staleKeys) {
+    for (const key of staleKeys) cache.delete(key);
   }
   return displayedItems;
 }

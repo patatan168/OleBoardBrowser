@@ -18,10 +18,10 @@ function harness(priority = () => [0, 0]) {
   return {
     scheduler,
     frames,
-    flush() {
+    flush(timestamp = 0) {
       for (const [key, fn] of [...frames]) {
         frames.delete(key);
-        fn();
+        fn(timestamp);
       }
     },
   };
@@ -123,4 +123,25 @@ test("後から届いた可視本文を優先し、同距離で上限をまた�
   assert.deepEqual(calls, [5, 6, 2, 3]);
   h.flush();
   assert.deepEqual(calls, [5, 6, 2, 3, 4, 1, 0]);
+});
+
+test("遅いフレームでは可視本文を優先し、回復時と待機明けに先読み予算を戻す", () => {
+  const h = harness((key) => (key.startsWith("visible") ? [0, 0] : [1, 1]));
+  const calls = [];
+  const enqueue = (key) => h.scheduler.enqueue(key, () => calls.push(key));
+  for (let i = 0; i < 9; i++) enqueue(String(i));
+  h.flush(0);
+  enqueue("visibleA");
+  enqueue("visibleB");
+  h.flush(34);
+  assert.deepEqual(calls, ["0", "1", "2", "3", "visibleA", "visibleB"]);
+  h.flush(68);
+  assert.equal(calls.at(-1), "4");
+  h.flush(84);
+  assert.deepEqual(calls.slice(-4), ["5", "6", "7", "8"]);
+  enqueue("next1");
+  enqueue("next2");
+  h.flush(1200);
+  assert.deepEqual(calls.slice(-2), ["next1", "next2"]);
+  assert.equal(h.frames.size, 0);
 });

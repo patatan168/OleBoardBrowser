@@ -74,7 +74,7 @@ export function useThreadScreenRuntime(props: ThreadScreenProps) {
     initialHighlightRegexMode,
     mediaSettings,
     treeMode: interactionSettings.threadTreeMode,
-    onToggleTreeMode: props.onToggleTreeMode,
+    onToggleThreadDisplay: props.onToggleThreadDisplay,
     interactionSettings,
     uploadSettings,
     ngRules,

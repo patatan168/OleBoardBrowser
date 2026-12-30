@@ -2,8 +2,11 @@
 type Task = { key: string; run: () => void };
 /** 可視・進行方向・後方の順序と、その帯内での画面からの距離。 */
 export type ResponseBodyTaskPriority = readonly [tier: number, distance: number];
+// 60Hzで次の描画までに1.5フレーム以上かかったら、画面外の追加だけを絞る。
+const SLOW_FRAME_MS = 25;
+
 type SchedulerOptions = {
-  requestFrame: (run: () => void) => number;
+  requestFrame: (run: (timestamp: number) => void) => number;
   cancelFrame: (id: number) => void;
   getPriority: (key: string) => ResponseBodyTaskPriority;
   maximumTasks?: number;
@@ -41,9 +44,12 @@ export function createResponseBodyFrameScheduler({
   const tasks = new Set<Task>();
   const limit = Math.max(1, Math.floor(maximumTasks) || 1);
   let frame: number | null = null;
+  let lastFrameTime: number | undefined;
   /** 再登録された処理は次フレームへ送り、可視本文から待ち順に進める。 */
-  function flush() {
+  function flush(timestamp: number) {
     frame = null;
+    const late = lastFrameTime !== undefined && timestamp - lastFrameTime >= SLOW_FRAME_MS;
+    lastFrameTime = timestamp;
     // 同順位の登録順を保ちながら、今回実行できる上位だけを残す。
     const selected: { task: Task; priority: ResponseBodyTaskPriority }[] = [];
     for (const task of tasks) {
@@ -59,8 +65,12 @@ export function createResponseBodyFrameScheduler({
       selected.splice(position, 0, { task, priority });
     }
     try {
-      for (const { task } of selected) {
+      let ran = false;
+      for (const { task, priority } of selected) {
+        // 遅延中も可視本文は通常どおり進める。画面外しか残っていなければ先頭1件を進める。
+        if (late && ran && priority[0] > 0) break;
         if (!tasks.delete(task)) continue;
+        ran = true;
         task.run();
       }
     } finally {
@@ -69,7 +79,8 @@ export function createResponseBodyFrameScheduler({
   }
   /** 残りの処理がある場合だけ、共有フレームを一つ予約する。 */
   function schedule() {
-    if (frame === null && tasks.size > 0) frame = requestFrame(flush);
+    if (!tasks.size) lastFrameTime = undefined;
+    else if (frame === null) frame = requestFrame(flush);
   }
   return {
     /** 本文1ブロック分を登録し、セル破棄時に呼べる取消関数を返す。 */
@@ -82,6 +93,7 @@ export function createResponseBodyFrameScheduler({
         if (tasks.size === 0 && frame !== null) {
           cancelFrame(frame);
           frame = null;
+          lastFrameTime = undefined;
         }
       };
     },
@@ -89,6 +101,7 @@ export function createResponseBodyFrameScheduler({
     dispose() {
       if (frame !== null) cancelFrame(frame);
       frame = null;
+      lastFrameTime = undefined;
       tasks.clear();
     },
   };

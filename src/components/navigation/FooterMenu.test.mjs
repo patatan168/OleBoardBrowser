@@ -1,14 +1,19 @@
 /** 横画面の操作列でも全ボタンをたどれ、既存の押下処理が維持されることを検証する。 */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import * as phraseLayout from "../../functions/common/phraseLayout.ts";
 
+let footerWidth = 410;
 let buttonHeight = 48;
 const platform = { OS: "android" };
 const jsx = (type, props) => ({ type, props });
 const { FooterMenu } = loadTypeScriptModule(new URL("./FooterMenu.tsx", import.meta.url), {
   "react/jsx-runtime": { jsx, jsxs: jsx },
+  react: { useState: () => [footerWidth, () => {}] },
   "react-native": {
+    PixelRatio: { getFontScale: () => 1 },
     Platform: platform,
     View: "View",
     Pressable: "Pressable",
@@ -25,6 +30,7 @@ const { FooterMenu } = loadTypeScriptModule(new URL("./FooterMenu.tsx", import.m
   },
   "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
   "@/functions/settings/themeSettings": {},
+  "@/functions/common/phraseLayout": phraseLayout,
 });
 
 test("左右の操作列はスクロールでき、5つの操作と無効状態を維持する", () => {
@@ -95,19 +101,42 @@ test("左右フッターだけ設定したボタン高へ変え、下部配置�
   }
 });
 
-test("Webの下部操作は幅が足りない場合に2行まで中央揃えで表示し、Androidは1行で縮小する", () => {
+test("AndroidとWebで自動スクロールは語の境界で折り返し、末尾へは分割しない", () => {
   const actions = ["レス更新", "ツリー表示", "末尾へ", "自動スクロール", "書き込む"].map((label) => ({
     key: label,
     label,
     onPress() {},
   }));
   const label = () => FooterMenu({ actions }).props.children[3].props.children.props;
-  assert.equal(label().numberOfLines, 1);
+  assert.equal(label().numberOfLines, 2);
+  assert.equal(label().children, "自動\nスクロール");
+  assert.equal(FooterMenu({ actions }).props.children[2].props.children.props.children, "末尾へ");
   try {
+    footerWidth = 520;
+    assert.equal(label().numberOfLines, 1);
+    footerWidth = 320;
     platform.OS = "web";
     assert.equal(label().numberOfLines, 2);
     assert.equal(flatten(label().style).textAlign, "center");
   } finally {
+    footerWidth = 410;
     platform.OS = "android";
+  }
+});
+
+test("長押しできるボタンだけ文字・アイコンの両方で長押しを案内する", () => {
+  for (const displayMode of ["text", "icon"]) {
+    const actions = [
+      { key: "tree", label: "ツリー表示", icon: "tree", onPress() {}, onLongPress() {} },
+      { key: "simple", label: "シンプル表示", icon: "simple", onPress() {} },
+    ];
+    const [tree, simple] = FooterMenu({ actions, displayMode }).props.children;
+    const hint = tree.props.children.props.children[1].props;
+    assert.equal(hint.children, "長押");
+    const style = flatten(hint.style);
+    assert.equal(style.position, "absolute");
+    assert.ok(style.left <= 4 && style.top <= 4 && style.fontSize < 10);
+    assert.equal(tree.props.onLongPress, actions[0].onLongPress);
+    assert.equal(simple.props.children.props.children, displayMode === "text" ? "シンプル表示" : undefined);
   }
 });

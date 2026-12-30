@@ -15,7 +15,7 @@ const refNames = new Set(`${text} ${readFileSync(saveModule, "utf8")}`.match(/\b
 
 /** 本番の保存処理と終了effectを、移動・ref切断・effect終了の順に動かす。 */
 function fixture(ephemeral = false) {
-  const names = new Set(["handleViewableItemsChanged", "cleanupThreadRuntime"]);
+  const names = new Set(["handleVisibleRangeChanged", "cleanupThreadRuntime"]);
   const declarations = [];
   let registration;
   const visit = (node) => {
@@ -134,7 +134,7 @@ function fixture(ephemeral = false) {
     updateActivityScrollbarMetrics() {},
   };
   const { outputText } = ts.transpileModule(
-    `${declarations.join("\n")}\n${registration};\n({handleViewableItemsChanged});`,
+    `${declarations.join("\n")}\n${registration};\n({handleVisibleRangeChanged});`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   );
   const callbacks = vm.runInNewContext(outputText, context);
@@ -162,13 +162,9 @@ function fixture(ephemeral = false) {
     move(nextOffset) {
       offset = nextOffset;
     },
-    notify() {
+    notify(visibleItems = items) {
       const metrics = list.getScrollbarMetrics();
-      callbacks.handleViewableItemsChanged({
-        viewableItems: items
-          .slice(metrics.firstVisibleIndex, metrics.lastVisibleIndex + 1)
-          .map((item) => ({ item, index: item.index - 1, isViewable: true })),
-      });
+      callbacks.handleVisibleRangeChanged(metrics.firstVisibleIndex, metrics.lastVisibleIndex, visibleItems);
     },
     unmount() {
       for (const cleanup of layoutCleanups) cleanup();
@@ -293,4 +289,13 @@ test("末尾移動を始めると予約中のアイドル保存と候補を両�
   assert.equal(f.refs.pendingReadPositionRef.current, null);
   assert.equal(f.idleCallbacks.size, 0);
   assert.equal(f.saved.length, 0);
+});
+
+test("ツリー順で途中に最大レス番号があっても既読候補と表示位置を混同しない", () => {
+  const f = fixture();
+  f.notify([{ index: 1 }, { index: 7 }, { index: 12 }, { index: 3 }]);
+  assert.equal(f.refs.firstVisibleResponseRef.current, 3);
+  assert.equal(f.refs.lastVisibleResponseRef.current, 12);
+  assert.equal(f.refs.firstVisibleListIndexRef.current, 1);
+  assert.equal(f.refs.lastVisibleListIndexRef.current, 3);
 });

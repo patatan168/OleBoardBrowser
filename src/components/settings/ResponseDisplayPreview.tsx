@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppThemeProvider";
 import { ResponseItem } from "@/components/thread/ResponseItem";
+import { getThreadBodyTopMargin } from "@/components/thread/responseBodyStyle";
 import { getResponseContentWidth } from "@/components/thread/responseCellLayout";
 import { createResponseRenderTheme } from "@/components/thread/responseRenderTheme";
 import { DEFAULT_MEDIA_DISPLAY_SETTINGS } from "@/functions/media/mediaSettings";
@@ -106,15 +107,15 @@ export function ResponseDisplayPreview({ settings }: { settings: InteractionSett
                   undefined,
                   settings.responseBodyFontSize,
                   settings.responseBodyLineHeight,
-                  settings.responseBodyTopMargin,
+                  getThreadBodyTopMargin(settings),
                 )}
                 mediaSettings={DEFAULT_MEDIA_DISPLAY_SETTINGS}
                 mediaLinks={[]}
                 deferMediaPreviews={false}
                 revealedWarningMediaUrls={EMPTY_SET}
                 warningCount={0}
-                referenceCount={0}
-                tapTargets={null}
+                referenceCount={settings.simpleResponseDisplay && item.index === 1 ? 1 : 0}
+                tapTargets={settings.simpleResponseDisplay && item.index === 1 ? 1 : null}
                 isOwnPost={false}
                 isReplyToOwnPost={false}
                 searchQuery=""

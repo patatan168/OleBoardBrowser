@@ -5,7 +5,7 @@ import { BackHandler, Platform } from "react-native";
 import { useGestureFeedback } from "@/components/navigation/GestureFeedbackProvider";
 import type {
   ThreadVirtualizedListContentEndNavigationSnapshot,
-  ThreadVirtualizedViewToken,
+  ThreadVisibleRangeHandler,
 } from "@/components/thread/ThreadVirtualizedList";
 import { fetchBoardDefaultName } from "@/functions/board/fetchBoardDefaultName";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
@@ -494,19 +494,19 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
   );
 
   /** 画面内の先頭・末尾レスを記録し、終了イベントがない操作でも既読位置の保存を予約する。 */
-  const handleViewableItemsChanged = useRef<
-    (info: { viewableItems: ThreadVirtualizedViewToken<TreeResponse>[] }) => void
-  >(({ viewableItems }) => {
+  const handleVisibleRangeChanged = useRef<ThreadVisibleRangeHandler<TreeResponse>>((start, end, items) => {
     let lastVisibleResponse = 0;
     let firstVisibleResponse: number | null = null;
     let firstVisibleListIndex: number | null = null;
     let lastVisibleListIndex = 0;
-    for (const token of viewableItems) {
-      if (!token.isViewable) continue;
-      lastVisibleResponse = Math.max(lastVisibleResponse, token.item.index);
-      firstVisibleResponse = Math.min(firstVisibleResponse ?? token.item.index, token.item.index);
-      firstVisibleListIndex = Math.min(firstVisibleListIndex ?? token.index, token.index);
-      lastVisibleListIndex = Math.max(lastVisibleListIndex, token.index);
+    // ツリーの表示順とレス番号順は異なる。既読位置は番号、表示位置は配列順で扱う。
+    for (let index = start; index <= end; index++) {
+      const item = items[index];
+      if (item === undefined) continue;
+      lastVisibleResponse = Math.max(lastVisibleResponse, item.index);
+      firstVisibleResponse = Math.min(firstVisibleResponse ?? item.index, item.index);
+      firstVisibleListIndex ??= index;
+      lastVisibleListIndex = index;
     }
     lastVisibleResponseRef.current = lastVisibleResponse;
     firstVisibleResponseRef.current = firstVisibleResponse;
@@ -924,7 +924,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     cancelPostedResponseEndIntent,
     cancelPostedResponseEndIntentForSearchOpen,
     scrollToLatestResponse,
-    handleViewableItemsChanged,
+    handleVisibleRangeChanged,
     handleListMomentumBegin,
     finishListScrollActivity,
     handleListScrollEnd,

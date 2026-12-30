@@ -1,9 +1,9 @@
+/** 自動スクロールの移動と末尾での新着確認を制御する。 */
 import { type RefObject, useEffect, useEffectEvent, useState } from "react";
 import { AppState, PixelRatio, Platform } from "react-native";
 import { createAutoScrollMotion } from "@/functions/thread/autoScrollMotion";
 import type { ThreadVirtualizedListHandle } from "./ThreadVirtualizedList.types";
 
-const POLL_INTERVAL_MS = 15_000;
 const END_CHECK_INTERVAL_MS = 250;
 const END_TOLERANCE = 0.75;
 
@@ -12,6 +12,7 @@ type Options = {
   scope: string;
   listRef: RefObject<ThreadVirtualizedListHandle | null>;
   speed: number;
+  refreshIntervalSeconds: number;
   treeMode: boolean;
   available: boolean;
   paused: boolean;
@@ -24,6 +25,7 @@ export function useThreadAutoScroll({
   scope,
   listRef,
   speed,
+  refreshIntervalSeconds,
   treeMode,
   available,
   paused,
@@ -47,6 +49,7 @@ export function useThreadAutoScroll({
   useEffect(() => {
     if (!enabled || paused) return;
 
+    const refreshIntervalMs = refreshIntervalSeconds * 1000;
     let frame: number | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // WebのScrollViewは高DPIでもCSSピクセル単位に丸めるため、端数を送ると速度がずれる。
@@ -112,10 +115,10 @@ export function useThreadAutoScroll({
       if (list && atEnd !== true) {
         atEnd = true;
         setWaiting(true);
-        if (canRefresh) nextRefresh = time + POLL_INTERVAL_MS;
+        if (canRefresh) nextRefresh = time + refreshIntervalMs;
       }
       if (list && nextRefresh !== null && time >= nextRefresh) {
-        nextRefresh = time + POLL_INTERVAL_MS;
+        nextRefresh = time + refreshIntervalMs;
         void refreshAtEnd();
       }
       timer = setTimeout(() => advance(performance.now()), END_CHECK_INTERVAL_MS);
@@ -132,7 +135,7 @@ export function useThreadAutoScroll({
       subscription.remove();
       cancelWork();
     };
-  }, [canRefresh, enabled, listRef, paused]);
+  }, [canRefresh, enabled, listRef, paused, refreshIntervalSeconds]);
 
   return { enabled, waiting: enabled && waiting, setActiveScope };
 }

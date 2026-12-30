@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { OuterThemedSafeAreaView } from "@/components/common/OuterThemedSafeAreaView";
+import { PhraseTitle } from "@/components/common/PhraseTitle";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { withColorOpacity } from "@/functions/settings/themeSettings";
 import type { BbsSource } from "@/functions/source/sourceStorage";
@@ -78,13 +79,13 @@ export function BoardSourceSwitcher({
             >
               表示中の板一覧
             </Text>
-            <Text
+            <PhraseTitle
               maxFontSizeMultiplier={1.2}
-              numberOfLines={1}
+              numberOfLines={2}
               style={[styles.currentLabel, isDark && styles.textDark, customColorsEnabled && { color: palette.text }]}
             >
               {currentLabel}
-            </Text>
+            </PhraseTitle>
           </View>
           <Text
             maxFontSizeMultiplier={1.2}
@@ -176,9 +177,9 @@ function SourceOption({ label, selected, isDark, onPress }: SourceOptionProps) {
         isDark && pressed && styles.pressedDark,
       ]}
     >
-      <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.optionText, isDark && styles.textDark]}>
+      <PhraseTitle maxFontSizeMultiplier={1.2} numberOfLines={2} style={[styles.optionText, isDark && styles.textDark]}>
         {label}
-      </Text>
+      </PhraseTitle>
       <Text accessibilityElementsHidden style={[styles.check, !selected && styles.checkHidden]}>
         ✓
       </Text>

@@ -34,11 +34,14 @@ export function usePostComposerDraft({
     selection?: DraftSelection;
   }>({ text: "" });
   const message = messageDraft.text;
+  // ユーザー操作のカーソルは入力欄に任せ、挿入で移動させるときだけ selection を指定する。
+  const nativeSelection = useRef<DraftSelection | undefined>(undefined);
   /**
    * 本文を変更し、変更前の選択範囲をリセットする。
    * @param next 新しい本文、または最新の本文から次の値を計算する関数。
    */
   const setMessage = useCallback((next: SetStateAction<string>) => {
+    nativeSelection.current = undefined;
     setMessageDraft((current) => ({ text: typeof next === "function" ? next(current.text) : next }));
   }, []);
   const { active: autosave, ready } = usePostBodyAutosave(
@@ -95,9 +98,12 @@ export function usePostComposerDraft({
   const insertTextBlocks = useCallback((blocks: readonly string[]) => {
     const text = blocks.join("\n");
     if (!text) return;
+    const lastSelection = nativeSelection.current;
+    nativeSelection.current = undefined;
     setMessageDraft((current) => {
-      const start = Math.max(0, Math.min(current.selection?.start ?? current.text.length, current.text.length));
-      const end = Math.max(start, Math.min(current.selection?.end ?? start, current.text.length));
+      const selection = lastSelection ?? current.selection;
+      const start = Math.max(0, Math.min(selection?.start ?? current.text.length, current.text.length));
+      const end = Math.max(start, Math.min(selection?.end ?? start, current.text.length));
       const before = current.text.slice(0, start);
       const after = current.text.slice(end);
       const separatorBefore = before && !before.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
@@ -115,7 +121,9 @@ export function usePostComposerDraft({
    * @param selection 最新の選択範囲。位置はUTF-16コード単位。
    */
   const setSelection = useCallback((selection: DraftSelection) => {
-    setMessageDraft((current) => ({ ...current, selection }));
+    nativeSelection.current = selection;
+    // 挿入直後だけ制御を解除する。通常の選択変更ではフォームの状態を変更しない。
+    setMessageDraft((current) => (current.selection ? { text: current.text } : current));
   }, []);
 
   return {

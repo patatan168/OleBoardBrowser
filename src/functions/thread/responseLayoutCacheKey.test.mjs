@@ -5,6 +5,7 @@ import {
   getOrCreateResponseLayoutCacheKey,
   getOrCreateResponseLayoutKeySequence,
   getResponseLayoutMarker,
+  getSimpleResponseLayoutCacheKey,
   withResponseTreeLayout,
 } from "./responseLayoutCacheKey.ts";
 
@@ -193,4 +194,32 @@ test("通常一覧から導出したキーも直接算出と一致し、ツリ�
     variants.map((row) => getOrCreateResponseLayoutCacheKey({ ...base, item: row })),
   );
   assert.equal(getOrCreateResponseLayoutCacheKey(base), normal);
+});
+
+test("シンプル表示はヘッダー索引なしでキーを再利用し、本文の高さと既読線の違いを区別する", () => {
+  const input = { ...sequenceInput([item]), responseIdentityIndex: null, responseReferenceCounts: null };
+  const key = (patch) =>
+    getSimpleResponseLayoutCacheKey({
+      contextKey: input.contextKey,
+      item,
+      ngHidden: false,
+      marker: "normal",
+      ...patch,
+    });
+  const first = getOrCreateResponseLayoutKeySequence(null, input, () => key());
+  assert.equal(
+    getOrCreateResponseLayoutKeySequence(first, { ...input }, () => assert.fail()),
+    first,
+  );
+  const variants = [
+    {},
+    { ngHidden: true },
+    { expanded: true },
+    { asciiArtOverride: false },
+    { asciiArtOverride: true },
+    { marker: "marker-before" },
+    { marker: "marker-after" },
+  ];
+  assert.equal(new Set(variants.map(key)).size, variants.length);
+  assert.match(key({ marker: "marker-after" }), /:marker-after$/u);
 });

@@ -14,7 +14,9 @@ import {
   estimateResponseBodyHeight,
 } from "../../functions/thread/responseHeightEstimate.ts";
 import { getTextarAdvanceRatio } from "../../functions/thread/textarAdvance.ts";
+import { getAsciiArtMeasurementText, getThreadBodyTopMargin } from "./responseBodyStyle.ts";
 import { getResponseTreeIndent } from "./responseCellLayout.ts";
+import { syncBodyTokenContext } from "./threadPresentationLazyCache.ts";
 
 /**
  * 実装のキャッシュ・高さコールバックを、同じ本文と計測条件で実行する。
@@ -72,8 +74,11 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
       responseBodyTopMargin: 4,
       responseHorizontalPadding: 12,
     },
+    whitespaceSettingsKey: "keep",
     targetLimit: 10,
     responseRenderModels: new Map(),
+    syncBodyTokenContext,
+    bodyTokenCacheRef: { current: { entries: new Map() } },
     knownBoardUrlSet: new Set(),
     knownBodyWacchois: new Set(),
     rememberThreadLazyCacheEntry: (entries, key, value) => {
@@ -83,6 +88,8 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
     estimateResponseBodyHeight,
     estimateInitialResponseBodyHeight,
     getAsciiArtLayout: cache.getLayout,
+    getThreadBodyTopMargin,
+    getAsciiArtMeasurementText,
     EMPTY_MEDIA_LINKS: [],
     ngMatchesByIndex: new Map(),
     revealedNgIndexes: new Set(),
@@ -92,6 +99,7 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
   });
   context.estimateResponseHeight = (item) =>
     50 + estimateInitialResponseBodyHeight(item.body, context.viewportWidth, 16, 26, 4);
+  context.bodyTopMargin = loadCallback("./useThreadPresentation.tsx", "bodyTopMargin", context);
   const getModel = loadCallback("./useThreadPresentation.tsx", "getResponseRenderModel", context);
   context.getResponseRenderModel = getModel;
   const getPrepared = loadCallback("./useThreadResponseLayout.ts", "getPreparedItemHeight", context);
@@ -101,7 +109,9 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
   assert.equal(preparations, 0, "高さだけを求める間は描画用の解析を行わない");
   const narrow = getModel(item, 35);
   assert.equal(narrow.estimatedBodyHeight, 0, "AAは全文を1つの本文ブロックとして描画する");
+  const previousFormats = formats;
   assert.equal(getModel(item, 35), narrow);
+  assert.equal(formats, previousFormats, "再表示では本文整形を呼び直さない");
   assert.equal(preparations, 1);
   context.viewportWidth = 300;
   const wideHeight = getPrepared(item);
@@ -123,6 +133,17 @@ test("可視AAの配置準備は本文を解析せず実表示の縮小行高を
   assert.equal(getPrepared(item), largerHeight, "展開するとAA用の高さを使う");
   assert.equal(preparations, 1);
   assert.equal(mediaExtractions, 1, "メディアの抽出も描画モデルを作る時だけ行う");
+  const expanded = getModel(item, 300);
+  context.expandedLongResponses.clear();
+  const folded = getModel(item, 300);
+  assert.equal(folded.longResponseCollapsed, true);
+  assert.notEqual(folded.displayBody, expanded.displayBody);
+  context.interactionSettings.longResponseThreshold = 30;
+  const longer = getModel(item, 300);
+  assert.notEqual(longer.displayBody, folded.displayBody);
+  context.whitespaceSettingsKey = "trim";
+  assert.notEqual(getModel(item, 300), longer);
+  assert.equal(getModel({ ...item, aa: false }, 300).asciiArtEnabled, false);
 });
 
 test("通常表示へ戻っても同じツリーを再利用し、検索の解除や元データ変更を区別する", () => {

@@ -5,7 +5,7 @@ import { Gesture } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useGestureFeedback } from "@/components/navigation/GestureFeedbackProvider";
-import type { InteractionSettings } from "@/functions/settings/interactionSettings";
+import type { InteractionSettings, ThreadDisplayModeKey } from "@/functions/settings/interactionSettings";
 import {
   advanceEdgeNavigationPath,
   createEdgeNavigationPath,
@@ -82,7 +82,7 @@ export function useThreadNavigation(
     searchVisible,
     refreshing,
     setRefreshing,
-    onToggleTreeMode,
+    onToggleThreadDisplay,
     storedReadPosition,
     setRefreshedReadBoundaryResponseNumber,
     initialListPosition,
@@ -149,22 +149,34 @@ export function useThreadNavigation(
     presentation;
   const pullUpRefreshEnabled =
     displayedDat.length > 0 && shouldEnablePullUpRefresh(Platform.OS, offline && !layoutTestRefreshDat);
-  /** 通常表示とアンカー関係をたどるツリー表示を切り替える。 */
-  const toggleTreeMode = useCallback(() => {
-    cancelPostedResponseEndIntent();
-    pendingLatestJumpRef.current = false;
-    interruptInitialEndRestoreAtCurrentPosition();
-    listRef.current?.interruptContentEndRequest("navigation");
-    flushReadPosition();
-    onToggleTreeMode?.();
-  }, [
-    cancelPostedResponseEndIntent,
-    flushReadPosition,
-    interruptInitialEndRestoreAtCurrentPosition,
-    onToggleTreeMode,
-    pendingLatestJumpRef,
-    listRef.current?.interruptContentEndRequest,
-  ]);
+  /** 表示の切り替え前に現在の読書位置を確定する。 */
+  const toggleThreadDisplay = useCallback(
+    (key: ThreadDisplayModeKey) => {
+      cancelPostedResponseEndIntent();
+      pendingLatestJumpRef.current = false;
+      interruptInitialEndRestoreAtCurrentPosition();
+      listRef.current?.interruptContentEndRequest("navigation");
+      flushReadPosition();
+      const enabled = onToggleThreadDisplay?.(key);
+      if (key === "simpleResponseDisplay" && enabled !== undefined) {
+        refreshNoticeIdRef.current += 1;
+        setRefreshNotice({
+          id: refreshNoticeIdRef.current,
+          message: enabled ? "シンプル表示をオンにしました" : "シンプル表示をオフにしました",
+        });
+      }
+    },
+    [
+      cancelPostedResponseEndIntent,
+      flushReadPosition,
+      interruptInitialEndRestoreAtCurrentPosition,
+      onToggleThreadDisplay,
+      pendingLatestJumpRef,
+      refreshNoticeIdRef,
+      setRefreshNotice,
+      listRef.current?.interruptContentEndRequest,
+    ],
+  );
 
   /** 現在の表示順の先頭レスを画面上端へ移動する。 */
   const scrollToFirstResponse = useCallback(() => {
@@ -1002,7 +1014,7 @@ export function useThreadNavigation(
   }, [displayedDat.length, initialContentVisibleUrlRef, parsedDat.length, showInitialRenderOverlay, url]);
 
   return {
-    toggleTreeMode,
+    toggleThreadDisplay,
     handleJumpToFirst,
     handleJumpToLatest,
     edgeNavigationPanResponder,

@@ -46,7 +46,7 @@ function createResponseAnchorSourceIndexes(indexes, targets) {
   const existing = new Set(indexes);
   const sources = new Map();
   for (const index of indexes) indexResponseAnchors(index, targets.get(index) ?? [], existing, sources);
-  return sources;
+  return new Map(Array.from(sources, ([key, value]) => [key, typeof value === "number" ? [value] : value]));
 }
 
 test("訂正文は本文で後に書かれた安価からも返信として逆引きできる", () => {
@@ -145,4 +145,14 @@ test("返信先の再解析は番号直後の区切りと別の安価に限定�
   for (const body of [">>1,2", ">>1　>>2", ">>1\t〜3", ">>>1-3", ">>不明 >>1、3"]) {
     assert.equal(mayHaveMultipleAnchorTargets(body), true, body);
   }
+});
+
+test("返信が1件だけの逆引きは配列を持たず、分岐したら元の順序で並べる", () => {
+  const indexes = new Set([1, 2, 3, 4]);
+  const sources = new Map();
+  indexResponseAnchors(2, [1], indexes, sources);
+  assert.equal(sources.get(1), 2);
+  indexResponseAnchors(3, [1], indexes, sources);
+  indexResponseAnchors(4, [1], indexes, sources);
+  assert.deepEqual(sources.get(1), [2, 3, 4]);
 });

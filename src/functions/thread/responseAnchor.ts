@@ -189,7 +189,7 @@ export function indexResponseAnchors(
   index: number,
   targets: readonly number[],
   existing: Pick<ReadonlySet<number>, "has">,
-  sourcesByTarget?: Map<number, number[]>,
+  sourcesByTarget?: Map<number, number | number[]>,
 ): number | undefined {
   let past: number | undefined;
   let future: number | undefined;
@@ -197,8 +197,10 @@ export function indexResponseAnchors(
     if (target === index || !existing.has(target)) continue;
     if (sourcesByTarget) {
       const sources = sourcesByTarget.get(target);
-      if (sources) sources.push(index);
-      else sourcesByTarget.set(target, [index]);
+      // 返信が1件の間は配列を作らず、枝分かれした時だけ配列へ移す。
+      if (sources === undefined) sourcesByTarget.set(target, index);
+      else if (typeof sources === "number") sourcesByTarget.set(target, [sources, index]);
+      else sources.push(index);
     }
     if (target < index) past = Math.max(past ?? target, target);
     else future = Math.max(future ?? target, target);

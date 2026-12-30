@@ -92,6 +92,21 @@ export function ResponseDisplaySettingsPanel({ settings, onSave }: Props) {
       <ResponseDisplayPreview settings={displaySettings} />
       <ScrollView style={styles.root} contentContainerStyle={settingsPanelStyles.container}>
         <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
+          <View style={settingsPanelStyles.settingRow}>
+            <View style={settingsPanelStyles.settingCopy}>
+              <Text style={[styles.label, isDark && settingsPanelStyles.textDark]}>シンプル表示</Text>
+              <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+                レス番号と本文だけを表示します。フッターの「ツリー表示」「通常表示」の長押しでも切り替えられます。
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel="シンプル表示"
+              value={displaySettings.simpleResponseDisplay}
+              onValueChange={(simpleResponseDisplay) => updateSetting({ simpleResponseDisplay })}
+            />
+          </View>
+        </View>
+        <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
           <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>レス本文の空白</Text>
           <View style={settingsPanelStyles.settingRow}>
             <View style={settingsPanelStyles.settingCopy}>

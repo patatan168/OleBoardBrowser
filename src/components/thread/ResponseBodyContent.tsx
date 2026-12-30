@@ -31,12 +31,14 @@ import { supportsNativeResponseMountedCellCoverage } from "./NativeThreadScrollP
 import { ResponseBody } from "./RenderBody";
 import { ResponseBodyFrameContext } from "./ResponseBodyFrameContext";
 import type { ResponseItemProps } from "./ResponseItem";
-import { createResponseBodyStyle } from "./responseBodyStyle";
+import { createResponseBodyStyle, getAsciiArtMeasurementText, getThreadBodyTopMargin } from "./responseBodyStyle";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 
 type Props = Pick<
   ResponseItemProps,
   | "item"
+  | "referenceCount"
+  | "isOwnPost"
   | "quoted"
   | "renderTheme"
   | "displayBody"
@@ -76,6 +78,7 @@ export function useProgressiveBodyRender(
   active = true,
   renderKey = String(responseNumber),
   minimumInitialCount = 1,
+  hasMedia = true,
 ) {
   const scheduler = useContext(ResponseBodyFrameContext);
   const initialCount = Platform.OS === "android" ? Math.min(chunkCount, Math.max(1, minimumInitialCount)) : chunkCount;
@@ -139,7 +142,13 @@ export function useProgressiveBodyRender(
     const appendChunk = () => {
       nextCount = advanceResponseBodyRenderCount(nextCount, chunkCount);
       traceThreadLayout("body-progress-chunk", { chunkCount, identity, renderedCount: nextCount, responseNumber });
-      setProgress({ chunkCount, identity, mediaReady: false, renderedCount: nextCount });
+      // 画像列がなければ最後の本文と同じ更新で完了し、空の追加フレームを予約しない。
+      const complete = nextCount === chunkCount && !hasMedia;
+      setProgress({ chunkCount, identity, mediaReady: complete, renderedCount: nextCount });
+      if (complete) {
+        traceThreadLayout("body-progress-complete", { chunkCount, identity, responseNumber });
+        return;
+      }
       if (nextCount < chunkCount) {
         schedule(appendChunk);
         return;
@@ -154,7 +163,7 @@ export function useProgressiveBodyRender(
       cancelPending?.();
       traceThreadLayout("body-progress-cleanup", { chunkCount, identity, renderedCount: nextCount, responseNumber });
     };
-  }, [active, chunkCount, identity, initialCount, progressive, responseNumber, renderKey, scheduler]);
+  }, [active, chunkCount, identity, initialCount, progressive, responseNumber, renderKey, scheduler, hasMedia]);
 
   return { mediaReady, renderedCount: Math.min(chunkCount, renderedCount) };
 }
@@ -162,6 +171,8 @@ export function useProgressiveBodyRender(
 /** 親のレイアウト補正を維持し、本文完了後にだけメディアをマウントする。 */
 export const ResponseBodyContent = memo(function ResponseBodyContent({
   item,
+  referenceCount,
+  isOwnPost,
   quoted,
   renderTheme,
   displayBody,
@@ -200,21 +211,39 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     bodyRenderActive,
     bodyRenderKey,
     initialBodyRenderCount,
+    mediaLinks.length > 0,
   );
   const bodyChunksPending = renderedBodyChunkCount < bodyTokenChunks.length;
   useEffect(() => {
     if (bodyMediaReady) onContentReady();
   }, [bodyMediaReady, onContentReady]);
-  const deferredMediaMountHeight = getDeferredMediaMountHeight(
-    getThumbnailWidth(mediaSettings.thumbnailSize),
-    mediaLinks.some((media) => media.type === "image"),
-  );
+  const deferredMediaMountHeight =
+    !bodyMediaReady && mediaLinks.length > 0
+      ? getDeferredMediaMountHeight(
+          getThumbnailWidth(mediaSettings.thumbnailSize),
+          mediaLinks.some((media) => media.type === "image"),
+        )
+      : 0;
+  const bodyTopMargin = getThreadBodyTopMargin(interactionSettings);
   const preparedAsciiArtLayout = useMemo(
     () =>
       asciiArtEnabled && responseBodyWidth > 0
-        ? getAsciiArtLayout(displayBody, responseBodyWidth, interactionSettings.responseBodyFontSize, androidPixelRatio)
+        ? getAsciiArtLayout(
+            getAsciiArtMeasurementText(displayBody, item.index, interactionSettings.simpleResponseDisplay),
+            responseBodyWidth,
+            interactionSettings.responseBodyFontSize,
+            androidPixelRatio,
+          )
         : null,
-    [asciiArtEnabled, displayBody, responseBodyWidth, interactionSettings.responseBodyFontSize, androidPixelRatio],
+    [
+      asciiArtEnabled,
+      displayBody,
+      item.index,
+      interactionSettings.simpleResponseDisplay,
+      responseBodyWidth,
+      interactionSettings.responseBodyFontSize,
+      androidPixelRatio,
+    ],
   );
   const getBodyChunks = useMemo(() => {
     const chunks: ReactElement[] = [];
@@ -224,7 +253,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
       {
         responseBodyFontSize: interactionSettings.responseBodyFontSize,
         responseBodyLineHeight: interactionSettings.responseBodyLineHeight,
-        responseBodyTopMargin: interactionSettings.responseBodyTopMargin,
+        responseBodyTopMargin: bodyTopMargin,
       },
       renderTheme.isDark,
       renderTheme.primaryTextStyle,
@@ -232,7 +261,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     /** 通常文は文字列、非AAは直接Textへ渡し、初回マウントの部品とフックを減らす。 */
     const createChunk = (chunkTokens: (typeof bodyTokenChunks)[number], chunkIndex: number) => {
       const plainText = getPlainResponseBodyText(chunkTokens, searchQuery);
-      const children =
+      const body =
         plainText !== null ? (
           renderSearchHighlightedText({
             text: plainText,
@@ -281,8 +310,30 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
           bodyTokenChunks.length > 1 && styles.responseBodyChunk,
           widthStyle,
         ],
-        children,
       };
+      // 番号も本文と同じテキストに含め、折り返し行に番号分の字下げを作らない。
+      const children =
+        interactionSettings.simpleResponseDisplay && chunkIndex === 0 ? (
+          <>
+            <ConfiguredLongPressText
+              nestedLongPress={false}
+              accessibilityLabel={`${quoted ? "引用元 " : ""}${isOwnPost ? "自分のレス" : "レス"} ${item.index}`}
+              onPress={textProps.onPress}
+              onLongPress={textProps.onLongPress}
+              style={[
+                styles.simpleResponseNumber,
+                referenceCount > 0 && styles.simpleResponseLink,
+                referenceCount > 0 && renderTheme.isDark && styles.linkDark,
+                referenceCount > 0 && renderTheme.linkTextStyle,
+              ]}
+            >
+              {item.index}{" "}
+            </ConfiguredLongPressText>
+            {body}
+          </>
+        ) : (
+          body
+        );
       return asciiArtEnabled === false ? (
         <ConfiguredLongPressText
           key={`body-chunk-${chunkIndex}`}
@@ -290,7 +341,9 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
           {...({ onResponderTerminationRequest: allowLongPressResponderTermination } as unknown as ComponentProps<
             typeof ConfiguredLongPressText
           >)}
-        />
+        >
+          {children}
+        </ConfiguredLongPressText>
       ) : (
         <AsciiArtText
           key={`body-chunk-${chunkIndex}`}
@@ -301,7 +354,9 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
           preferredFontSize={interactionSettings.responseBodyFontSize}
           preparedLayout={preparedAsciiArtLayout}
           onResponderTerminationRequest={allowLongPressResponderTermination}
-        />
+        >
+          {children}
+        </AsciiArtText>
       );
     };
     // 未表示ブロックは要素も生成せず、同じ描画条件の既存要素だけを再利用する。
@@ -325,7 +380,11 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     openTapTargets,
     interactionSettings.responseBodyFontSize,
     interactionSettings.responseBodyLineHeight,
-    interactionSettings.responseBodyTopMargin,
+    bodyTopMargin,
+    interactionSettings.simpleResponseDisplay,
+    isOwnPost,
+    referenceCount,
+    renderTheme.linkTextStyle,
     renderTheme.isDark,
     renderTheme.primaryTextStyle,
     renderTheme.searchHighlightColor,

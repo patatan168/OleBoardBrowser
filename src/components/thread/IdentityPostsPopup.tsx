@@ -1,6 +1,6 @@
 /** レスの本文スタイルを通常一覧と共有し、専用ヘッダーを持つポップアップを表示する。 */
 import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { getPopupVerticalMargin } from "@/components/common/usePopupLayout";
@@ -8,13 +8,20 @@ import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { DARK_THREAD_POPUP_SURFACE_COLOR } from "@/constants/contrastColors";
 import type { typeParseDat } from "@/functions/dat/parseDat";
-import { estimateInitialResponseBodyHeight } from "@/functions/thread/responseHeightEstimate";
 import { getResponseIdentityOccurrence, type ResponseIdentityKind } from "@/functions/thread/responseIdentity";
 import { IdentityPopupList } from "./IdentityPopupList";
 import { IDENTITY_POPUP_INITIAL_RENDER_COUNT, resolveIdentityPopupPosition } from "./identityPopupPosition";
 import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
-import { getPopupBodyWidth, POPUP_ROW_BORDER, POPUP_ROW_PADDING } from "./popupTreeLayout";
+import {
+  estimatePopupRowHeight,
+  getPopupBodyWidth,
+  getPopupInitialRowHeight,
+  POPUP_ROW_BORDER,
+  POPUP_ROW_PADDING,
+  popupLayoutKey,
+  popupModalPresentation,
+} from "./popupTreeLayout";
 import { IDENTITY_POPUP_HEADER_HEIGHT, ThreadPopupHeader } from "./ThreadPopupHeader";
 import { usePopupPanelWidth } from "./usePopupPanelWidth";
 import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
@@ -90,57 +97,43 @@ export function IdentityPostsPopup({
   const mediaVisibility = mediaVisibilityRef.current;
   useEffect(() => mediaVisibility.setItemCount(items.length), [items.length, mediaVisibility]);
   useEffect(() => () => mediaVisibility.dispose(), [mediaVisibility]);
-  const handleViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: readonly { index: number | null | undefined }[] }) => {
-      mediaVisibility.setVisibleIndexes(
-        viewableItems.flatMap((token) => (typeof token.index === "number" ? [token.index] : [])),
-      );
-    },
-    [mediaVisibility],
-  );
-
-  const layoutKey = useMemo(
-    () =>
-      JSON.stringify([
-        estimatedWidth,
-        responseHeaderFontSize,
-        responseHeaderLineHeight,
-        responseBodyStyle,
-        mediaSettings,
-      ]),
-    [estimatedWidth, responseHeaderFontSize, responseHeaderLineHeight, responseBodyStyle, mediaSettings],
-  );
+  const virtualized = items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT;
+  const layoutKey = popupLayoutKey(estimatedWidth, {
+    getResponseDisplay,
+    getResponseAlias: rowProps.getResponseAlias,
+    getResponseDisplayName: rowProps.getResponseDisplayName,
+    responseBodyStyle,
+    responseHeaderFontSize,
+    responseHeaderLineHeight,
+    mediaSettings,
+  });
   const getItemLayoutCacheKey = useCallback(
-    (item: typeParseDat) => {
-      const display = getResponseDisplay(item);
-      return `identity-popup-pixel-width:${layoutKey}:${item.hash}:${display.body.length}:${display.asciiArtEnabled}:${item.index === sourceResponseNumber}`;
-    },
-    [getResponseDisplay, layoutKey, sourceResponseNumber],
+    (item: typeParseDat) => `ip:${layoutKey}:${item.index === sourceResponseNumber ? "s" : ""}:${item.hash}`,
+    [layoutKey, sourceResponseNumber],
   );
   const bodyFontSize = responseBodyStyle.fontSize;
   const bodyLineHeight = responseBodyStyle.lineHeight;
   const bodyTopMargin = Number(responseBodyStyle.marginTop) || 0;
   const estimatedItemHeight = useCallback(
-    (item: typeParseDat) => {
-      const display = getResponseDisplay(item);
-      return (
-        20 +
-        responseHeaderLineHeight * 3 +
-        estimateInitialResponseBodyHeight(
-          display.body,
-          estimatedWidth,
-          bodyFontSize,
-          bodyLineHeight,
-          bodyTopMargin,
-          display.body === item.body ? item.bodyLayoutHint : undefined,
-        )
-      );
-    },
-    [bodyFontSize, bodyLineHeight, bodyTopMargin, getResponseDisplay, estimatedWidth, responseHeaderLineHeight],
+    (item: typeParseDat) =>
+      estimatePopupRowHeight(
+        item,
+        estimatedWidth,
+        responseHeaderLineHeight,
+        bodyFontSize,
+        bodyLineHeight,
+        bodyTopMargin,
+      ),
+    [bodyFontSize, bodyLineHeight, bodyTopMargin, estimatedWidth, responseHeaderLineHeight],
   );
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={interactionEnabled ? onBack : onGestureClose}>
+    <Modal
+      visible
+      transparent
+      {...popupModalPresentation(Platform.OS === "android", virtualized)}
+      onRequestClose={interactionEnabled ? onBack : onGestureClose}
+    >
       <SafeAreaView style={styles.safeArea}>
         <GestureHandlerRootView style={[styles.overlay, { paddingVertical: verticalMargin }]}>
           <Pressable
@@ -154,9 +147,10 @@ export function IdentityPostsPopup({
             onLayout={onPanelLayout}
             style={[
               styles.dialog,
+              !(virtualized && Platform.OS === "android") && styles.dialogShadow,
               isDark && styles.dialogDark,
               { maxHeight: maxDialogHeight },
-              items.length > IDENTITY_POPUP_INITIAL_RENDER_COUNT && { height: maxDialogHeight },
+              virtualized && { height: maxDialogHeight },
             ]}
           >
             <ThreadPopupHeader
@@ -171,9 +165,14 @@ export function IdentityPostsPopup({
               items={items}
               initialIndex={initialIndex}
               viewportHeight={Math.max(1, maxDialogHeight - IDENTITY_POPUP_HEADER_HEIGHT)}
+              initialRowHeight={
+                Platform.OS === "android"
+                  ? getPopupInitialRowHeight(responseHeaderLineHeight, bodyLineHeight)
+                  : undefined
+              }
               estimatedItemHeight={estimatedItemHeight}
               getItemLayoutCacheKey={getItemLayoutCacheKey}
-              onViewableItemsChanged={handleViewableItemsChanged}
+              mediaVisibility={mediaVisibility}
               scrollEnabled={interactionEnabled}
               renderItem={({ item, index, onItemLayout }) => (
                 <PopupResponseRow
@@ -208,12 +207,12 @@ export function IdentityPostsPopup({
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.48)" },
   overlay: { flex: 1, justifyContent: "center", paddingVertical: NATIVE_POPUP_VERTICAL_MARGIN },
+  dialogShadow: { elevation: 12 },
   dialog: {
     width: "100%",
     alignSelf: "center",
     overflow: "hidden",
     backgroundColor: "#fff",
-    elevation: 12,
   },
   dialogDark: { backgroundColor: DARK_THREAD_POPUP_SURFACE_COLOR },
 });

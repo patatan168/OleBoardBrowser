@@ -18,8 +18,8 @@ type ResponseLayoutKeySequenceInput = Readonly<{
   revealedNgIndexes: ReadonlySet<number>;
   readMarkerResponseNumber: number | null;
   readMarkerAfterResponseNumber: number | null;
-  responseIdentityIndex: ResponseIdentityIndex;
-  responseReferenceCounts: ReadonlyMap<number, number>;
+  responseIdentityIndex: ResponseIdentityIndex | null;
+  responseReferenceCounts: ReadonlyMap<number, number> | null;
 }>;
 
 export type ResponseLayoutKeySequence = Readonly<{
@@ -55,9 +55,9 @@ export function getOrCreateResponseLayoutKeySequence(
     before.readMarkerAfterResponseNumber === input.readMarkerAfterResponseNumber;
   const beforeIdentities = before.responseIdentityIndex;
   const nextIdentities = input.responseIdentityIndex;
-  const sameIds = beforeIdentities.idOccurrences === nextIdentities.idOccurrences;
-  const sameSecondaryIds = beforeIdentities.secondaryIdOccurrences === nextIdentities.secondaryIdOccurrences;
-  const sameWacchois = beforeIdentities.wacchoiOccurrences === nextIdentities.wacchoiOccurrences;
+  const sameIds = beforeIdentities?.idOccurrences === nextIdentities?.idOccurrences;
+  const sameSecondaryIds = beforeIdentities?.secondaryIdOccurrences === nextIdentities?.secondaryIdOccurrences;
+  const sameWacchois = beforeIdentities?.wacchoiOccurrences === nextIdentities?.wacchoiOccurrences;
   const sameReferences = before.responseReferenceCounts === input.responseReferenceCounts;
   if (before.items === input.items && sameMarker && sameIds && sameSecondaryIds && sameWacchois && sameReferences) {
     return previous;
@@ -69,12 +69,12 @@ export function getOrCreateResponseLayoutKeySequence(
       (sameMarker ||
         getResponseLayoutMarker(index, before.readMarkerResponseNumber, before.readMarkerAfterResponseNumber) ===
           getResponseLayoutMarker(index, input.readMarkerResponseNumber, input.readMarkerAfterResponseNumber)) &&
-      (sameIds || beforeIdentities.idOccurrences.get(index) === nextIdentities.idOccurrences.get(index)) &&
+      (sameIds || beforeIdentities?.idOccurrences.get(index) === nextIdentities?.idOccurrences.get(index)) &&
       (sameSecondaryIds ||
-        beforeIdentities.secondaryIdOccurrences.get(index) === nextIdentities.secondaryIdOccurrences.get(index)) &&
+        beforeIdentities?.secondaryIdOccurrences.get(index) === nextIdentities?.secondaryIdOccurrences.get(index)) &&
       (sameWacchois ||
-        beforeIdentities.wacchoiOccurrences.get(index) === nextIdentities.wacchoiOccurrences.get(index)) &&
-      (sameReferences || before.responseReferenceCounts.get(index) === input.responseReferenceCounts.get(index))
+        beforeIdentities?.wacchoiOccurrences.get(index) === nextIdentities?.wacchoiOccurrences.get(index)) &&
+      (sameReferences || before.responseReferenceCounts?.get(index) === input.responseReferenceCounts?.get(index))
     ) {
       return previous.keys[position];
     }
@@ -178,6 +178,19 @@ export function withResponseTreeLayout(base: string, item: TreeResponse): string
  */
 export function getOrCreateResponseLayoutCacheKey(input: ResponseLayoutCacheKeyInput): string {
   return withResponseTreeLayout(getBaseLayoutCacheKey(input), input.item);
+}
+
+/** ヘッダーを持たない行は表示列のキーだけで足りる。IDや返信数別のキャッシュを保持しない。 */
+export function getSimpleResponseLayoutCacheKey(
+  input: Omit<
+    ResponseLayoutCacheKeyInput,
+    "referenceCount" | "idOccurrence" | "secondaryIdOccurrence" | "wacchoiOccurrence"
+  >,
+): string {
+  const { item, contextKey, ngHidden, expanded, asciiArtOverride, marker } = input;
+  const flags =
+    (ngHidden ? 1 : 0) | (expanded ? 2 : 0) | (asciiArtOverride === undefined ? 0 : asciiArtOverride ? 4 : 8);
+  return withResponseTreeLayout(`s:${contextKey}:${item.hash}:${item.index}:${flags}:${marker}`, item);
 }
 
 /** 既存の通常表示スナップショットと照合できるよう、字下げと親番号の欄は0のままにする。 */

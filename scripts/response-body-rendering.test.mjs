@@ -4,7 +4,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { createResponseBodyStyle } from "../src/components/thread/responseBodyStyle.ts";
+import {
+  createResponseBodyStyle,
+  getAsciiArtMeasurementText,
+  getThreadBodyTopMargin,
+} from "../src/components/thread/responseBodyStyle.ts";
 import { createResponseBodyFrameScheduler } from "../src/functions/thread/responseBodyFrameScheduler.ts";
 import { getResponseBodyLayoutWidth } from "../src/functions/thread/responseBodyLayoutWidth.ts";
 import { getPlainResponseBodyText } from "../src/functions/thread/responseBodyPlainText.ts";
@@ -101,7 +105,7 @@ function createRenderer(platform = "android", scheduler = null) {
     "./NativeThreadScrollPlaceholder": { supportsNativeResponseMountedCellCoverage: platform === "android" },
     "./RenderBody": { ResponseBody: "ResponseBody" },
     "./ResponseBodyFrameContext": { ResponseBodyFrameContext: {} },
-    "./responseBodyStyle": { createResponseBodyStyle },
+    "./responseBodyStyle": { createResponseBodyStyle, getThreadBodyTopMargin, getAsciiArtMeasurementText },
     "./ThreadScreen.styles": { threadScreenStyles: {} },
   };
   const exports = {};
@@ -650,4 +654,39 @@ test("分割AAの寸法は本文・幅・設定文字サイズの変更時だけ
   assert.equal(body.props.children[0].props.preferredFontSize, 24);
   renderer.render({ ...props, asciiArtEnabled: false });
   assert.equal(renderer.asciiArtLayoutsCalculated, 4, "通常文では計算しない");
+});
+
+test("シンプル表示は先頭に番号だけを置き、返信色とタップ・長押しを維持する", () => {
+  for (const referenceCount of [0, 2]) {
+    const props = createProps(1);
+    const linkTextStyle = { color: "#123abc" };
+    const body = createRenderer().render({
+      ...props,
+      referenceCount,
+      bodyTokenChunks: [[{ type: "text", text: "本文\n次の行" }]],
+      interactionSettings: { ...props.interactionSettings, simpleResponseDisplay: true },
+      renderTheme: { ...props.renderTheme, linkTextStyle },
+    }).body;
+    const [number, text] = body.props.children.props.children;
+    assert.equal(number.props.children.join(""), "12 ");
+    assert.equal(text, "本文\n次の行");
+    assert.equal(number.props.style.includes(linkTextStyle), referenceCount > 0);
+    assert.equal(number.props.onPress, body.props.onPress);
+    assert.equal(number.props.onLongPress, body.props.onLongPress);
+  }
+});
+
+test("画像のない長文は最終ブロックの描画で完了し、次のフレームを消費しない", () => {
+  const renderer = createRenderer();
+  let ready = 0;
+  const props = { ...createProps(3), mediaLinks: [], media: null, onContentReady: () => ready++ };
+  renderer.render(props);
+  for (let n = 2; n <= 3; n++) {
+    assert.equal(renderer.frames.size, 1);
+    renderer.frame();
+    const { body } = renderer.render(props);
+    assert.equal(body.props.children.length, n);
+    assert.equal(ready, n === 3 ? 1 : 0);
+  }
+  assert.equal(renderer.frames.size, 0);
 });

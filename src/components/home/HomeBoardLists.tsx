@@ -11,7 +11,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { renderSearchHighlightedText } from "@/components/common/SearchHighlightedText";
+import { PhraseTitle } from "@/components/common/PhraseTitle";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import {
   type BoardListNavigation,
@@ -527,7 +527,8 @@ function BoardRow({
   const content = useMemo(
     () => (
       <>
-        <Text
+        <PhraseTitle
+          search={{ query: searchQuery, backgroundColor: rowTheme.searchHighlightColor, orMode: searchOrMode }}
           style={[
             styles.rowLabel,
             styles.boardRowLabel,
@@ -537,13 +538,8 @@ function BoardRow({
             rowTheme.isDark && visited && styles.visitedRowLabelDark,
           ]}
         >
-          {renderSearchHighlightedText({
-            text: board.name,
-            query: searchQuery,
-            backgroundColor: rowTheme.searchHighlightColor,
-            orMode: searchOrMode,
-          })}
-        </Text>
+          {board.name}
+        </PhraseTitle>
         <Text accessibilityElementsHidden style={[styles.favoriteIcon, favorite && styles.favoriteIconActive]}>
           {favorite ? "★" : "☆"}
         </Text>
@@ -622,7 +618,9 @@ function Row({
     () => (
       <>
         <View style={styles.rowContent}>
-          <Text
+          <PhraseTitle
+            isThreadTitle
+            search={{ query: searchQuery, backgroundColor: rowTheme.searchHighlightColor, orMode: searchOrMode }}
             style={[
               styles.rowLabel,
               rowTheme.isDark && styles.primaryTextDark,
@@ -631,13 +629,8 @@ function Row({
               rowTheme.isDark && visited && styles.visitedRowLabelDark,
             ]}
           >
-            {renderSearchHighlightedText({
-              text: label,
-              query: searchQuery,
-              backgroundColor: rowTheme.searchHighlightColor,
-              orMode: searchOrMode,
-            })}
-          </Text>
+            {label}
+          </PhraseTitle>
           {metric || detail || badge || backgroundDatTarget ? (
             <View style={styles.rowMeta}>
               {metric && (

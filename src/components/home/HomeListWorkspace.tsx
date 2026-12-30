@@ -46,12 +46,10 @@ type Props = {
 /** メニュー開閉の再描画をヘッダー内に限定する。 */
 function ListHeader({
   header,
-  fitShortTitleWrap,
   items,
   navigation,
 }: {
   header: Props["header"];
-  fitShortTitleWrap: boolean;
   items?: readonly BoardListItem[];
   navigation: RefObject<BoardListNavigation | null>;
 }) {
@@ -67,11 +65,7 @@ function ListHeader({
   };
   return (
     <>
-      <AppHeader
-        {...header}
-        fitShortTitleWrap={fitShortTitleWrap}
-        onOpenCategories={canJump ? openCategories : undefined}
-      />
+      <AppHeader {...header} onOpenCategories={canJump ? openCategories : undefined} />
       {firstIndex !== null && categories.length > 1 ? (
         <BoardCategoryMenu
           categories={categories}
@@ -124,7 +118,6 @@ export function HomeListWorkspace({
       <OuterThemedSafeAreaView allowBackgroundImage style={[styles.container, isDark && styles.containerDark]}>
         <ListHeader
           header={header}
-          fitShortTitleWrap={!isHistoryListView && !boardLists.board}
           items={canJump ? boardLists.filteredBoardItems : undefined}
           navigation={categoryNavigationRef}
         />

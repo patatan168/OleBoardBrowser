@@ -4,7 +4,11 @@ import type { TutorialEvent, TutorialStep } from "@/components/tutorial/tutorial
 import type { DatUpdate } from "@/functions/dat/fetchDat";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import type { NgRule, NgRuleSeed } from "@/functions/ng/ngRules";
-import type { InteractionSettings } from "@/functions/settings/interactionSettings";
+import type {
+  AutoScrollSettings,
+  InteractionSettings,
+  ThreadDisplayModeKey,
+} from "@/functions/settings/interactionSettings";
 import type { InitialThreadDatRequest } from "@/functions/thread/initialThreadDatRequest";
 import type { BoardResponseAlias, ResponseAliasSeed } from "@/functions/thread/responseAliasStorage";
 import type { ResponsePostTest } from "@/functions/thread/responsePostTest";
@@ -42,8 +46,8 @@ export type ThreadScreenProps = {
   initialHighlightRegexMode?: boolean;
   mediaSettings: MediaDisplaySettings;
   interactionSettings: InteractionSettings;
-  onToggleTreeMode?: () => void;
-  onSaveAutoScrollSpeed?: (speed: number) => void;
+  onToggleThreadDisplay?: (key: ThreadDisplayModeKey) => boolean;
+  onSaveAutoScrollSettings?: (changes: Partial<AutoScrollSettings>) => void;
   uploadSettings: UploadSettings;
   ngRules: readonly NgRule[];
   responseAliases: readonly BoardResponseAlias[];

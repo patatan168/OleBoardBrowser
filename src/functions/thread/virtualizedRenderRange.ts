@@ -1,6 +1,11 @@
 /** 可変高の一覧で、表示窓と先読み範囲を計算する。 */
 import { canKeepVirtualizedWindow } from "../common/virtualizedWindow.ts";
 
+/** 末尾は下端、通常の対象は中央、画面に収まらない対象は冒頭を見せる。 */
+export function getInitialItemViewPosition(alignment: "center" | "end", itemHeight: number, viewportHeight: number) {
+  return alignment === "end" ? 1 : itemHeight > viewportHeight ? 0 : 0.5;
+}
+
 export type VirtualizedRenderRange = { start: number; end: number };
 
 /** 端点ジャンプ到達後に通常の先読み距離へ戻すまでの最終段階。 */
@@ -198,31 +203,45 @@ type CalculateVirtualizedRenderRangeParams = {
  * @param params 項目数、論理位置、表示高、前後描画距離とoffset検索関数。
  * @returns 表示範囲と、前後バッファを含めた描画範囲。
  */
-export function calculateVirtualizedRenderRange({
-  beforeItemLimit,
-  drawDistance,
-  drawDistanceAfter = drawDistance,
-  drawDistanceBefore = drawDistance,
-  indexAtOffset,
+export function calculateVirtualizedRenderRange(params: CalculateVirtualizedRenderRangeParams) {
+  const visible = getVisibleRange(params);
+  return { visible, rendered: calculateVirtualizedDrawRange(params, visible) };
+}
+
+/** 下端の次の行を含めず、実際に画面内に入った範囲を返す。 */
+function getVisibleRange({
   itemCount,
-  logicalOffset,
-  maxRenderedItems,
   viewportHeight,
-}: CalculateVirtualizedRenderRangeParams): {
-  rendered: VirtualizedRenderRange;
-  visible: VirtualizedRenderRange;
-} {
-  if (itemCount <= 0 || viewportHeight <= 0) {
-    return { rendered: EMPTY_VIRTUALIZED_RENDER_RANGE, visible: EMPTY_VIRTUALIZED_RENDER_RANGE };
-  }
+  logicalOffset,
+  indexAtOffset,
+}: CalculateVirtualizedRenderRangeParams) {
+  if (itemCount <= 0 || viewportHeight <= 0) return EMPTY_VIRTUALIZED_RENDER_RANGE;
   const offset = Math.max(0, logicalOffset);
-  const visible = {
-    start: indexAtOffset(offset),
-    end: indexAtOffset(offset + viewportHeight - 1),
-  };
+  return { start: indexAtOffset(offset), end: indexAtOffset(offset + viewportHeight - 1) };
+}
+
+/** 配置だけを求める場合、件数上限に達するまで可視範囲の座標検索を省く。 */
+export function calculateVirtualizedDrawRange(
+  params: CalculateVirtualizedRenderRangeParams,
+  visibleRange?: VirtualizedRenderRange,
+) {
+  const {
+    beforeItemLimit,
+    drawDistance,
+    drawDistanceAfter = drawDistance,
+    drawDistanceBefore = drawDistance,
+    indexAtOffset,
+    itemCount,
+    logicalOffset,
+    maxRenderedItems,
+    viewportHeight,
+  } = params;
+  if (itemCount <= 0 || viewportHeight <= 0) return EMPTY_VIRTUALIZED_RENDER_RANGE;
+  const offset = Math.max(0, logicalOffset);
   let start = indexAtOffset(Math.max(0, offset - Math.max(0, drawDistanceBefore)));
   let end = indexAtOffset(offset + viewportHeight + Math.max(0, drawDistanceAfter));
   if (end - start + 1 > maxRenderedItems) {
+    const visible = visibleRange ?? getVisibleRange(params);
     const beforeCount = Math.min(beforeItemLimit, visible.start - start);
     start = Math.max(0, visible.start - beforeCount);
     end = Math.min(itemCount - 1, start + maxRenderedItems - 1);
@@ -231,7 +250,7 @@ export function calculateVirtualizedRenderRange({
       start = Math.max(0, end - maxRenderedItems + 1);
     }
   }
-  return { rendered: { start, end }, visible };
+  return { start, end };
 }
 
 type VirtualizedScrollMotion = Readonly<{ offset: number; time: number; velocity: number }>;

@@ -1,10 +1,11 @@
 /** 下部または横画面の左右へ、読みやすい文字と十分な押下領域で操作を配置する。 */
-import type { CSSProperties } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { ActivityIndicator, PixelRatio, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Circle, Line, Path, Polyline, Rect } from "react-native-svg";
 import { DecorativeSvg } from "@/components/common/DecorativeSvg";
 import { useAppTheme, useAppThemeSettings } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
+import { layoutPhraseLabel } from "@/functions/common/phraseLayout";
 import { withColorOpacity } from "@/functions/settings/themeSettings";
 
 type Props = {
@@ -61,6 +62,7 @@ export type FooterMenuIconName =
   | "send"
   | "stop"
   | "tree"
+  | "simple"
   | "video";
 
 /** フッター操作をテーマ色へ追従する線画SVGで表示する。 */
@@ -96,6 +98,12 @@ function FooterMenuIcon({ color, name }: { color: string; name: FooterMenuIconNa
         <DecorativeSvg height={24} viewBox="0 0 24 24" width={24}>
           <Circle {...common} cx={10.5} cy={10.5} r={6.25} />
           <Line {...common} x1={15.1} x2={20.25} y1={15.1} y2={20.25} />
+        </DecorativeSvg>
+      );
+    case "simple":
+      return (
+        <DecorativeSvg height={24} viewBox="0 0 24 24" width={24}>
+          <Path {...common} d="M3 6h18M3 12h13M3 18h18" />
         </DecorativeSvg>
       );
     case "tree":
@@ -229,8 +237,16 @@ export function FooterMenu({
   const resolvedActions = actions ?? legacyActions.filter((action): action is FooterMenuAction => action !== null);
   const compact = !vertical && resolvedActions.length >= 4;
   const extraCompact = !vertical && resolvedActions.length >= 5;
-  // WebではadjustsFontSizeToFitによる縮小が効かないため、狭いボタンは折り返す。
-  const wrapLabel = compact && Platform.OS === "web";
+  const [footerWidth, setFooterWidth] = useState(0);
+  const weight = resolvedActions.reduce((sum, action) => sum + (action.weight ?? 1), 0);
+  const available =
+    footerWidth -
+    styles.footer.paddingHorizontal * 2 -
+    (resolvedActions.length - 1) * (compact ? styles.compactFooter.gap : styles.footer.gap);
+  const fontScale = Math.min(PixelRatio.getFontScale(), 1.2);
+  const fontSize = (
+    extraCompact ? styles.extraCompactButtonText : compact ? styles.compactButtonText : styles.buttonText
+  ).fontSize;
 
   if (resolvedActions.length === 0) return null;
 
@@ -254,6 +270,35 @@ export function FooterMenu({
               : isDark
                 ? "#e2e8f0"
                 : "#334155";
+    const labelWidth = (available * (action.weight ?? 1)) / weight - (action.primary ? 0 : 2);
+    const label =
+      vertical || (displayMode === "icon" && action.icon)
+        ? undefined
+        : layoutPhraseLabel(action.label, labelWidth / fontScale, fontSize, "button");
+    const content = action.loading ? (
+      <ActivityIndicator color={actionColor} size="small" />
+    ) : displayMode === "icon" && action.icon ? (
+      <FooterMenuIcon color={actionColor} name={action.icon} />
+    ) : (
+      <Text
+        adjustsFontSizeToFit={!vertical}
+        maxFontSizeMultiplier={1.2}
+        minimumFontScale={vertical ? 1 : 0.6}
+        numberOfLines={label?.text.includes("\n") ? 2 : 1}
+        style={[
+          styles.buttonText,
+          label && { fontSize: label.fontSize },
+          !action.primary && styles.secondaryButtonText,
+          !action.primary && isDark && styles.secondaryButtonTextDark,
+          !action.primary && customColorsEnabled && { color: palette.text },
+          action.tone && { color: actionColor },
+          !action.primary && action.active && styles.secondaryButtonTextActive,
+          !action.primary && isDark && action.active && styles.secondaryButtonTextActiveDark,
+        ]}
+      >
+        {label?.text ?? action.label}
+      </Text>
+    );
     return (
       <Pressable
         accessibilityRole="button"
@@ -283,31 +328,20 @@ export function FooterMenu({
           !action.primary && isDark && pressed && !action.disabled && styles.secondaryPressedDark,
         ]}
       >
-        {action.loading ? (
-          <ActivityIndicator color={actionColor} size="small" />
-        ) : displayMode === "icon" && action.icon ? (
-          <FooterMenuIcon color={actionColor} name={action.icon} />
+        {action.onLongPress ? (
+          <>
+            {content}
+            <Text
+              accessible={false}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.1}
+              style={[styles.holdHint, isDark && styles.holdHintDark]}
+            >
+              長押
+            </Text>
+          </>
         ) : (
-          <Text
-            adjustsFontSizeToFit={!vertical}
-            maxFontSizeMultiplier={1.2}
-            minimumFontScale={vertical ? 1 : 0.6}
-            numberOfLines={wrapLabel ? 2 : 1}
-            style={[
-              styles.buttonText,
-              wrapLabel && webWrappedLabel,
-              compact && styles.compactButtonText,
-              extraCompact && styles.extraCompactButtonText,
-              !action.primary && styles.secondaryButtonText,
-              !action.primary && isDark && styles.secondaryButtonTextDark,
-              !action.primary && customColorsEnabled && { color: palette.text },
-              action.tone && { color: actionColor },
-              !action.primary && action.active && styles.secondaryButtonTextActive,
-              !action.primary && isDark && action.active && styles.secondaryButtonTextActiveDark,
-            ]}
-          >
-            {action.label}
-          </Text>
+          content
         )}
       </Pressable>
     );
@@ -315,6 +349,7 @@ export function FooterMenu({
 
   return (
     <View
+      onLayout={vertical ? undefined : (event) => setFooterWidth(event.nativeEvent.layout.width)}
       renderToHardwareTextureAndroid={cacheAndroidDrawing && !vertical && !backgroundImageVisible}
       style={[
         styles.footer,
@@ -338,8 +373,6 @@ export function FooterMenu({
     </View>
   );
 }
-
-const webWrappedLabel = { textAlign: "center", maxWidth: "100%", textWrap: "balance" } as const satisfies CSSProperties;
 
 const styles = StyleSheet.create({
   footer: {
@@ -369,6 +402,20 @@ const styles = StyleSheet.create({
   footerDark: { backgroundColor: "#151a23", borderTopColor: "#303846" },
   compactFooter: { gap: 6 },
   denseFooter: { paddingTop: 4, paddingBottom: 4 },
+  holdHint: {
+    position: "absolute",
+    left: 1,
+    top: -4,
+    fontSize: 9,
+    lineHeight: 11,
+    includeFontPadding: false,
+    fontWeight: "700",
+    paddingHorizontal: 2,
+    borderRadius: 4,
+    color: "#1e40af",
+    backgroundColor: "#dbeafe",
+  },
+  holdHintDark: { color: "#dbeafe", backgroundColor: "#1e3a8a" },
   button: {
     flex: 1,
     minWidth: 0,
@@ -394,7 +441,7 @@ const styles = StyleSheet.create({
   secondaryPressed: { backgroundColor: "#e2e8f0" },
   secondaryPressedDark: { backgroundColor: "#475569" },
   disabledButton: { opacity: 0.5 },
-  buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" },
+  buttonText: { textAlign: "center", maxWidth: "100%", color: "#fff", fontSize: 16, fontWeight: "700" },
   compactButtonText: { fontSize: 13 },
   extraCompactButtonText: { fontSize: 11 },
   secondaryButtonText: { color: "#334155" },

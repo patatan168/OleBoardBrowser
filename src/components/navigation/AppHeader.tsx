@@ -5,15 +5,14 @@ import { Circle, Line, Path } from "react-native-svg";
 import { DecorativeSvg } from "@/components/common/DecorativeSvg";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { useAppTheme, useAppThemeSettings } from "@/components/theme/AppThemeProvider";
+import { formatPhraseTitle, hasShortTail, titlePrefixEnd } from "@/functions/common/phraseLayout";
 import { withColorOpacity } from "@/functions/settings/themeSettings";
 
 type Props = {
   title: string;
   renderTitleContent?: (width: number) => React.ReactNode;
-  /** スレッドタイトルの下端に余裕を持たせるため、文字だけをわずかに小さくする。 */
-  reduceTitleFontSize?: boolean;
-  /** 板一覧で末尾の1〜2文字だけが2行目に残るときは1行に収める。 */
-  fitShortTitleWrap?: boolean;
+  /** スレッド名は端末標準の折り返しを使い、長い場合は最小11まで縮める。 */
+  isThreadTitle?: boolean;
   /** 本文の再描画から独立したAndroidのレイヤーにヘッダーを保持する。 */
   cacheAndroidDrawing?: boolean;
   onOpenMenu: () => void;
@@ -41,6 +40,7 @@ const TITLE_SIZES = {
   base: { fontSize: 18, lineHeight: 19 },
   compact: { fontSize: 14.4, lineHeight: 15.5 },
   small: { fontSize: 13.6, lineHeight: 14.8 },
+  minimum: { fontSize: 11, lineHeight: 14.8 },
 } as const;
 const TITLE_REVEAL_DURATION_MS = 60;
 const ACTIONS_BUTTON_HIT_SLOP = { left: 6, right: 6 } as const;
@@ -49,7 +49,8 @@ type TitleSize = keyof typeof TITLE_SIZES;
 type TitleSizeMeasurement = { lineCount: number; fittingLineCount: number; shortTail: boolean };
 type TitleMeasurement = { title: string } & Partial<Record<TitleSize, TitleSizeMeasurement>>;
 const TITLE_MEASUREMENT_SIZES = ["base", "compact"] as const;
-const ANDROID_TITLE_MEASUREMENT_SIZES = [...TITLE_MEASUREMENT_SIZES, "small"] as const;
+const SMALL_TITLE_MEASUREMENT_SIZES = [...TITLE_MEASUREMENT_SIZES, "small"] as const;
+const THREAD_TITLE_MEASUREMENT_SIZES = [...SMALL_TITLE_MEASUREMENT_SIZES, "minimum"] as const;
 
 /** Webは行の文字列を通知しないため、末尾2文字を除いた範囲が1行目に収まるか測る。 */
 function hasShortWebTitleTail(event: object) {
@@ -58,10 +59,10 @@ function hasShortWebTitleTail(event: object) {
   if (!(target instanceof HTMLElement)) return false;
   const node = target.firstChild;
   if (!node?.nodeValue) return false;
-  const prefix = Array.from(node.nodeValue.trimEnd()).slice(0, -2).join("");
+  const prefixEnd = titlePrefixEnd(node.nodeValue);
   const range = document.createRange();
   range.setStart(node, 0);
-  range.setEnd(node, prefix.length);
+  range.setEnd(node, prefixEnd);
   return range.getBoundingClientRect().height < TITLE_SIZES.base.lineHeight * 1.5;
 }
 
@@ -73,8 +74,7 @@ function hasShortWebTitleTail(event: object) {
 export function AppHeader({
   title,
   renderTitleContent,
-  reduceTitleFontSize = false,
-  fitShortTitleWrap = false,
+  isThreadTitle = false,
   cacheAndroidDrawing = false,
   onOpenMenu,
   menuEnabled = true,
@@ -101,21 +101,36 @@ export function AppHeader({
   const [titleWidth, setTitleWidth] = useState(0);
   const titleOpacity = useRef(new Animated.Value(0)).current;
   const [titleMeasurement, setTitleMeasurement] = useState<TitleMeasurement>({ title });
-  const { base, compact, small } = titleMeasurement.title === title ? titleMeasurement : {};
+  const { base, compact, small, minimum } = titleMeasurement.title === title ? titleMeasurement : {};
   // Androidの固定行高では、フォールバックフォントの字形が行の下端からはみ出すことがある。
   const useNaturalTitleLineHeight = Platform.OS === "android";
-  const titleMeasurementReady = Boolean(base && compact && (!useNaturalTitleLineHeight || small));
-  const fitOneLine = fitShortTitleWrap && base?.lineCount === 2 && base.shortTail;
+  const measurementSizes =
+    useNaturalTitleLineHeight && isThreadTitle
+      ? THREAD_TITLE_MEASUREMENT_SIZES
+      : useNaturalTitleLineHeight || isThreadTitle
+        ? SMALL_TITLE_MEASUREMENT_SIZES
+        : TITLE_MEASUREMENT_SIZES;
+  const titleMeasurementReady = measurementSizes.every(
+    (size) => titleMeasurement.title === title && titleMeasurement[size] !== undefined,
+  );
+  const displayTitle = isThreadTitle ? title : formatPhraseTitle(title);
+  const fitOneLine = base?.lineCount === 2 && base.shortTail;
   const compactTitle = fitOneLine || (base !== undefined && base.lineCount > Math.min(2, base.fittingLineCount));
   const smallTitle =
     compactTitle && compact !== undefined && compact.lineCount > (fitOneLine ? 1 : compact.fittingLineCount);
-  const titleSize = smallTitle ? "small" : compactTitle ? "compact" : "base";
+  // 長いスレッド名だけ従来の最小サイズからもう一段縮め、行高とヘッダー高を保つ。
+  const minimumTitle =
+    isThreadTitle && smallTitle && small && small.lineCount > (fitOneLine ? 1 : small.fittingLineCount);
+  const titleSize = minimumTitle ? "minimum" : smallTitle ? "small" : compactTitle ? "compact" : "base";
   const titleLineLimit =
-    useNaturalTitleLineHeight && smallTitle ? Math.max(1, small?.fittingLineCount ?? 0) : MAX_TITLE_LINES;
-  const titleFontSizeReduction = reduceTitleFontSize ? 1 : 0;
+    useNaturalTitleLineHeight && smallTitle
+      ? Math.max(1, (minimumTitle ? minimum : small)?.fittingLineCount ?? 0)
+      : MAX_TITLE_LINES;
+  const titleFontSizeReduction = isThreadTitle ? 1 : 0;
   const titleFontSizes = {
     base: TITLE_SIZES.base.fontSize - titleFontSizeReduction,
     compact: TITLE_SIZES.compact.fontSize - titleFontSizeReduction,
+    minimum: TITLE_SIZES.minimum.fontSize,
     small: useNaturalTitleLineHeight ? 12 : TITLE_SIZES.small.fontSize - titleFontSizeReduction,
   };
   const searchIconColor = searchActive
@@ -249,7 +264,7 @@ export function AppHeader({
         ]}
       >
         {/* WebではonTextLayoutが発火しないため、計測用テキストの高さを行数へ換算する。 */}
-        {(useNaturalTitleLineHeight ? ANDROID_TITLE_MEASUREMENT_SIZES : TITLE_MEASUREMENT_SIZES).map((size) => (
+        {measurementSizes.map((size) => (
           <Text
             accessible={false}
             accessibilityElementsHidden
@@ -264,7 +279,7 @@ export function AppHeader({
                       size,
                       count,
                       MAX_TITLE_LINES,
-                      fitShortTitleWrap && size === "base" && count === 2 && hasShortWebTitleTail(event.nativeEvent),
+                      size === "base" && count === 2 && hasShortWebTitleTail(event.nativeEvent),
                     );
                   }
                 : undefined
@@ -279,13 +294,8 @@ export function AppHeader({
                           .slice(0, MAX_TITLE_LINES)
                           .filter((line) => line.y + line.height <= headerHeight - ANDROID_TITLE_HEIGHT_RESERVE).length
                       : MAX_TITLE_LINES;
-                    const tail = fitShortTitleWrap && size === "base" && lines.length === 2 ? lines[1].text.trim() : "";
-                    handleTitleMeasurement(
-                      size,
-                      lines.length,
-                      fittingLineCount,
-                      tail.length > 0 && Array.from(tail).length <= 2,
-                    );
+                    const tail = size === "base" && lines.length === 2 ? lines[1].text.trim() : "";
+                    handleTitleMeasurement(size, lines.length, fittingLineCount, hasShortTail(tail));
                   }
             }
             pointerEvents="none"
@@ -293,17 +303,18 @@ export function AppHeader({
               styles.titleMeasurement,
               useNaturalTitleLineHeight && styles.titleFontPadding,
               {
-                // 従来の縮小段階を判定する寸法を使い、最小サイズだけ実際の表示寸法で高さを測る。
-                fontSize: size === "small" ? titleFontSizes.small : TITLE_SIZES[size].fontSize,
+                // 表示と同じ文字サイズで各段階の行数を測る。
+                fontSize: titleFontSizes[size],
                 lineHeight: useNaturalTitleLineHeight ? undefined : TITLE_SIZES[size].lineHeight,
               },
             ]}
           >
-            {title}
+            {displayTitle}
           </Text>
         ))}
         {renderTitleContent?.(titleWidth) ?? (
           <Animated.Text
+            accessibilityLabel={title}
             ellipsizeMode="tail"
             maxFontSizeMultiplier={1.2}
             numberOfLines={fitOneLine ? 1 : titleLineLimit}
@@ -321,7 +332,7 @@ export function AppHeader({
               customColorsEnabled && { color: palette.text },
             ]}
           >
-            {title}
+            {displayTitle}
           </Animated.Text>
         )}
       </View>

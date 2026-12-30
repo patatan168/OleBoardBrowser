@@ -2,6 +2,18 @@
 import type { TextStyle } from "react-native";
 import type { InteractionSettings } from "@/functions/settings/interactionSettings";
 
+/** スレッドではヘッダーがある場合だけ、本文との間隔を確保する。 */
+export function getThreadBodyTopMargin(
+  settings: Pick<InteractionSettings, "simpleResponseDisplay" | "responseBodyTopMargin">,
+) {
+  return settings.simpleResponseDisplay ? 0 : settings.responseBodyTopMargin;
+}
+
+/** AAの縮小率を求める際は先頭行のレス番号も表示幅に含める。 */
+export function getAsciiArtMeasurementText(body: string, index: number, simple: boolean) {
+  return simple ? `${index} ${body}` : body;
+}
+
 type BodySettings = Pick<
   InteractionSettings,
   "responseBodyFontSize" | "responseBodyLineHeight" | "responseBodyTopMargin"

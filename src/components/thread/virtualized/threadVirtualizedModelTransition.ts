@@ -19,6 +19,7 @@ type ModelInputs<T> = Pick<
   | "keyExtractor"
 > &
   Required<Pick<ThreadVirtualizedListProps<T>, "estimatedItemHeight">> & {
+    captureInitialHeights?: boolean;
     previousModel: HeightIndex<T> | null;
     logicalOffset: number;
     preserveMeasuredAnchor: boolean;
@@ -36,6 +37,7 @@ type ModelInputs<T> = Pick<
  */
 export function createThreadVirtualizedModelTransition<T>({
   data,
+  captureInitialHeights = true,
   estimatedItemHeight,
   getItemFixedHeightAdjustment,
   getItemLayoutCacheKey,
@@ -71,7 +73,7 @@ export function createThreadVirtualizedModelTransition<T>({
     preserveMeasuredAnchor ? anchorKey : undefined,
   );
   const buildDurationMs = performance.now() - startedAt;
-  const initialHeights = [...model.heights];
+  const initialHeights = captureInitialHeights ? [...model.heights] : undefined;
   let anchorOffset: number | null = null;
   if (previousModel && anchorKey !== undefined) {
     const nextAnchorIndex = model.indexForItemKey(anchorKey);

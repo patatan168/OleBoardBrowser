@@ -6,6 +6,7 @@ import { LINK_COLORS } from "@/constants/theme";
 
 /** 投稿者別ポップアップの初期表示で、一覧に割り当てる高さの計算にも使う。 */
 export const IDENTITY_POPUP_HEADER_HEIGHT = 58;
+export const TREE_POPUP_HEADER_HEIGHT = 52;
 
 type Props = {
   appearance: "tree" | "identity";
@@ -59,7 +60,7 @@ export function ThreadPopupHeader({ appearance, title, caption, closeLabel, onBa
 
 const styles = StyleSheet.create({
   header: {
-    minHeight: 52,
+    minHeight: TREE_POPUP_HEADER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     paddingLeft: 14,

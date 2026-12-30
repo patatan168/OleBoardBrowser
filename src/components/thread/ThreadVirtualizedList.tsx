@@ -56,12 +56,14 @@ import { getThreadScrollbarViewportCenterIndex } from "@/functions/thread/thread
 import { needsVirtualizedPreparation } from "@/functions/thread/virtualizedPreparation";
 import {
   areRangesEqual,
+  calculateVirtualizedDrawRange,
   calculateVirtualizedRenderRange,
   clampVirtualizedRenderRange,
   EMPTY_VIRTUALIZED_RENDER_RANGE,
   getAdaptiveVirtualizedDrawDistance,
   getDirectionalVirtualizedPriorityRange,
   getEndpointJumpRenderDrawDistance,
+  getInitialItemViewPosition,
   getThreadVirtualizedWindowMinimumReserve,
   getVirtualizedScrollVelocity,
   mergeVirtualizedRenderRanges,
@@ -132,7 +134,7 @@ export type {
   ThreadVirtualizedListHandle,
   ThreadVirtualizedListLayout,
   ThreadVirtualizedListScrollAnchor,
-  ThreadVirtualizedViewToken,
+  ThreadVisibleRangeHandler,
 } from "./ThreadVirtualizedList.types";
 
 type PendingHeaderLayout = { delta: number; applyLayout: CommitResponseLayout };
@@ -186,6 +188,7 @@ const ThreadVirtualizedListInner = <T,>(
     initialEstimatedItemHeights,
     initialDataReady = true,
     initialScrollIndex,
+    initialScrollAlignment,
     initialViewportHeight = 0,
     initialScrollOffsetWithinItem = 0,
     initialScrollReferenceIndex,
@@ -215,11 +218,12 @@ const ThreadVirtualizedListInner = <T,>(
     onResponseContentSizeChange,
     pullUpRefreshDistance,
     decelerationRate,
-    onViewableItemsChanged,
+    onVisibleRangeChanged,
     renderItem,
     scrollEnabled = true,
     scrollEventThrottle = 16,
     showsVerticalScrollIndicator,
+    persistentScrollbar,
   }: ThreadVirtualizedListProps<T>,
   forwardedRef: ForwardedRef<ThreadVirtualizedListHandle>,
 ) => {
@@ -336,11 +340,13 @@ const ThreadVirtualizedListInner = <T,>(
     [scrollToStartKey],
   );
   const searchStartPending = isSearchStartPending();
+  const captureInitialHeights = !!onInitialEstimatedItemHeightsReady;
   const modelTransition = useMemo(() => {
     // 先頭移動を確定した直後は同じレス列の高さを再構築しない。
     const startingSearch = isSearchStartPending();
     const switchingMode = committedRetainedItemsResetKeyRef.current !== retainedItemsResetKey;
     return createThreadVirtualizedModelTransition({
+      captureInitialHeights,
       data,
       estimatedItemHeight,
       getItemFixedHeightAdjustment,
@@ -361,6 +367,7 @@ const ThreadVirtualizedListInner = <T,>(
       previousModel: committedModelRef.current,
     });
   }, [
+    captureInitialHeights,
     data,
     estimatedItemHeight,
     getItemFixedHeightAdjustment,
@@ -391,7 +398,7 @@ const ThreadVirtualizedListInner = <T,>(
   /** 初期位置の表示が安定してから、高さ列を保存側へ渡す。 */
   useEffect(() => {
     if (!initialPositionTransitionsReady || !onInitialEstimatedItemHeightsReady || model.length === 0) return;
-    onInitialEstimatedItemHeightsReady(modelTransition.initialHeights);
+    if (modelTransition.initialHeights) onInitialEstimatedItemHeightsReady(modelTransition.initialHeights);
   }, [initialPositionTransitionsReady, model, modelTransition.initialHeights, onInitialEstimatedItemHeightsReady]);
 
   /** settled後の追従も含め、末尾要求が現在の一覧を所有しているか返す。 */
@@ -436,12 +443,7 @@ const ThreadVirtualizedListInner = <T,>(
     [mediaPriorities, observeFastMediaMotion],
   );
 
-  const { emitViewableItems, getMediaRange } = useThreadViewableItems(
-    data,
-    keyExtractor,
-    onViewableItemsChanged,
-    mayRenderItemMedia,
-  );
+  const { emitViewableItems, getMediaRange } = useThreadViewableItems(data, onVisibleRangeChanged, mayRenderItemMedia);
 
   const updateVisibleRange = useCallback(() => {
     const resetRetainedItems = retainedItemsResetPendingRef.current;
@@ -572,7 +574,10 @@ const ThreadVirtualizedListInner = <T,>(
     }
     // 手動・自動スクロール中は画像もレスの配置範囲に合わせる。加速や反転で進行方向の
     // 余白が不足すると nextRange が更新される。画面内の取得優先度は毎回更新する。
-    const nextMediaActiveRange = getMediaRange(canPrepareDuringScroll ? nextRange : ranges.rendered);
+    // ポップアップは独自の可視行通知で画像を管理するため、一覧側の画像範囲を更新しない。
+    const nextMediaActiveRange = mayRenderItemMedia
+      ? getMediaRange(canPrepareDuringScroll ? nextRange : ranges.rendered)
+      : EMPTY_RANGE;
     const nextMediaPriorityRange = mayRenderItemMedia ? getMediaRange(ranges.visible) : EMPTY_RANGE;
     if (
       !anchorRequestRef.current &&
@@ -1355,9 +1360,10 @@ const ThreadVirtualizedListInner = <T,>(
       reportReadBoundaryHeight,
       getContentEndNavigationSnapshot,
       getIndexAtOffset(offset) {
-        const currentModel = modelRef.current;
-        if (currentModel.length === 0) return 0;
-        return currentModel.indexAtOffset(Math.min(Math.max(0, offset), Math.max(0, currentModel.totalHeight - 0.5)));
+        return Math.max(0, modelRef.current.indexAtOffset(offset));
+      },
+      getIndexForItemKey(key) {
+        return modelRef.current.indexForItemKey(key);
       },
       getLayout(index) {
         const currentModel = modelRef.current;
@@ -1618,6 +1624,10 @@ const ThreadVirtualizedListInner = <T,>(
       if (nextOffset <= CONTENT_START_TOLERANCE) {
         if (contentStartJumpPendingRef.current) {
           settleAtContentStart();
+        } else if (initialScrollAlignment && scrollActiveRef.current && correctionDebtRef.current !== 0) {
+          // 途中から開いた一覧では先行行の実測差分が正でも、先頭のレスを画面外に残さない。
+          correctionDebtRef.current = 0;
+          scheduleVisualCorrectionDebt(0, true);
         } else if (
           Platform.OS === "android" &&
           supportsNativeScrollCorrection &&
@@ -1643,6 +1653,7 @@ const ThreadVirtualizedListInner = <T,>(
     [
       adjustScrollEvent,
       beginUserScroll,
+      initialScrollAlignment,
       isContentEndNavigationActive,
       observeNativeContentHeight,
       observeNativeScrollOffset,
@@ -1909,6 +1920,15 @@ const ThreadVirtualizedListInner = <T,>(
     (currentModel: HeightIndex<T>) => {
       if (currentModel.length === 0) return 0;
       const targetIndex = Math.min(currentModel.length - 1, Math.max(0, initialScrollIndex ?? 0));
+      if (initialScrollAlignment) {
+        const viewport = viewportHeightRef.current;
+        const height = currentModel.heights[targetIndex] ?? 0;
+        const before = (viewport - height) * getInitialItemViewPosition(initialScrollAlignment, height, viewport);
+        return Math.max(
+          0,
+          Math.min(currentModel.totalHeight - viewport, currentModel.offsetForIndex(targetIndex) - before),
+        );
+      }
       const referenceIndex =
         initialScrollReferenceIndex === undefined ||
         initialScrollReferenceIndex < 0 ||
@@ -1924,6 +1944,7 @@ const ThreadVirtualizedListInner = <T,>(
     },
     [
       initialScrollIndex,
+      initialScrollAlignment,
       initialScrollOffsetWithinItem,
       initialScrollReferenceIndex,
       initialScrollReferenceViewportOffset,
@@ -2289,7 +2310,7 @@ const ThreadVirtualizedListInner = <T,>(
       ? getThreadMediaReserve(drawDistance, viewportHeight)
       : 0;
   const calculateRenderRangeAt = (logicalOffset: number) =>
-    calculateVirtualizedRenderRange({
+    calculateVirtualizedDrawRange({
       beforeItemLimit: 56,
       drawDistance: renderDrawDistance,
       drawDistanceAfter: Math.max(mediaReserve, adaptiveRenderDistance.after),
@@ -2299,7 +2320,7 @@ const ThreadVirtualizedListInner = <T,>(
       logicalOffset,
       maxRenderedItems: MAX_RENDERED_ITEMS,
       viewportHeight: viewportHeightRef.current,
-    }).rendered;
+    });
   const retainedItemRanges =
     anchorRequest || endpointJumpRender || isRetainedItemsResetTransition || searchStartPending
       ? []
@@ -2312,7 +2333,8 @@ const ThreadVirtualizedListInner = <T,>(
     const observedOffset = lastNativePhysicalOffsetRef.current;
     const offsets = committedThumbOffsetsRef.current;
     const observedIndex = offsets.findIndex((offset) => Math.abs(offset - observedOffset) < 0.5);
-    for (const offset of offsets.slice(observedIndex + 1)) {
+    for (let i = observedIndex + 1; i < offsets.length; i++) {
+      const offset = offsets[i];
       if (Math.abs(offset - nativeCorrection.offset) < 0.5) continue;
       retainedItemRanges.push(calculateRenderRangeAt(Math.max(0, offset + correctionDebtRef.current)));
     }
@@ -2489,16 +2511,17 @@ const ThreadVirtualizedListInner = <T,>(
   const reverseBodyStart = canPrepareForBodyScroll
     ? getReverseBodyPreparationOffset(transitionOffset, viewportHeight)
     : transitionOffset;
+  const auditModelId = getThreadLayoutAuditModelId(model);
   const renderedItems: ReactElement[] = [];
   for (const renderRange of renderRanges) {
     for (let index = renderRange.start; index <= renderRange.end; index += 1) {
       const item = data[index];
       const layoutCacheKey = model.getCacheKey(index);
       if (item === undefined || layoutCacheKey === undefined) continue;
-      const itemKey = keyExtractor(item, index);
+      const itemKey = model.getItemKey(index);
       const itemTop = model.offsetForIndex(index);
       const hasProgressiveBody = mayRenderItemBodyInChunks?.(item) ?? true;
-      const hasMedia = mayRenderItemMedia?.(item) ?? true;
+      const hasMedia = mayRenderItemMedia?.(item) ?? false;
       const bodyVisible = index >= requiredRenderRange.start && index <= requiredRenderRange.end;
       // 描画窓が次に更新されるまでの先読みは3件に絞り、保持中の画面外セルにGPU領域を残さない。
       const cacheMediaDrawing =
@@ -2532,7 +2555,7 @@ const ThreadVirtualizedListInner = <T,>(
       }
       renderedItems.push(
         <ThreadVirtualizedCell
-          auditModelId={getThreadLayoutAuditModelId(model)}
+          auditModelId={auditModelId}
           expectedHeight={model.heights[index] ?? 0}
           animatePosition={!suppressItemPositionTransition}
           correctionDebt={correctionDebt}
@@ -2695,6 +2718,7 @@ const ThreadVirtualizedListInner = <T,>(
             scrollEnabled={scrollEnabled}
             scrollEventThrottle={scrollEventThrottle}
             showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+            persistentScrollbar={persistentScrollbar}
             style={styles.scroller}
             contentContainerStyle={
               Platform.OS === "web" && ignoreHistorySwipe ? WEB_HISTORY_SWIPE_SCROLL_STYLE : undefined

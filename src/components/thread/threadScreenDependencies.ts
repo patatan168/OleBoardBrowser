@@ -337,7 +337,7 @@ export type ThreadNavigationRuntimeDependencies = Pick<
   | "searchVisible"
   | "refreshing"
   | "setRefreshing"
-  | "onToggleTreeMode"
+  | "onToggleThreadDisplay"
   | "storedReadPosition"
   | "setRefreshedReadBoundaryResponseNumber"
   | "initialListPosition"

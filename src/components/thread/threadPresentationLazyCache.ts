@@ -4,7 +4,7 @@ import type { ResponseBodyToken } from "@/functions/thread/responseBodyTokens";
 import { setRecentEntry } from "../../functions/common/setRecentEntry.ts";
 import type { MediaLink } from "../../functions/media/mediaUrl.ts";
 import { getConfiguredThreadMemoryCacheLimit } from "../../functions/thread/threadMemoryCacheBudget.ts";
-import type { BodyTokenCache, MediaLinkCache, ResponseDisplay } from "./responseContentTypes";
+import type { BodyTokenCache, BodyTokenCacheEntry, MediaLinkCache, ResponseDisplay } from "./responseContentTypes";
 
 export const THREAD_LAZY_CACHE_ENTRY_LIMIT = 192;
 
@@ -15,6 +15,8 @@ export type ResponseDisplayCacheEntry = ResponseDisplay & {
 
 /** 再マウント時に本文派生値をまとめて再利用する、表示設定付きのレス基礎モデル。 */
 export type ResponseRenderModelCacheEntry = {
+  collapseThreshold: number | null;
+  whitespaceSettingsKey: string;
   targetLimit: number;
   asciiArtEnabled: boolean;
   longResponseCollapsed: boolean;
@@ -24,8 +26,6 @@ export type ResponseRenderModelCacheEntry = {
   bodyTopMargin: number;
   displayBody: string;
   estimatedBodyHeight: number;
-  knownBoardUrls: ReadonlySet<string>;
-  knownWacchois: ReadonlySet<string>;
   mediaLinks: readonly MediaLink[];
   responseBodyWidth: number;
   sourceBody: string;
@@ -81,4 +81,33 @@ export function hasSameKnownStrings(left: ReadonlySet<string> | null, right: Rea
     if (!left.has(value)) return false;
   }
   return true;
+}
+
+/** URLとﾜｯﾁｮｲの判定条件はレスごとに過去世代を保持せず、トークンと描画モデルの両方に一括適用する。 */
+export function syncBodyTokenContext(
+  cache: BodyTokenCache,
+  models: ThreadPresentationLazyCache["responseRenderModels"],
+  boardUrls: ReadonlySet<string>,
+  wacchois: ReadonlySet<string>,
+) {
+  if (cache.knownBoardUrls === boardUrls && cache.knownWacchois === wacchois) return;
+  if (!hasSameKnownStrings(cache.knownBoardUrls, boardUrls) || !hasSameKnownStrings(cache.knownWacchois, wacchois)) {
+    cache.entries.clear();
+    models.clear();
+  }
+  cache.knownBoardUrls = boardUrls;
+  cache.knownWacchois = wacchois;
+}
+
+/** 長文をポップアップで開いた時だけ分割境界の改行を復元する。単一ブロックは配列を共有する。 */
+export function getPopupBodyTokens(entry: BodyTokenCacheEntry) {
+  if (entry.tokens) return entry.tokens;
+  if (entry.chunks.length === 1) return entry.chunks[0];
+  const result: ResponseBodyToken[] = [];
+  for (let i = 0; i < entry.chunks.length; i++) {
+    if (i) result.push({ type: "text", text: "\n" });
+    for (const token of entry.chunks[i]) result.push(token);
+  }
+  entry.tokens = result;
+  return result;
 }

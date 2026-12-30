@@ -90,6 +90,8 @@ export const threadScreenStyles = StyleSheet.create({
   responseHeaderHighlight: { position: "absolute", borderRadius: 7 },
   quotedResponseText: { opacity: 0.75 },
   responseHeaderText: { color: LIGHT_MODE_CONTRAST_COLORS.secondaryText, fontSize: 12, lineHeight: 20 },
+  simpleResponseNumber: { fontWeight: "700" },
+  simpleResponseLink: { color: LINK_COLORS.light },
   responseNumber: {
     color: "#334155",
     fontSize: 12,

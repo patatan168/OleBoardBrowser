@@ -44,9 +44,7 @@ function createRenderer(name) {
       View: "View",
       StyleSheet: { create: (x) => x },
     },
-    "@/components/common/SearchHighlightedText": {
-      renderSearchHighlightedText: ({ text, query }) => `${text}:${query}`,
-    },
+    "@/components/common/PhraseTitle": { PhraseTitle: "Text" },
     "@/constants/contrastColors": { LIGHT_MODE_CONTRAST_COLORS: {} },
     "@/constants/feedbackColors": { FEEDBACK_COLORS: { dark: {} } },
     "@/functions/settings/themeSettings": { VISITED_SURFACE_COLORS: {} },

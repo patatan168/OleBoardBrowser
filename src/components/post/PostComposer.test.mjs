@@ -554,3 +554,22 @@ test("練習投稿は入力して閉じても下書きを保存しない", async
   f.nodes();
   assert.deepEqual(saved, []);
 });
+
+test("手動のカーソル移動は入力欄に任せ、挿入後も直近の選択範囲を優先する", async () => {
+  const f = fixture();
+  f.nodes();
+  await f.settle();
+  f.input().props.onChangeText("前😀後");
+  const insert = f.nodes().find((node) => node.type === "ImageUploadPanel").props.onInsertUrls;
+  const move = (start, end) => f.input().props.onSelectionChange({ nativeEvent: { selection: { start, end } } });
+  move(0, 0);
+  move(1, 3);
+  assert.equal(f.input().props.selection, undefined);
+  insert(["A"]);
+  assert.equal(f.input().props.value, "前\nA\n後");
+  assert.equal(f.input().props.selection.start, 3);
+  move(0, 1);
+  assert.equal(f.input().props.selection, undefined);
+  insert(["B"]);
+  assert.equal(f.input().props.value, "B\nA\n後");
+});

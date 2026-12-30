@@ -232,10 +232,16 @@ test("ツリーと通常の選択を別スレッドと再起動後の画面で�
   let settings = await loadInteractionSettings();
   assert.equal(screen.render({ interactionSettings: settings }).treeMode, false);
   assert.equal(normalizeInteractionSettings({ threadTreeMode: "false" }).threadTreeMode, false);
+  assert.equal(settings.simpleResponseDisplay, false);
+  assert.equal(settings.threadFooterActions.includes("simple"), false);
+  assert.equal(normalizeInteractionSettings({ simpleResponseDisplay: "true" }).simpleResponseDisplay, false);
+  const threadFooterActions = ["tree", "simple", "compose"];
   for (const threadTreeMode of [true, false]) {
-    await saveInteractionSettings({ ...settings, threadTreeMode });
+    await saveInteractionSettings({ ...settings, threadTreeMode, simpleResponseDisplay: true, threadFooterActions });
     settings = await loadInteractionSettings();
     assert.equal(settings.autoScrollSpeed, 370);
+    assert.equal(settings.simpleResponseDisplay, true);
+    assert.deepEqual([...settings.threadFooterActions], threadFooterActions);
     assert.equal(screen.render({ url: "thread-b", interactionSettings: settings }).treeMode, threadTreeMode);
     assert.equal(fixture({ url: "thread-a", interactionSettings: settings }).render().treeMode, threadTreeMode);
   }

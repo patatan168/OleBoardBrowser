@@ -8,12 +8,21 @@ import { useWindowDimensions } from "@/components/common/useWindowDimensions";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { DARK_THREAD_POPUP_SURFACE_COLOR, LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import type { createResponseContextModel, TreeResponse } from "@/functions/thread/createResponseTree";
+import { getInitialItemViewPosition } from "@/functions/thread/virtualizedRenderRange";
 import { PopupMediaVisibilityController } from "./PopupMediaVisibility";
 import { type PopupResponseFlickHandlers, PopupResponseRow, type PopupResponseRowProps } from "./PopupResponseRow";
-import { createPopupTreeRows, getPopupBodyWidth } from "./popupTreeLayout";
-import { ThreadPopupHeader } from "./ThreadPopupHeader";
+import {
+  estimatePopupRowHeight,
+  getPopupBodyWidth,
+  getPopupInitialRowHeight,
+  getPopupTreeIndent,
+  popupLayoutKey,
+  popupModalPresentation,
+} from "./popupTreeLayout";
+import { ThreadPopupHeader, TREE_POPUP_HEADER_HEIGHT } from "./ThreadPopupHeader";
 import { usePopupPanelWidth } from "./usePopupPanelWidth";
 import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
+import { VirtualPopupTree } from "./VirtualPopupTree";
 
 type PopupPosition = {
   x: number;
@@ -35,6 +44,8 @@ type PopupProps = PopupResponseRowProps &
     onClose: () => void;
   };
 
+// 短い会話だけ全行を測り、長い会話は初回から最大高を割り当てる。
+const MAX_MEASURED_TREE_ROWS = 16;
 const POPUP_MAX_WIDTH = 400;
 const POPUP_MAX_HEIGHT = 420;
 const POPUP_MARGIN = 12;
@@ -46,6 +57,9 @@ type TreePanelProps = PopupResponseRowProps &
   PopupResponseFlickHandlers & {
     tree: TreeResponse[];
     initialWidth: number;
+    maxHeight: number;
+    virtualized: boolean;
+    initialIndex: number;
     title: string;
     highlightedTargetResponseNumbers: ReadonlySet<number>;
     initialScrollToEnd?: boolean;
@@ -61,6 +75,9 @@ type TreePanelProps = PopupResponseRowProps &
 function TreePanel({
   tree,
   initialWidth,
+  maxHeight,
+  virtualized,
+  initialIndex,
   title,
   highlightedTargetResponseNumbers,
   sourceResponseNumber,
@@ -79,16 +96,8 @@ function TreePanel({
 }: TreePanelProps) {
   const { isDark } = useAppTheme();
   const { panelWidth, density, onPanelLayout } = usePopupPanelWidth(initialWidth);
-  const rows = useMemo(() => createPopupTreeRows(tree), [tree]);
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const focusedResponseLayoutRef = useRef<{ y: number; height: number } | null>(null);
-  const viewportHeightRef = useRef(0);
-  const contentHeightRef = useRef(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [headerHeight, setHeaderHeight] = useState(0);
-  const [contentHeight, setContentHeight] = useState(0);
-  const initialScrollHandledRef = useRef(!initialScrollToEnd && focusedResponseNumber === null);
-  const initialScrollFrameRef = useRef<number | null>(null);
+  // 全高が決まる仮想一覧では、見出しが標準高なら初回計測で再描画しない。
+  const [headerHeight, setHeaderHeight] = useState(virtualized ? TREE_POPUP_HEADER_HEIGHT : 0);
   const longPressFlick = useResponseLongPressFlick({
     onStart: onResponseLongPress,
     onMove: onResponseLongPressMove,
@@ -97,26 +106,144 @@ function TreePanel({
   });
   const mediaVisibilityRef = useRef<PopupMediaVisibilityController | null>(null);
   if (!mediaVisibilityRef.current) {
-    const focusedItemPosition = initialScrollToEnd
-      ? tree.length - 1
-      : tree.findIndex((item) => item.index === focusedResponseNumber);
     mediaVisibilityRef.current = new PopupMediaVisibilityController(
       tree.length,
-      Math.max(0, focusedItemPosition),
-      initialScrollToEnd || focusedResponseNumber !== null,
+      initialIndex,
+      !virtualized && (initialScrollToEnd || focusedResponseNumber !== null),
     );
   }
   const mediaVisibility = mediaVisibilityRef.current;
-  const scrollRequired = viewportHeight > 0 && contentHeight > viewportHeight + 1;
-
   useEffect(() => mediaVisibility.setItemCount(tree.length), [mediaVisibility, tree.length]);
+
+  useEffect(() => () => mediaVisibility.dispose(), [mediaVisibility]);
+  /** 見出しの実寸を保持し、ポップアップ外枠の適正高を算出できるようにする。 */
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    setHeaderHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
+  }, []);
+
+  // 全件の高さは定数で初期化し、実際に画面へ入る未計測行だけを字下げ後の幅で補正する。
+  const { responseBodyStyle, responseHeaderLineHeight } = rowProps;
+  const prepareRowHeight = useCallback(
+    (item: TreeResponse) => {
+      const width = getPopupBodyWidth(panelWidth, getPopupTreeIndent(item), density);
+      if (!width) return undefined;
+      return estimatePopupRowHeight(
+        item,
+        width,
+        responseHeaderLineHeight,
+        responseBodyStyle.fontSize,
+        responseBodyStyle.lineHeight,
+        Number(responseBodyStyle.marginTop) || 0,
+      );
+    },
+    [density, panelWidth, responseBodyStyle, responseHeaderLineHeight],
+  );
+
+  /** 実測一覧と仮想一覧でレスの操作・強調・字下げを揃える。 */
+  const renderRow: TreeRowRenderer = (item, itemPosition, onLayout) => {
+    const indent = getPopupTreeIndent(item);
+    return (
+      <PopupResponseRow
+        key={item.index}
+        {...rowProps}
+        item={item}
+        variant="anchor"
+        isDark={isDark}
+        sourceResponseNumber={sourceResponseNumber}
+        indent={indent}
+        bodyWidth={getPopupBodyWidth(panelWidth, indent, density)}
+        highlightedAnchorTarget={highlightedTargetResponseNumbers.has(item.index)}
+        flick={longPressFlick}
+        mediaRowIndex={itemPosition}
+        mediaVisibility={mediaVisibility}
+        onLayout={onLayout}
+      />
+    );
+  };
+  return (
+    <>
+      <ThreadPopupHeader
+        appearance="tree"
+        title={title}
+        caption={sourceResponseNumber === undefined ? undefined : `レス ${sourceResponseNumber} から表示`}
+        closeLabel="レスツリーを閉じる"
+        onBack={canGoBack ? onBack : undefined}
+        onClose={onClose}
+        onLayout={handleHeaderLayout}
+      />
+      {virtualized ? (
+        <View style={styles.treeScroll} onLayout={onPanelLayout}>
+          <VirtualPopupTree
+            tree={tree}
+            initialIndex={initialIndex}
+            initialScrollToEnd={initialScrollToEnd}
+            viewportHeight={Math.max(1, maxHeight - headerHeight)}
+            interactionEnabled={interactionEnabled}
+            mediaVisibility={mediaVisibility}
+            renderRow={renderRow}
+            layoutKey={popupLayoutKey(panelWidth, rowProps)}
+            sourceResponseNumber={sourceResponseNumber}
+            getPreparedItemHeight={prepareRowHeight}
+            estimatedHeight={getPopupInitialRowHeight(responseHeaderLineHeight, responseBodyStyle.lineHeight)}
+          />
+        </View>
+      ) : (
+        <MeasuredPopupTree
+          tree={tree}
+          renderRow={renderRow}
+          headerHeight={headerHeight}
+          mediaVisibility={mediaVisibility}
+          initialScrollToEnd={initialScrollToEnd}
+          focusedResponseNumber={focusedResponseNumber}
+          interactionEnabled={interactionEnabled}
+          onPreferredHeightChange={onPreferredHeightChange}
+          onPanelLayout={onPanelLayout}
+        />
+      )}
+    </>
+  );
+}
+
+type TreeRowRenderer = React.ComponentProps<typeof VirtualPopupTree>["renderRow"];
+type MeasuredTreeProps = Pick<
+  TreePanelProps,
+  "tree" | "focusedResponseNumber" | "interactionEnabled" | "initialScrollToEnd" | "onPreferredHeightChange"
+> & {
+  headerHeight: number;
+  mediaVisibility: PopupMediaVisibilityController;
+  renderRow: TreeRowRenderer;
+  onPanelLayout?: (event: LayoutChangeEvent) => void;
+};
+
+/** 短い会話では全行を実測し、内容に合わせて外枠を縮める。 */
+function MeasuredPopupTree({
+  tree,
+  renderRow,
+  headerHeight,
+  mediaVisibility,
+  initialScrollToEnd,
+  focusedResponseNumber,
+  interactionEnabled,
+  onPreferredHeightChange,
+  onPanelLayout,
+}: MeasuredTreeProps) {
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const focusedResponseLayoutRef = useRef<{ y: number; height: number } | null>(null);
+  const viewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+
+  const [contentHeight, setContentHeight] = useState(0);
+  const initialScrollHandledRef = useRef(!initialScrollToEnd && focusedResponseNumber === null);
+  const initialScrollFrameRef = useRef<number | null>(null);
+  const scrollRequired = viewportHeight > 0 && contentHeight > viewportHeight + 1;
 
   useEffect(
     () => () => {
       if (initialScrollFrameRef.current !== null) cancelAnimationFrame(initialScrollFrameRef.current);
-      mediaVisibility.dispose();
     },
-    [mediaVisibility],
+    [],
   );
 
   /** 安価の参照先と表示領域の最新寸法が揃った後、参照先を初回だけ見える位置へ合わせる。 */
@@ -146,11 +273,11 @@ function TreePanel({
         ) {
           return;
         }
+        const height = latestResponseLayout?.height ?? 0;
         const centeredY = initialScrollToEnd
           ? settledContentHeight - settledViewportHeight
-          : latestResponseLayout && latestResponseLayout.height > settledViewportHeight
-            ? latestResponseLayout.y
-            : (latestResponseLayout?.y ?? 0) + (latestResponseLayout?.height ?? 0) / 2 - settledViewportHeight / 2;
+          : (latestResponseLayout?.y ?? 0) -
+            (settledViewportHeight - height) * getInitialItemViewPosition("center", height, settledViewportHeight);
         const targetY = Math.min(settledContentHeight - settledViewportHeight, Math.max(0, centeredY));
         scrollViewRef.current?.scrollTo({ y: targetY, animated: false });
         mediaVisibility.resumeUpdates();
@@ -168,12 +295,6 @@ function TreePanel({
     if (headerHeight <= 0 || contentHeight <= 0) return;
     onPreferredHeightChange(Math.ceil(headerHeight + contentHeight));
   }, [contentHeight, headerHeight, onPreferredHeightChange]);
-
-  /** 見出しの実寸を保持し、ポップアップ外枠の適正高を算出できるようにする。 */
-  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextHeight = event.nativeEvent.layout.height;
-    setHeaderHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
-  }, []);
 
   /** 行の計測処理を共有し、パネルの高さだけが変わっても各行の操作を作り直さない。 */
   const handleRowLayout = useCallback(
@@ -194,14 +315,10 @@ function TreePanel({
       onPanelLayout?.(event);
       viewportHeightRef.current = nextHeight;
       mediaVisibility.setViewportHeight(nextHeight);
-      if (nextHeight === viewportHeight) {
-        scrollFocusedResponseToCenter();
-        return;
-      }
       setViewportHeight(nextHeight);
       scrollFocusedResponseToCenter();
     },
-    [mediaVisibility, onPanelLayout, scrollFocusedResponseToCenter, viewportHeight],
+    [mediaVisibility, onPanelLayout, scrollFocusedResponseToCenter],
   );
 
   /** 余白を含まないレス一覧の実寸を保持し、スクロールの必要性を判定する。 */
@@ -216,46 +333,19 @@ function TreePanel({
   );
 
   return (
-    <>
-      <ThreadPopupHeader
-        appearance="tree"
-        title={title}
-        caption={sourceResponseNumber === undefined ? undefined : `レス ${sourceResponseNumber} から表示`}
-        closeLabel="レスツリーを閉じる"
-        onBack={canGoBack ? onBack : undefined}
-        onClose={onClose}
-        onLayout={handleHeaderLayout}
-      />
-      <ScrollView
-        ref={scrollViewRef}
-        onLayout={handleViewportLayout}
-        onScroll={(event) => mediaVisibility.setScrollOffset(event.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={48}
-        scrollEnabled={interactionEnabled && scrollRequired}
-        showsVerticalScrollIndicator={scrollRequired}
-        style={styles.treeScroll}
-      >
-        <View onLayout={handleContentLayout} style={styles.treeItems}>
-          {rows.map(({ item, indent }, itemPosition) => (
-            <PopupResponseRow
-              key={item.index}
-              {...rowProps}
-              item={item}
-              variant="anchor"
-              isDark={isDark}
-              sourceResponseNumber={sourceResponseNumber}
-              indent={indent}
-              bodyWidth={getPopupBodyWidth(panelWidth, indent, density)}
-              highlightedAnchorTarget={highlightedTargetResponseNumbers.has(item.index)}
-              flick={longPressFlick}
-              mediaRowIndex={itemPosition}
-              mediaVisibility={mediaVisibility}
-              onLayout={handleRowLayout}
-            />
-          ))}
-        </View>
-      </ScrollView>
-    </>
+    <ScrollView
+      ref={scrollViewRef}
+      onLayout={handleViewportLayout}
+      onScroll={(event) => mediaVisibility.setScrollOffset(event.nativeEvent.contentOffset.y)}
+      scrollEventThrottle={48}
+      scrollEnabled={interactionEnabled && scrollRequired}
+      showsVerticalScrollIndicator={scrollRequired}
+      style={styles.treeScroll}
+    >
+      <View onLayout={handleContentLayout} style={styles.treeItems}>
+        {tree.map((item, index) => renderRow(item, index, handleRowLayout))}
+      </View>
+    </ScrollView>
   );
 }
 
@@ -309,15 +399,15 @@ export function Popup({
   );
   const highlightedTargetResponseNumbers = useMemo(() => new Set(availableTargets), [availableTargets]);
   const tree = useMemo(() => contextModel.createTree(availableTargets), [availableTargets, contextModel]);
-  const focusedResponseNumber = useMemo(
-    () =>
-      sourceResponseNumber !== undefined && tree.some((item) => item.index === sourceResponseNumber)
-        ? sourceResponseNumber
-        : (availableTargets[0] ?? null),
-    [availableTargets, sourceResponseNumber, tree],
-  );
+  const focusIndex = useMemo(() => {
+    const sourceIndex =
+      sourceResponseNumber === undefined ? -1 : tree.findIndex((item) => item.index === sourceResponseNumber);
+    return sourceIndex >= 0 ? sourceIndex : tree.findIndex((item) => item.index === availableTargets[0]);
+  }, [tree, sourceResponseNumber, availableTargets]);
+  const focusedResponseNumber = tree[focusIndex]?.index ?? null;
+  const virtualized = tree.length > MAX_MEASURED_TREE_ROWS;
   const panelKey = [
-    "tree",
+    virtualized ? "virtual-tree" : "tree",
     availableTargets.join("-"),
     "focus",
     focusedResponseNumber ?? 0,
@@ -335,13 +425,23 @@ export function Popup({
   );
   if (availableTargets.length === 0 || tree.length === 0) return null;
   const title = titleOverride ?? formatPopupTitle(availableTargets, resolvedTargets.length);
-  const preferredPanelHeight = panelMeasurement?.key === panelKey ? panelMeasurement.height : null;
+  const maxDialogHeight = Math.max(1, windowHeight - insets.top - insets.bottom - verticalMargin * 2);
+  const maxPopupHeight = Math.min(POPUP_MAX_HEIGHT, Math.max(1, windowHeight - POPUP_MARGIN * 2));
+  const maxHeight = Platform.OS === "web" ? maxPopupHeight - 2 : maxDialogHeight;
+  const preferredPanelHeight = virtualized
+    ? maxHeight
+    : panelMeasurement?.key === panelKey
+      ? panelMeasurement.height
+      : null;
 
   const panel = (
     <TreePanel
       key={panelKey}
       {...panelProps}
       tree={tree}
+      maxHeight={maxHeight}
+      virtualized={virtualized}
+      initialIndex={initialScrollToEnd ? tree.length - 1 : Math.max(0, focusIndex)}
       initialWidth={windowWidth - insets.left - insets.right}
       title={title}
       highlightedTargetResponseNumbers={highlightedTargetResponseNumbers}
@@ -357,10 +457,14 @@ export function Popup({
   );
 
   if (Platform.OS !== "web") {
-    const maxDialogHeight = Math.max(1, windowHeight - insets.top - insets.bottom - verticalMargin * 2);
     const dialogHeight = Math.min(maxDialogHeight, preferredPanelHeight ?? maxDialogHeight);
     return (
-      <Modal visible transparent animationType="fade" onRequestClose={interactionEnabled ? onBack : onGestureClose}>
+      <Modal
+        visible
+        transparent
+        {...popupModalPresentation(Platform.OS === "android", virtualized)}
+        onRequestClose={interactionEnabled ? onBack : onGestureClose}
+      >
         <SafeAreaView style={styles.modalSafeArea}>
           <GestureHandlerRootView style={[styles.modalOverlay, { paddingVertical: verticalMargin }]}>
             <Pressable
@@ -374,6 +478,7 @@ export function Popup({
               pointerEvents={preferredPanelHeight === null ? "none" : "auto"}
               style={[
                 styles.dialog,
+                !(virtualized && Platform.OS === "android") && styles.dialogShadow,
                 isDark && styles.surfaceDark,
                 { height: dialogHeight, opacity: preferredPanelHeight === null ? 0 : 1 },
               ]}
@@ -388,7 +493,6 @@ export function Popup({
   }
 
   const popupWidth = Math.min(POPUP_MAX_WIDTH, Math.max(240, windowWidth - POPUP_MARGIN * 2));
-  const maxPopupHeight = Math.min(POPUP_MAX_HEIGHT, Math.max(1, windowHeight - POPUP_MARGIN * 2));
   const popupHeight = Math.min(
     maxPopupHeight,
     preferredPanelHeight === null ? maxPopupHeight : preferredPanelHeight + 2,
@@ -414,12 +518,12 @@ export function Popup({
 const styles = StyleSheet.create({
   modalSafeArea: { flex: 1, backgroundColor: "rgba(15, 23, 42, 0.48)" },
   modalOverlay: { flex: 1, justifyContent: "center", paddingVertical: NATIVE_POPUP_VERTICAL_MARGIN },
+  dialogShadow: { elevation: 12 },
   dialog: {
     width: "100%",
     alignSelf: "center",
     overflow: "hidden",
     backgroundColor: "#fff",
-    elevation: 12,
   },
   surfaceDark: { borderColor: "#566577", backgroundColor: DARK_THREAD_POPUP_SURFACE_COLOR },
   popup: {

@@ -5,7 +5,6 @@ import { useAppTheme, useAppThemeSurfaceSettings } from "@/components/theme/AppT
 import { applyAnchorTargetLimit, type typeParseDat } from "@/functions/dat/parseDat";
 import { extractMediaLinks, type MediaLink } from "@/functions/media/mediaUrl";
 import { compileNgRules, createNgMatchesByIndex, filterNgResponses } from "@/functions/ng/ngRuleApplication";
-import { getAsciiArtLayout } from "@/functions/thread/asciiArtLayout";
 import { createResponseTree, type TreeResponse } from "@/functions/thread/createResponseTree";
 import {
   pruneDisplayedResponseCache,
@@ -28,6 +27,7 @@ import { getOrCreateThreadPresentationContentModels } from "@/functions/thread/t
 import { supportsNativeResponseSurfaceOcclusion } from "./NativeThreadScrollPlaceholder";
 import { ReadBoundaryMarker } from "./ReadBoundaryMarker";
 import { ResponseItem, type ResponseItemProps } from "./ResponseItem";
+import { getThreadBodyTopMargin } from "./responseBodyStyle";
 import { getResponseContentWidth, getResponseTreeIndent, READ_MARKER_ESTIMATED_HEIGHT } from "./responseCellLayout";
 import { mayHaveResponseMedia } from "./responseCellPreparation";
 import type { ResponseDisplay } from "./responseContentTypes";
@@ -35,9 +35,10 @@ import { createResponseRenderTheme, type ResponseRenderTheme } from "./responseR
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
 import { applyRepostLayout, TreeRepost } from "./TreeRepost";
 import {
+  getPopupBodyTokens,
   getThreadPresentationLazyCache,
-  hasSameKnownStrings,
   rememberThreadLazyCacheEntry,
+  syncBodyTokenContext,
 } from "./threadPresentationLazyCache";
 import type {
   ThreadPresentationActionsDependencies,
@@ -317,16 +318,7 @@ export function useThreadPresentation(
   const getBodyTokenCacheEntry = useCallback(
     (item: typeParseDat, displayBody: string, asciiArtEnabled: boolean) => {
       const cache = bodyTokenCacheRef.current;
-      if (cache.knownBoardUrls !== knownBoardUrlSet || cache.knownWacchois !== knownBodyWacchois) {
-        if (
-          !hasSameKnownStrings(cache.knownBoardUrls, knownBoardUrlSet) ||
-          !hasSameKnownStrings(cache.knownWacchois, knownBodyWacchois)
-        ) {
-          cache.entries.clear();
-        }
-        cache.knownBoardUrls = knownBoardUrlSet;
-        cache.knownWacchois = knownBodyWacchois;
-      }
+      syncBodyTokenContext(cache, responseRenderModels, knownBoardUrlSet, knownBodyWacchois);
       const cached = cache.entries.get(item.hash);
       if (
         cached?.body === displayBody &&
@@ -341,23 +333,20 @@ export function useThreadPresentation(
       const chunks = bodyChunks.map((chunk) =>
         tokenizeResponseBody(chunk, knownBoardUrlSet, knownBodyWacchois, targetLimit, ignoreAnchors),
       );
-      const tokens =
-        chunks.length === 1
-          ? chunks[0]
-          : chunks.flatMap((chunk, index) => (index === 0 ? chunk : [{ type: "text" as const, text: "\n" }, ...chunk]));
-      const entry = { asciiArtEnabled, body: displayBody, chunks, tokens, targetLimit };
+      const entry = { asciiArtEnabled, body: displayBody, chunks, targetLimit };
       return rememberThreadLazyCacheEntry(cache.entries, item.hash, entry);
     },
-    [bodyTokenCacheRef, knownBoardUrlSet, knownBodyWacchois, targetLimit],
+    [bodyTokenCacheRef, responseRenderModels, knownBoardUrlSet, knownBodyWacchois, targetLimit],
   );
   /** ポップアップも一覧と同じ遅延キャッシュから本文トークンを取得する。 */
   const getBodyTokens = useCallback(
     (item: typeParseDat) => {
       const display = getResponseDisplay(item);
-      return getBodyTokenCacheEntry(item, display.body, display.asciiArtEnabled).tokens;
+      return getPopupBodyTokens(getBodyTokenCacheEntry(item, display.body, display.asciiArtEnabled));
     },
     [getBodyTokenCacheEntry, getResponseDisplay],
   );
+  const bodyTopMargin = getThreadBodyTopMargin(interactionSettings);
   /**
    * セルの描画・可視AAの高さ調整で共用するモデルを、必要になったレスだけ準備する。
    * @param item 描画対象のレス。
@@ -366,55 +355,54 @@ export function useThreadPresentation(
    */
   const getResponseRenderModel = useCallback(
     (item: typeParseDat, responseBodyWidth: number) => {
-      const { asciiArtEnabled, body: fullBody } = getResponseDisplay(item);
-      const collapsedBody =
+      // 前回と同じ表示条件なら整形済み本文の取得・長文の再走査を省く。
+      const collapseThreshold =
         interactionSettings.longResponseCollapseEnabled && !expandedLongResponses.has(item.hash)
-          ? getCollapsedResponseBody(fullBody, interactionSettings.longResponseThreshold)
+          ? interactionSettings.longResponseThreshold
           : null;
-      const displayBody = collapsedBody ?? fullBody;
+      syncBodyTokenContext(bodyTokenCacheRef.current, responseRenderModels, knownBoardUrlSet, knownBodyWacchois);
       const cached = responseRenderModels.get(item.hash);
       if (
         cached?.sourceBody === item.body &&
         cached.targetLimit === targetLimit &&
-        cached.displayBody === displayBody &&
-        cached.longResponseCollapsed === (collapsedBody !== null) &&
-        cached.asciiArtEnabled === asciiArtEnabled &&
+        cached.whitespaceSettingsKey === whitespaceSettingsKey &&
+        cached.collapseThreshold === collapseThreshold &&
+        cached.asciiArtEnabled === getResponseAsciiArtEnabled(item) &&
         cached.responseBodyWidth === responseBodyWidth &&
         cached.bodyFontSize === interactionSettings.responseBodyFontSize &&
         cached.bodyLineHeight === interactionSettings.responseBodyLineHeight &&
-        cached.bodyTopMargin === interactionSettings.responseBodyTopMargin &&
-        cached.knownBoardUrls === knownBoardUrlSet &&
-        cached.knownWacchois === knownBodyWacchois
+        cached.bodyTopMargin === bodyTopMargin
       ) {
         return rememberThreadLazyCacheEntry(responseRenderModels, item.hash, cached);
       }
+      const { asciiArtEnabled, body: fullBody } = getResponseDisplay(item);
+      const collapsedBody = collapseThreshold === null ? null : getCollapsedResponseBody(fullBody, collapseThreshold);
+      const displayBody = collapsedBody ?? fullBody;
       const bodyTokenChunks = getBodyTokenCacheEntry(item, displayBody, asciiArtEnabled).chunks;
       const model = {
+        collapseThreshold,
+        whitespaceSettingsKey,
         targetLimit,
         asciiArtEnabled,
         longResponseCollapsed: collapsedBody !== null,
         bodyFontSize: interactionSettings.responseBodyFontSize,
         bodyLineHeight: interactionSettings.responseBodyLineHeight,
         bodyTokenChunks,
-        bodyTopMargin: interactionSettings.responseBodyTopMargin,
+        bodyTopMargin,
         displayBody,
         estimatedBodyHeight:
           bodyTokenChunks.length > 1
             ? estimateResponseBodyHeight(
                 displayBody,
                 responseBodyWidth,
-                asciiArtEnabled,
-                asciiArtEnabled
-                  ? getAsciiArtLayout(displayBody, responseBodyWidth, interactionSettings.responseBodyFontSize)
-                      .lineHeight
-                  : undefined,
+                // AAは分割しないため、複数ブロックの推定に縮小行高は不要。
+                false,
+                undefined,
                 interactionSettings.responseBodyFontSize,
                 interactionSettings.responseBodyLineHeight,
-                interactionSettings.responseBodyTopMargin,
+                bodyTopMargin,
               )
             : 0,
-        knownBoardUrls: knownBoardUrlSet,
-        knownWacchois: knownBodyWacchois,
         mediaLinks: collapsedBody === null ? getMediaLinks(item) : EMPTY_MEDIA_LINKS,
         responseBodyWidth,
         sourceBody: item.body,
@@ -425,12 +413,15 @@ export function useThreadPresentation(
       getBodyTokenCacheEntry,
       getMediaLinks,
       getResponseDisplay,
+      getResponseAsciiArtEnabled,
+      whitespaceSettingsKey,
       expandedLongResponses,
       interactionSettings.longResponseCollapseEnabled,
       interactionSettings.longResponseThreshold,
       interactionSettings.responseBodyFontSize,
       interactionSettings.responseBodyLineHeight,
-      interactionSettings.responseBodyTopMargin,
+      bodyTopMargin,
+      bodyTokenCacheRef,
       knownBoardUrlSet,
       knownBodyWacchois,
       responseRenderModels,
@@ -624,6 +615,7 @@ export function useThreadPresentation(
       /** 引用元も通常レスと同じ本文・ヘッダー・メディア・操作を使う。 */
       function renderResponse(item: TreeResponse, onBodyLayout: ResponseItemProps["onBodyLayout"], quoted = false) {
         const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
+        const simple = interactionSettings.simpleResponseDisplay;
         const treeIndent = getResponseTreeIndent(item);
         const responseBodyWidth = getResponseContentWidth(
           viewportWidth,
@@ -673,12 +665,18 @@ export function useThreadPresentation(
             revealedWarningMediaUrls={revealedWarningMediaUrls}
             referenceCount={referenceCount}
             tapTargets={tapTargets}
-            nameOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "name", item.index)}
-            displayAlias={getResponseAlias(item)}
-            displayName={getResponseDisplayName(item)}
-            idOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index)}
-            secondaryIdOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index)}
-            wacchoiOccurrence={getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index)}
+            nameOccurrence={
+              simple ? undefined : getResponseIdentityOccurrence(responseIdentityIndex, "name", item.index)
+            }
+            displayAlias={simple ? undefined : getResponseAlias(item)}
+            displayName={simple ? "" : getResponseDisplayName(item)}
+            idOccurrence={simple ? undefined : getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index)}
+            secondaryIdOccurrence={
+              simple ? undefined : getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index)
+            }
+            wacchoiOccurrence={
+              simple ? undefined : getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index)
+            }
             interactionSettings={interactionSettings}
             isOwnPost={ownPostHashes.has(item.hash)}
             isReplyToOwnPost={replyToOwnPostIndexes.has(item.index)}

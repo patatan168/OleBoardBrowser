@@ -231,8 +231,13 @@ export const ResponseItem = memo(function ResponseItem({
   const headerTextLayoutRef = useRef<{ key: string; height: number } | null>(null);
   const pendingHeaderTextLayoutRef = useRef<{ key: string; height: number } | null>(null);
   const [, setHeaderLayoutRevision] = useState(0);
-  const headerLayoutKey = `${item.index}:${responseBodyWidth}:${interactionSettings.responseHeaderFontSize}:${interactionSettings.responseHeaderLineHeight}`;
-  const headerMeasurementKey = `${headerLayoutKey}:${item.hash}:${referenceCount}:${Boolean(ngMatch)}`;
+  const simple = interactionSettings.simpleResponseDisplay;
+  const headerLayoutKey = simple
+    ? `simple:${item.index}:${responseBodyWidth}`
+    : `${item.index}:${responseBodyWidth}:${interactionSettings.responseHeaderFontSize}:${interactionSettings.responseHeaderLineHeight}`;
+  const headerMeasurementKey = simple
+    ? headerLayoutKey
+    : `${headerLayoutKey}:${item.hash}:${referenceCount}:${Boolean(ngMatch)}`;
   const committedHeaderMeasurementKeyRef = useRef(headerMeasurementKey);
   useLayoutEffect(() => {
     committedHeaderMeasurementKeyRef.current = headerMeasurementKey;
@@ -240,19 +245,21 @@ export const ResponseItem = memo(function ResponseItem({
       pendingHeaderTextLayoutRef.current = null;
     };
   }, [headerMeasurementKey]);
-  if (ngMatch) {
+  if (ngMatch || simple) {
     headerTextLayoutRef.current = null;
     pendingHeaderTextLayoutRef.current = null;
   }
   const { onBodyReady: handleBodyContentReady, onHeaderReady: handleHeaderContentReady } = useResponseContentReady(
     headerLayoutKey,
-    headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined,
+    simple ? 0 : headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined,
     bodyTokenChunks,
     !!ngMatch,
     onContentReady,
   );
   const treeIndent = getResponseTreeIndent(item);
-  const highlightLevel = resolveResponseHighlightLevel(interactionSettings.responseHighlightLevels, referenceCount);
+  const highlightLevel = simple
+    ? undefined
+    : resolveResponseHighlightLevel(interactionSettings.responseHighlightLevels, referenceCount);
   const highlightBackgroundColor = highlightLevel
     ? renderTheme.responseHighlightBackgroundColors[highlightLevel.color]
     : undefined;
@@ -390,8 +397,9 @@ export const ResponseItem = memo(function ResponseItem({
       </ResponseLongPressSurface>,
     );
   }
-  const content = (
-    <>
+  /** シンプル表示ではヘッダーの生成と計測を省く。 */
+  const renderHeader = () => {
+    return (
       <ResponseHeaderLayout
         horizontalPadding={interactionSettings.responseHorizontalPadding}
         topPadding={interactionSettings.responseSeparatorBottomPadding}
@@ -698,7 +706,14 @@ export const ResponseItem = memo(function ResponseItem({
           ) : null}
         </ResponseHeaderFlow>
       </ResponseHeaderLayout>
+    );
+  };
+  const content = (
+    <>
+      {!simple && renderHeader()}
       <ResponseBodyContent
+        referenceCount={referenceCount}
+        isOwnPost={isOwnPost}
         quoted={quoted}
         item={item}
         renderTheme={renderTheme}

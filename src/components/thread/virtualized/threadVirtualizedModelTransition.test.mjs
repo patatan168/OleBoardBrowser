@@ -33,3 +33,22 @@ test("途中なら同じレス内の相対位置を維持し、通常のモデ�
   assert.equal(switchOrder(["1", "3", "2", "4", "5"]), 225);
   assert.equal(switchOrder(["1", "3", "4", "5", "2"], false), 425);
 });
+
+test("初期高を保存しない一覧では写しを作らず、保存用の写しは実測後も維持する", () => {
+  const options = {
+    data: ["a", "b"],
+    keyExtractor: (key) => key,
+    getItemLayoutCacheKey: (key) => key,
+    estimatedItemHeight: 110,
+    previousModel: null,
+    logicalOffset: 0,
+    refreshViewportAnchor: null,
+    viewportHeight: 100,
+  };
+  const popup = transition({ ...options, captureInitialHeights: false });
+  assert.equal(popup.initialHeights, undefined);
+  assert.equal(popup.model.totalHeight, 220);
+  const thread = transition({ ...options, captureInitialHeights: true });
+  thread.model.update(1, 160);
+  assert.deepEqual(Array.from(thread.initialHeights), [110, 110]);
+});

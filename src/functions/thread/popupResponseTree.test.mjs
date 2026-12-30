@@ -296,3 +296,43 @@ test("全件を含むポップアップは親を再計算せず、部分表示�
   assert.equal(parent([2]), 2);
   assert.equal(parent([2, 7]), 7);
 });
+
+test("多数の返信経路が一つの根に集まるとき、会話の再分類や重複展開をしない", () => {
+  const items = Array.from({ length: 600 }, (_, i) =>
+    item(
+      i + 1,
+      Array.from({ length: Math.min(i, 80) }, (_, j) => i - j),
+    ),
+  );
+  const targets = new Map(items.map((row) => [row.index, row.anchorTargets]));
+  let reads = 0;
+  const get = targets.get.bind(targets);
+  targets.get = (index) => {
+    reads++;
+    return get(index);
+  };
+  const model = createResponseContextModel(items, targets);
+  const rows = model.createTree([1, 30, 60, 60]);
+  assert.equal(rows.length, items.length);
+  assert.equal(new Set(rows.map((row) => row.index)).size, items.length);
+  assert.ok(rows.every((row) => row.treeConversationRoot === 1));
+  assert.equal(reads, items.length);
+});
+
+test("未来への返信で唯一の根が先頭以外でも、別の根があれば対象外の枝を含めない", () => {
+  const rows = [item(1, [2]), item(2), item(3, [2]), item(4, [3, 2])];
+  const indexes = (items) =>
+    Array.from(createResponseContextTrees(items, [2]), (row) => [row.index, row.treeConversationRoot]);
+  const expected = [
+    [2, 2],
+    [1, 2],
+    [3, 2],
+    [4, 2],
+  ];
+  assert.deepEqual(indexes(rows), expected);
+  assert.deepEqual(indexes([...rows, item(5)]), expected);
+  assert.deepEqual(
+    indexes([item(1), ...rows.slice(1)]),
+    expected.filter(([index]) => index !== 1),
+  );
+});

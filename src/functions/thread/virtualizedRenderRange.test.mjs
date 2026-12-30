@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  calculateVirtualizedDrawRange,
   calculateVirtualizedRenderRange,
   clampVirtualizedOffsetWithinItem,
   clampVirtualizedRenderRange,
@@ -394,4 +395,33 @@ test("静止時だけスレッドの端で余る先読み距離を反対側へ�
   assert.deepEqual(distance(0, 700), { before: 900, after: 900, direction: 0 });
   assert.deepEqual(distance(0, 5000, 4), getAdaptiveVirtualizedDrawDistance(900, 600, 4));
   assert.deepEqual(distance(Number.NaN), getAdaptiveVirtualizedDrawDistance(900, 600, 0));
+});
+
+test("配置だけの計算は通常2回の座標検索で済み、描画件数の上限と可視範囲の優先順を保つ", () => {
+  let calls = 0;
+  const params = {
+    beforeItemLimit: 4,
+    drawDistance: 200,
+    itemCount: 4000,
+    logicalOffset: 20000,
+    maxRenderedItems: 96,
+    viewportHeight: 800,
+    indexAtOffset: (offset) => {
+      calls++;
+      return Math.floor(offset / 50);
+    },
+  };
+  assert.deepEqual(calculateVirtualizedDrawRange(params), { start: 396, end: 420 });
+  assert.equal(calls, 2);
+  for (const maxRenderedItems of [1, 16, 20, 96]) {
+    const input = { ...params, maxRenderedItems };
+    const { rendered, visible } = calculateVirtualizedRenderRange(input);
+    assert.deepEqual(calculateVirtualizedDrawRange(input), rendered);
+    assert.ok(rendered.end - rendered.start + 1 <= maxRenderedItems);
+    if (maxRenderedItems < visible.end - visible.start + 1) {
+      assert.equal(rendered.end, visible.end, "可視行すべてが収まらない場合は従来どおり下端を優先する");
+    } else {
+      assert.ok(rendered.start <= visible.start && rendered.end >= visible.end);
+    }
+  }
 });

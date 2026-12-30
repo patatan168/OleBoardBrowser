@@ -36,7 +36,7 @@ import {
   mayRenderResponseBodyInChunks,
   mayRenderResponseMedia,
 } from "./responseCellPreparation";
-import { ThreadAutoScrollSpeedModal } from "./ThreadAutoScrollSpeedModal";
+import { ThreadAutoScrollSettingsModal } from "./ThreadAutoScrollSettingsModal";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { ThreadScreenProps } from "./ThreadScreen.types";
 import { ThreadSearchFilters } from "./ThreadSearchFilters";
@@ -61,7 +61,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
   const applySurfaceTheme = customColorsEnabled || backgroundImageVisible;
   const [threadActionMenuVisible, setThreadActionMenuVisible] = useState(false);
   const [nextThreadSearchVisible, setNextThreadSearchVisible] = useState(false);
-  const [autoScrollSpeedVisible, setAutoScrollSpeedVisible] = useState(false);
+  const [autoScrollSettingsVisible, setAutoScrollSettingsVisible] = useState(false);
   const firstRenderTracedRef = useRef(false);
   if (!firstRenderTracedRef.current) {
     firstRenderTracedRef.current = true;
@@ -160,7 +160,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     threadDrawDistance,
     dismissError,
     dismissRefreshNotice,
-    handleViewableItemsChanged,
+    handleVisibleRangeChanged,
     handleContentEndStateChange,
     handleContentEndNavigationSnapshotChange,
   } = core;
@@ -251,7 +251,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
 
   const navigation = useThreadNavigation(runtime, core, loader, presentation);
   const {
-    toggleTreeMode,
+    toggleThreadDisplay,
     handleJumpToFirst,
     handleJumpToLatest,
     edgeNavigationPanResponder,
@@ -278,7 +278,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     !composerVisible &&
     !threadActionMenuVisible &&
     !nextThreadSearchVisible &&
-    !autoScrollSpeedVisible;
+    !autoScrollSettingsVisible;
   const historySwipe = useHistorySwipe(
     interactionSettings.historySwipeMapping,
     interactionSettings.historySwipeDistance,
@@ -301,6 +301,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     scope: autoScrollScope,
     listRef,
     speed: interactionSettings.autoScrollSpeed,
+    refreshIntervalSeconds: interactionSettings.autoScrollRefreshIntervalSeconds,
     treeMode,
     available: autoScrollAvailable,
     paused:
@@ -308,7 +309,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       composerVisible ||
       threadActionMenuVisible ||
       nextThreadSearchVisible ||
-      autoScrollSpeedVisible ||
+      autoScrollSettingsVisible ||
       Boolean(searchListAnchorRequest) ||
       showInitialRenderOverlay ||
       loading ||
@@ -347,11 +348,12 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     },
     [handleScrollbarScroll, setAutoScrollScope],
   );
+  const toggleSimpleDisplay = () => toggleThreadDisplay("simpleResponseDisplay");
   const footerActions = createFooterActions(
     interactionSettings.threadFooterActions,
     interactionSettings.threadFooterActionWeights,
     (action) => {
-      if (props.tutorial && (action === "compose" || action === "autoScroll")) return undefined;
+      if (props.tutorial && (action === "compose" || action === "autoScroll" || action === "simple")) return undefined;
       switch (action) {
         case "refresh":
           return offline && !props.layoutTestRefreshDat
@@ -373,8 +375,17 @@ export default function ThreadScreen(props: ThreadScreenProps) {
           return {
             label: treeMode ? "通常表示" : "ツリー表示",
             icon: "tree",
-            onPress: toggleTreeMode,
+            onPress: () => toggleThreadDisplay("threadTreeMode"),
+            onLongPress: props.tutorial ? undefined : toggleSimpleDisplay,
+            accessibilityHint: props.tutorial ? undefined : "長押しでシンプル表示を切り替え",
             active: treeMode,
+          };
+        case "simple":
+          return {
+            label: "シンプル表示",
+            icon: "simple",
+            active: interactionSettings.simpleResponseDisplay,
+            onPress: toggleSimpleDisplay,
           };
         case "first":
           return {
@@ -404,13 +415,13 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                 ? "自動スクロールを停止、末尾で待機中"
                 : "自動スクロールを停止"
               : "自動スクロール",
-            accessibilityHint: "長押しで速度を調整",
+            accessibilityHint: "長押しで速度とレス取得間隔を調整",
             icon: autoScroll.enabled ? "stop" : "autoScroll",
             active: autoScroll.enabled,
             disabled:
               !autoScroll.enabled && (!autoScrollAvailable || showInitialRenderOverlay || displayedDat.length === 0),
             onPress: () => setAutoScrollScope(autoScroll.enabled ? null : autoScrollScope),
-            onLongPress: () => setAutoScrollSpeedVisible(true),
+            onLongPress: () => setAutoScrollSettingsVisible(true),
           };
         case "compose":
           return offline && !props.layoutTestPost
@@ -577,7 +588,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
             <ThreadSearchFilters width={width} selected={searchFilters} onToggle={toggleSearchFilter} />
           ) : null
         }
-        reduceTitleFontSize
+        isThreadTitle
         cacheAndroidDrawing={Platform.OS === "android"}
         onTitleLayoutReady={props.onPresentationReady}
         onOpenMenu={onOpenMenu}
@@ -650,7 +661,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                     initialEstimatedItemHeights={initialEstimatedItemHeights}
                     initialDataReady={!loading || canRevealInitialPreview}
                     keyExtractor={keyExtractor}
-                    retainedItemsResetKey={treeMode ? "tree" : "normal"}
+                    retainedItemsResetKey={`${treeMode ? "tree" : "normal"}:${interactionSettings.simpleResponseDisplay}`}
                     ListFooterComponent={listFooter}
                     renderItem={renderItem}
                     initialScrollIndex={
@@ -696,7 +707,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                     onLoad={handleInitialListLoad}
                     onInitialEstimatedItemHeightsReady={handleInitialEstimatedItemHeightsReady}
                     onResponseContentSizeChange={handleResponseContentSizeChange}
-                    onViewableItemsChanged={handleViewableItemsChanged}
+                    onVisibleRangeChanged={handleVisibleRangeChanged}
                     pullUpRefreshDistance={interactionSettings.pullUpRefreshDistance}
                     scrollEnabled={responseActionTarget === null}
                     scrollEventThrottle={16}
@@ -850,12 +861,12 @@ export default function ThreadScreen(props: ThreadScreenProps) {
       {error ? (
         <TransientErrorBadge message={errorSummary ?? "スレッドを開けませんでした"} onDismiss={dismissError} />
       ) : null}
-      {autoScrollSpeedVisible ? (
-        <ThreadAutoScrollSpeedModal
-          speed={interactionSettings.autoScrollSpeed}
-          onClose={(speed) => {
-            setAutoScrollSpeedVisible(false);
-            if (speed !== interactionSettings.autoScrollSpeed) props.onSaveAutoScrollSpeed?.(speed);
+      {autoScrollSettingsVisible ? (
+        <ThreadAutoScrollSettingsModal
+          settings={interactionSettings}
+          onClose={(changes) => {
+            setAutoScrollSettingsVisible(false);
+            if (changes) props.onSaveAutoScrollSettings?.(changes);
           }}
         />
       ) : null}

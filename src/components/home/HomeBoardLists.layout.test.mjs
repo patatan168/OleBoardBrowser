@@ -14,7 +14,7 @@ const { homeStyles: styles } = loadTypeScriptModule(new URL("./HomeBoardLists.ts
   react: { memo: (component) => component },
   "react/jsx-runtime": {},
   "react-native": { StyleSheet: { create: (styles) => styles, hairlineWidth: 0.5 } },
-  "@/components/common/SearchHighlightedText": {},
+  "@/components/common/PhraseTitle": {},
   "@/components/common/useWindowDimensions": {},
   "@/components/home/BoardVirtualizedList": {},
   "@/components/theme/AppThemeProvider": {},

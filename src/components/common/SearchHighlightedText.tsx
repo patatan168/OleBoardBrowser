@@ -11,6 +11,8 @@ type Props = {
   backgroundColor: string;
   orMode?: boolean;
   regexMode?: boolean;
+  /** 検索位置を確定した後に、タイトルの改行制御を適用する。 */
+  formatPart?: (text: string, start: number) => string;
   /** レス本文から指定された時だけ板別の常設マーカーを重ねる。 */
   markers?: BodyWordMarkers | null;
 };
@@ -104,6 +106,7 @@ export const SearchHighlightedText = memo(function SearchHighlightedText({
   backgroundColor,
   orMode = false,
   regexMode = false,
+  formatPart,
   markers,
 }: Props) {
   const searching = Boolean(query.trim());
@@ -126,8 +129,10 @@ export const SearchHighlightedText = memo(function SearchHighlightedText({
   return parts.map((part) =>
     part.highlighted ? (
       <Text key={`match-${part.start}`} style={{ backgroundColor }}>
-        {part.text}
+        {formatPart ? formatPart(part.text, part.start) : part.text}
       </Text>
+    ) : formatPart ? (
+      formatPart(part.text, part.start)
     ) : (
       part.text
     ),

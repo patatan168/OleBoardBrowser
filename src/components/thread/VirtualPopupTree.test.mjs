@@ -1,0 +1,84 @@
+/** 大きなツリーの初回描画を参照元周辺に限定し、実測後の整列を検証する。 */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
+import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+
+for (const [end, height, position] of [
+  [false, 80, 0.5],
+  [false, 900, 0],
+  [true, 900, 1],
+]) {
+  test(`大規模ツリーを実測位置に合わせる end=${end} height=${height}`, () => {
+    const f = componentFixture();
+    const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
+      react: f.react,
+      "react/jsx-runtime": f.jsx,
+      "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
+    });
+    const tree = Array.from({ length: 2000 }, (_, index) => ({ index: index + 1, body: "本文", hash: String(index) }));
+    const calls = [],
+      rows = [];
+    const initialIndex = end ? 1999 : 1300;
+    const list = f.render(VirtualPopupTree, {
+      tree,
+      initialIndex,
+      initialScrollToEnd: end,
+      viewportHeight: 600,
+      interactionEnabled: true,
+      renderRow: (...args) => rows.push(args),
+      layoutKey: "key",
+      estimatedHeight: 120,
+      mediaVisibility: {},
+    });
+    assert.equal(list.type, "List");
+    assert.equal(list.props.persistentScrollbar, true);
+    assert.equal(list.props.mayRenderItemBodyInChunks(), false);
+    assert.equal(list.props.initialScrollIndex, initialIndex);
+    assert.equal(list.props.estimatedItemHeight, 120);
+    assert.equal(list.props.initialScrollAlignment, end ? "end" : "center");
+    assert.equal(rows.length, 0);
+    const ready = () => {};
+    list.props.renderItem({ item: tree[initialIndex], index: initialIndex, onContentReady: ready });
+    assert.deepEqual(rows, [[tree[initialIndex], initialIndex, ready]]);
+    list.props.ref.current = { getLayout: () => ({ height }), scrollToIndex: (args) => calls.push({ ...args }) };
+    list.props.onLoad();
+    list.props.onScrollBeginDrag();
+    list.props.onLoad();
+    assert.deepEqual(calls, [{ index: initialIndex, viewPosition: position, animated: false }]);
+  });
+}
+
+test("参照元を切り替えても他の行の実測高を共有し、字下げと表示設定が違えば分ける", () => {
+  const f = componentFixture();
+  const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
+    react: f.react,
+    "react/jsx-runtime": f.jsx,
+    "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
+  });
+  const key = (sourceResponseNumber, layoutKey, treeIndentLevel = 2) =>
+    f
+      .render(VirtualPopupTree, { mediaVisibility: {}, sourceResponseNumber, layoutKey })
+      .props.getItemLayoutCacheKey({ hash: "item", index: 5, treeIndentLevel });
+  const original = key(1, "normal");
+  assert.equal(key(2, "normal"), original);
+  assert.notEqual(key(5, "normal"), original);
+  assert.notEqual(key(1, "normal", 3), original);
+  assert.notEqual(key(1, "wide"), original);
+  for (let i = 0; i < 12; i++) key(1, String(i));
+  assert.notEqual(key(1, "new"), original);
+});
+
+test("先頭のレスを開く場合は初回表示後のスクロールを重複発行しない", () => {
+  const f = componentFixture();
+  const { VirtualPopupTree } = loadProjectModule(new URL("./VirtualPopupTree.tsx", import.meta.url), {
+    react: f.react,
+    "react/jsx-runtime": f.jsx,
+    "./ThreadVirtualizedList": { ThreadVirtualizedList: "List" },
+  });
+  const props = { initialIndex: 0, initialScrollToEnd: false, mediaVisibility: {}, getPreparedItemHeight: () => 250 };
+  const list = f.render(VirtualPopupTree, props);
+  assert.equal(list.props.getPreparedItemHeight, props.getPreparedItemHeight);
+  list.props.ref.current = { getLayout: assert.fail, scrollToIndex: assert.fail };
+  list.props.onLoad();
+});

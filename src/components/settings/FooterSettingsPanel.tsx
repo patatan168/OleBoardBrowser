@@ -55,6 +55,7 @@ const FOOTER_PREVIEW_PRESENTATION: Record<
   refresh: { icon: "refresh", label: "更新" },
   search: { icon: "search", label: "検索" },
   tree: { icon: "tree", label: "ツリー" },
+  simple: { icon: "simple", label: "シンプル表示" },
   first: { icon: "first", label: "先頭へ" },
   latest: { icon: "latest", label: "末尾へ" },
   autoScroll: { icon: "autoScroll", label: "自動スクロール" },
@@ -107,6 +108,7 @@ function FooterCustomizationCard<Action extends FooterAction>({
     key: action,
     ...FOOTER_PREVIEW_PRESENTATION[action],
     onPress: ignorePreviewPress,
+    onLongPress: action === "tree" || action === "autoScroll" ? ignorePreviewPress : undefined,
     weight: weights[action] ?? MIN_FOOTER_ACTION_WEIGHT,
   }));
 
@@ -335,7 +337,7 @@ export function FooterSettingsPanel({ settings, onSave }: Props) {
       />
       <FooterCustomizationCard<ThreadFooterAction>
         actions={displaySettings.threadFooterActions}
-        description="3〜5個のショートカットを表示します。上下ボタンで左からの並び順を変更できます。"
+        description="3〜5個を選び、上下ボタンで並べ替えます。ツリー表示の長押しでシンプル表示を切り替え、自動スクロールの長押しで速度とレス取得間隔を調整できます。"
         displayMode={displaySettings.footerDisplayMode}
         maximum={MAX_THREAD_FOOTER_ACTIONS}
         minimum={MIN_THREAD_FOOTER_ACTIONS}

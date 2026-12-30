@@ -7,18 +7,17 @@ import { settingsPanelStyles } from "@/components/settings/settingsPanelStyles";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
 import {
-  AUTO_SCROLL_SPEED_STEP,
+  AUTO_SCROLL_REFRESH_SECONDS,
+  AUTO_SCROLL_SPEED,
   getResponseHighlightPalette,
   getSearchHighlightPalette,
   type InteractionSettings,
-  MAX_AUTO_SCROLL_SPEED,
   MAX_PULL_UP_REFRESH_DISTANCE,
   MAX_RESPONSE_HIGHLIGHT_LEVELS,
   MAX_RESPONSE_REFERENCE_THRESHOLD,
   MAX_THREAD_SCROLL_STOP_STRENGTH,
   MAX_THREAD_SCROLLBAR_STATIONARY_TOUCH_SLOP,
   MAX_THREAD_SCROLLBAR_WIDTH,
-  MIN_AUTO_SCROLL_SPEED,
   MIN_PULL_UP_REFRESH_DISTANCE,
   MIN_RESPONSE_REFERENCE_THRESHOLD,
   MIN_THREAD_SCROLL_STOP_STRENGTH,
@@ -287,17 +286,28 @@ export function InteractionSettingsPanel({ settings, onSave }: Props) {
         <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>自動スクロールの速度</Text>
         <NumericStepper
           value={displaySettings.autoScrollSpeed}
-          minimum={MIN_AUTO_SCROLL_SPEED}
-          maximum={MAX_AUTO_SCROLL_SPEED}
-          step={AUTO_SCROLL_SPEED_STEP}
+          {...AUTO_SCROLL_SPEED}
           suffix="dp/秒"
           decreaseLabel="自動スクロールを遅くする"
           increaseLabel="自動スクロールを速くする"
           inputLabel="自動スクロールの速度を入力"
           onCommit={(autoScrollSpeed) => updateSetting({ autoScrollSpeed })}
         />
+        <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>
+          自動スクロールのレス取得間隔
+        </Text>
+        <NumericStepper
+          value={displaySettings.autoScrollRefreshIntervalSeconds}
+          {...AUTO_SCROLL_REFRESH_SECONDS}
+          suffix="秒"
+          decreaseLabel="レス取得間隔を短くする"
+          increaseLabel="レス取得間隔を長くする"
+          inputLabel="レス取得間隔を秒で入力"
+          onCommit={(autoScrollRefreshIntervalSeconds) => updateSetting({ autoScrollRefreshIntervalSeconds })}
+        />
         <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
-          フッターの「自動スクロール」を長押しすると、スレッドを開いたまま速度を変更できます。
+          末尾で新着レスを確認する間隔です（{AUTO_SCROLL_REFRESH_SECONDS.minimum}〜{AUTO_SCROLL_REFRESH_SECONDS.maximum}
+          秒）。フッターの「自動スクロール」長押しでも速度と間隔を変更できます。
         </Text>
       </View>
       <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>

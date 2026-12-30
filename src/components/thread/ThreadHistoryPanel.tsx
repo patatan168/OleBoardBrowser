@@ -1,6 +1,7 @@
 /** 閲覧履歴と新着レス数を表示し、選択した履歴を削除する。 */
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { PhraseTitle } from "@/components/common/PhraseTitle";
 import { IgnoreHistorySwipeContext, WEB_HISTORY_SWIPE_SCROLL_STYLE } from "@/components/navigation/useHistorySwipe";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
@@ -323,7 +324,8 @@ export function ThreadHistoryPanel({
                 <View pointerEvents="none" style={[styles.marker, { backgroundColor: FAVORITE_COLORS[rating] }]} />
               ) : null}
               <View style={styles.rowContent}>
-                <Text
+                <PhraseTitle
+                  isThreadTitle
                   numberOfLines={2}
                   style={[
                     styles.threadTitle,
@@ -332,7 +334,7 @@ export function ThreadHistoryPanel({
                   ]}
                 >
                   {item.title}
-                </Text>
+                </PhraseTitle>
                 <View style={styles.metaRow}>
                   <Text
                     numberOfLines={1}

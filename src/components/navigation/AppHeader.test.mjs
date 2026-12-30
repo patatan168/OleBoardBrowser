@@ -1,7 +1,9 @@
 /** 横画面の全ヘッダー操作に、広い押下領域と既存の押下処理を確保する。 */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
+import * as phraseLayout from "../../functions/common/phraseLayout.ts";
 
 const jsx = (type, props) => ({ type, props });
 function renderHeader(width, height, calls, buttonHeight = 48, onOpenCategories, options = {}) {
@@ -37,6 +39,7 @@ function renderHeader(width, height, calls, buttonHeight = 48, onOpenCategories,
       useAppThemeSettings: () => ({ settings: { landscapeHeaderButtonHeight: buttonHeight } }),
     },
     "@/functions/settings/themeSettings": {},
+    "@/functions/common/phraseLayout": phraseLayout,
   });
   return AppHeader({
     title: "長いスレッドタイトルを表示する検証",
@@ -44,7 +47,7 @@ function renderHeader(width, height, calls, buttonHeight = 48, onOpenCategories,
     onOpenMenu: () => calls.push("menu"),
     onToggleSearch: () => calls.push("search"),
     onOpenCategories,
-    fitShortTitleWrap: options.fitShortTitleWrap,
+    isThreadTitle: options.isThreadTitle,
     onOpenActions: () => calls.push("actions"),
   });
 }
@@ -98,9 +101,9 @@ function renderTitleArea(options) {
   );
 }
 
-test("板一覧だけ末尾1〜2文字の折り返しを縮め、同じ2行でも3文字に増えたら戻す", () => {
-  for (const fitShortTitleWrap of [true, false]) {
-    const options = { fitShortTitleWrap };
+test("全タイトルで末尾1〜2文字の折り返しを縮め、同じ2行でも3文字に増えたら戻す", () => {
+  for (const isThreadTitle of [true, false]) {
+    const options = { isThreadTitle };
     const titleNodes = () => renderTitleArea(options).props.children.flat();
     for (const tail of ["覧", "一覧", "板一覧"]) {
       const [base, compact, small] = titleNodes();
@@ -115,16 +118,16 @@ test("板一覧だけ末尾1〜2文字の折り返しを縮め、同じ2行で�
       compact.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル", y: 0, height: 22 }] } });
       small.props.onTextLayout({ nativeEvent: { lines: [{ text: "タイトル", y: 0, height: 18 }] } });
       const shown = titleNodes().at(-1);
-      const fit = fitShortTitleWrap && tail.length <= 2;
+      const fit = tail.length <= 2;
       assert.equal(shown.props.numberOfLines, fit ? 1 : 3);
-      assert.equal(flatten(shown.props.style).fontSize, fit ? 14.4 : 18);
+      assert.equal(flatten(shown.props.style).fontSize, (fit ? 14.4 : 18) - Number(isThreadTitle));
     }
   }
 });
 
 test("Androidの掲示板名と板名はフォントの上下余白を含めて測り、最終行が収まる高さで表示する", () => {
-  for (const fitShortTitleWrap of [true, false]) {
-    const options = { fitShortTitleWrap };
+  for (const isThreadTitle of [true, false]) {
+    const options = { isThreadTitle };
     const area = renderTitleArea(options);
     assert.equal(flatten(area.props.style).alignSelf, "stretch");
     const nodes = area.props.children.flat();
@@ -133,10 +136,38 @@ test("Androidの掲示板名と板名はフォントの上下余白を含めて�
       assert.equal(style.includeFontPadding, true);
       assert.equal(style.lineHeight, undefined);
     }
-    for (const [i, height] of [26, 22, 19].entries()) {
+    for (const [i, height] of (isThreadTitle ? [26, 22, 19, 19] : [26, 22, 19]).entries()) {
       const lines = [0, 1, 2].map((n) => ({ text: "掲示板", y: n * height, height }));
       nodes[i].props.onTextLayout({ nativeEvent: { lines } });
     }
     assert.equal(renderTitleArea(options).props.children.flat().at(-1).props.numberOfLines, 2);
+  }
+});
+
+test("スレッド名は従来の12で収まる場合は維持し、収まらない場合だけ11で再計測した行数を使う", () => {
+  const options = { isThreadTitle: true };
+  const nodes = () => renderTitleArea(options).props.children.flat();
+  const measure = (index, height, count) =>
+    nodes()[index].props.onTextLayout({
+      nativeEvent: { lines: Array.from({ length: count }, (_, i) => ({ text: "ニュース", height, y: i * height })) },
+    });
+  measure(0, 24, 5);
+  measure(1, 20, 4);
+  measure(2, 18, 3);
+  measure(3, 17, 3);
+  assert.equal(flatten(nodes().at(-1).props.style).fontSize, 12);
+  measure(2, 18, 4);
+  assert.equal(flatten(nodes().at(-1).props.style).fontSize, 11);
+  assert.equal(nodes().at(-1).props.numberOfLines, 3);
+  assert.equal(flatten(nodes()[3].props.style).fontSize, 11);
+  assert.equal(renderTitleArea({ isThreadTitle: false }).props.children.flat().length, 4);
+});
+
+test("スレッド名だけ表示と計測の両方で単語の改行制御を外す", () => {
+  const original = "長いスレッドタイトルを表示する検証";
+  for (const isThreadTitle of [true, false]) {
+    const nodes = renderTitleArea({ isThreadTitle }).props.children.flat();
+    const expected = isThreadTitle ? original : phraseLayout.formatPhraseTitle(original);
+    for (const node of nodes) assert.equal(node.props.children, expected);
   }
 });

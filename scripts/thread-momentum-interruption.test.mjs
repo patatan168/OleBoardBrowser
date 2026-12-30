@@ -123,6 +123,7 @@ test("本文フリックで物理先頭に着いたら、先頭より上に出�
   const context = {
     Platform: { OS: "android" },
     supportsNativeScrollCorrection: true,
+    initialScrollAlignment: undefined,
     CONTENT_START_TOLERANCE: 1,
     observeScrollMotion: (...args) => motion.push(args),
     webScrollCommand: null,
@@ -163,6 +164,10 @@ test("本文フリックで物理先頭に着いたら、先頭より上に出�
   observe(0);
   assert.equal(context.correctionDebtRef.current, 60, "先頭に空白を作らない補正は維持する");
   assert.equal(visual.length, 1);
+  context.initialScrollAlignment = "center";
+  observe(0);
+  assert.equal(context.correctionDebtRef.current, 0, "途中から開いたポップアップでは先頭のレスが隠れない");
+  assert.deepEqual(visual.at(-1), [0, true]);
 });
 
 test("通常の連続移動は補正用stateを更新せず、補正要求と取消だけを一度ずつ渡す", () => {

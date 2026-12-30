@@ -62,6 +62,8 @@ export type ThreadVirtualizedListHandle = {
   getContentEndNavigationSnapshot: () => ThreadVirtualizedListContentEndNavigationSnapshot;
   /** 現在の高さモデルで、指定した論理offsetを含む項目indexを返す。 */
   getIndexAtOffset: (offset: number) => number;
+  /** 現在の一覧から行キーの位置を取得する。存在しないキーは -1。 */
+  getIndexForItemKey: (key: string) => number;
   getLayout: (index: number) => ThreadVirtualizedListLayout | undefined;
   /** バーの中心位置を計算する前に、移動先の未実測AAと近傍の高さを準備する。 */
   prepareScrollTarget?: (position: number) => void;
@@ -115,12 +117,8 @@ export type ThreadVirtualizedListHandle = {
   cancelCompetingTouchGesture: () => void;
 };
 
-export type ThreadVirtualizedViewToken<T> = {
-  index: number;
-  isViewable: true;
-  item: T;
-  key: string;
-};
+/** 表示順の両端（含む）と、その範囲を算出した同じ世代のデータを渡す。 */
+export type ThreadVisibleRangeHandler<T> = (start: number, end: number, items: readonly T[]) => void;
 
 export type ThreadVirtualizedRenderItemInfo<T> = {
   item: T;
@@ -146,6 +144,7 @@ export type ThreadVirtualizedListProps<T> = Pick<
   | "scrollEnabled"
   | "scrollEventThrottle"
   | "showsVerticalScrollIndicator"
+  | "persistentScrollbar"
 > & {
   /** 縦スクロールを待たせず、同じDetector内で同時に認識する画面固有ジェスチャー。 */
   simultaneousGesture?: GestureType | LegacyComposedGesture;
@@ -159,12 +158,13 @@ export type ThreadVirtualizedListProps<T> = Pick<
   readBoundaryAnchor?: ReadBoundaryAnchor;
   data: readonly T[];
   drawDistance: number;
-  estimatedItemHeight?: (item: T, index: number) => number;
+  /** 全行で共通の推定高は数値で渡し、行ごとの推定値キャッシュを使わない。 */
+  estimatedItemHeight?: number | ((item: T, index: number) => number);
   /** 本文解析を行わずに取得できる、先読み1件の相対生成コスト。 */
   getItemMountCost?: (item: T, index: number) => number;
   /** 段階描画の可能性がない項目には、本文先読み範囲の変化を伝えない。 */
   mayRenderItemBodyInChunks?: (item: T) => boolean;
-  /** メディアなしと確定した項目には、メディア先読み範囲の変化を伝えない。 */
+  /** 画像先読み対象の行を指定する。省略時は一覧側で画像の可視範囲を管理しない。 */
   mayRenderItemMedia?: (item: T) => boolean;
   /** 実表示する未実測セルだけ、AAなどの表示条件を反映した推定高へ更新する。 */
   getPreparedItemHeight?: (item: T, index: number) => number | undefined;
@@ -178,6 +178,8 @@ export type ThreadVirtualizedListProps<T> = Pick<
   /** 部分プレビューの間はfalseとし、初回のヘッダー件数が揃うまで完了通知を保留する。 */
   initialDataReady?: boolean;
   initialScrollIndex?: number;
+  /** 可変高のポップアップで、初回から対象行の前後を描画する。 */
+  initialScrollAlignment?: "center" | "end";
   /** 親レイアウトで先に確定した初回表示領域高。初回描画範囲の算出だけに使う。 */
   initialViewportHeight?: number;
   /** 保存レス内の位置。既読境界アンカーがなければ初期座標へ直接加算する。 */
@@ -200,7 +202,7 @@ export type ThreadVirtualizedListProps<T> = Pick<
   onInitialEstimatedItemHeightsReady?: (heights: readonly number[]) => void;
   onResponseContentSizeChange?: (height: number) => void;
   onWebUserScrollStart?: () => void;
-  onViewableItemsChanged?: (info: { viewableItems: ThreadVirtualizedViewToken<T>[] }) => void;
+  onVisibleRangeChanged?: ThreadVisibleRangeHandler<T>;
   pullUpRefreshDistance: number;
   renderItem: (info: ThreadVirtualizedRenderItemInfo<T>) => ReactElement | null;
   anchorRequest?: ThreadVirtualizedListAnchorRequest | null;

@@ -65,6 +65,7 @@ for (const initialScrollToEnd of [false, true]) {
             },
           },
           "react/jsx-runtime": f.jsx,
+          "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
           "react-native": new Proxy(
             {
               StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
@@ -151,8 +152,11 @@ for (const initialScrollToEnd of [false, true]) {
       const popup = f.nodes(f.render(Popup, props));
       const panel = popup.find((node) => typeof node.type === "function");
       assert.equal(panel.props.focusedResponseNumber, 4);
+      const measured = f
+        .nodes(f.render(panel.type, panel.props))
+        .find((node) => node.type?.name === "MeasuredPopupTree");
       refs.length = 0;
-      const nodes = f.nodes(f.render(panel.type, panel.props));
+      const nodes = f.nodes(f.render(measured.type, measured.props));
       const scroll = nodes.find((node) => node.type === "ScrollView");
       const content = scroll.props.children;
       const rows = content.props.children;
@@ -199,6 +203,29 @@ for (const initialScrollToEnd of [false, true]) {
       assert.equal(style(parent).backgroundColor, undefined, "別の枝に移った行も返信先番号だけを表示する");
       header.find((node) => node.type === "ResponseJumpButton").props.onPress();
       assert.deepEqual(jumps, [4]);
+      const many = Array.from({ length: 2000 }, (_, i) => ({ ...items[0], index: i + 1, anchorTargets: i ? [1] : [] }));
+      const largePanel = f
+        .nodes(
+          f.render(Popup, {
+            ...props,
+            targets: [1],
+            sourceResponseNumber: 1301,
+            contextModel: createResponseContextModel(many),
+          }),
+        )
+        .find((node) => typeof node.type === "function");
+      const largeNodes = f.nodes(f.render(largePanel.type, largePanel.props));
+      const virtual = largeNodes.find((node) => node.type?.name === "VirtualPopupTree");
+      assert.equal(virtual.props.initialIndex, initialScrollToEnd ? 1999 : 1300);
+      assert.equal(virtual.props.tree.length, 2000);
+      const hint = { ...items[0], bodyLayoutHint: 18000, body: "" };
+      const estimate = virtual.props.getPreparedItemHeight;
+      assert.ok(estimate(hint) > virtual.props.estimatedHeight);
+      assert.ok(estimate({ ...hint, treeIndentLevel: 10 }) > estimate(hint));
+      assert.ok(!largeNodes.some((node) => node.props.item));
+      const row = virtual.props.renderRow(virtual.props.tree[1300], 1300, () => {});
+      assert.equal(row.props.indent, 8);
+      assert.equal(row.props.sourceResponseNumber, 1301);
     },
   );
 }

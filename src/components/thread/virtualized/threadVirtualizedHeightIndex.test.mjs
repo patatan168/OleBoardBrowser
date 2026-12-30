@@ -65,3 +65,67 @@ test("位置が同じキーでも、重複する行は従来どおり最後の�
   assert.equal(next.isRangeLayoutObserved(0, 0), true);
   assert.equal(next.indexForItemKey("same"), 0);
 });
+
+test("一定の推定高は共有キャッシュを占有せず、実測高だけを再利用する", () => {
+  clearThreadVirtualizedHeightCaches();
+  const create = (estimate) =>
+    new HeightIndex(
+      ["a", "b"],
+      (key) => key,
+      estimate,
+      (key) => key,
+    );
+  assert.deepEqual(Array.from(create(120).heights), [120, 120]);
+  rememberMeasuredHeight("a", 95);
+  assert.deepEqual(Array.from(create(145).heights), [95, 145]);
+  assert.deepEqual(Array.from(create(() => 175).heights), [95, 175]);
+  assert.deepEqual(Array.from(create(140).heights), [95, 140]);
+});
+
+test("共通推定高から始めるツリーも既存の実測高を優先し、未計測行だけ補正する", () => {
+  clearThreadVirtualizedHeightCaches();
+  rememberMeasuredHeight("b", 80);
+  const index = new HeightIndex(
+    ["a", "b", "c"],
+    (key) => key,
+    120,
+    (key) => key,
+  );
+  assert.deepEqual(Array.from(index.heights), [120, 80, 120]);
+  assert.equal(index.indexForItemKey("b"), 1);
+  assert.equal(index.isRangeMeasured(1, 1), true);
+  assert.equal(index.isRangeLayoutObserved(1, 1), false);
+  assert.equal(index.getStableHeight(1), 80);
+  assert.equal(index.updateEstimate(1, 300), 0);
+  assert.equal(index.updateEstimate(0, 220), 100);
+  assert.equal(index.offsetForIndex(2), 300);
+  assert.equal(index.indexAtOffset(300), 2);
+  assert.equal(index.totalHeight, 420);
+  clearThreadVirtualizedHeightCaches();
+});
+
+test("推定と実測の更新後も総高さと座標の境界が一致する", () => {
+  clearThreadVirtualizedHeightCaches();
+  for (const length of [0, 1, 2, 3, 16, 17, 31, 32, 33, 4000]) {
+    const items = Array.from({ length }, (_, i) => ({ key: String(i), cacheKey: String(i), estimate: 10 }));
+    const model = createHeightIndex(items);
+    assert.equal(model.totalHeight, length * 10);
+    if (!length) {
+      assert.equal(model.indexAtOffset(0), -1);
+      continue;
+    }
+    const middle = Math.floor(length / 2);
+    model.updateEstimate(middle, 11.25);
+    assert.equal(model.totalHeight, length * 10 + 1.25);
+    model.update(middle, 9.5);
+    assert.equal(model.totalHeight, length * 10 - 0.5);
+    assert.equal(model.updateEstimate(middle, 50), 0);
+    assert.equal(model.indexAtOffset(-100), 0);
+    assert.equal(model.indexAtOffset(Infinity), length - 1);
+    for (let i = 1; i < length; i++) {
+      const edge = i * 10 - (i > middle ? 0.5 : 0);
+      assert.equal(model.indexAtOffset(edge), i);
+      assert.equal(model.indexAtOffset(edge - 0.25), i - 1);
+    }
+  }
+});

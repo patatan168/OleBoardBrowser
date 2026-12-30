@@ -68,3 +68,14 @@ test("検索条件を繰り返しても通常一覧と現在表示件数を超�
     assert.equal(cache.size, normalItems.length + currentItems.length);
   }
 });
+
+test("初回ツリーは配列を共有し、参照の差し替え時は元の配列を変更しない", () => {
+  const cache = new Map();
+  const rows = [response("one"), response("two")];
+  assert.equal(reuseAndPruneDisplayedResponses(rows, cache), rows);
+  const next = rows.map((row) => ({ ...row }));
+  const result = reuseAndPruneDisplayedResponses(next, cache);
+  assert.notEqual(result, next);
+  assert.equal(result[0], rows[0]);
+  assert.notEqual(next[0], rows[0]);
+});

@@ -31,9 +31,9 @@ const STORAGE_KEY = "interaction-settings-v1";
 export const MIN_RESPONSE_REFERENCE_THRESHOLD = 1;
 export const MAX_RESPONSE_REFERENCE_THRESHOLD = 20;
 export const MAX_RESPONSE_HIGHLIGHT_LEVELS = 4;
-export const MIN_AUTO_SCROLL_SPEED = 20;
-export const MAX_AUTO_SCROLL_SPEED = 600;
-export const AUTO_SCROLL_SPEED_STEP = 10;
+/** 設定画面、長押し、保存データの補正で同じ範囲と刻みを使う。 */
+export const AUTO_SCROLL_SPEED = { minimum: 20, maximum: 600, step: 10 } as const;
+export const AUTO_SCROLL_REFRESH_SECONDS = { minimum: 5, maximum: 300, step: 1 } as const;
 export const MIN_THREAD_SCROLLBAR_WIDTH = 20;
 export const MAX_THREAD_SCROLLBAR_WIDTH = 64;
 export const THREAD_SCROLLBAR_WIDTH_STEP = 4;
@@ -130,12 +130,14 @@ export const THREAD_FOOTER_ACTION_OPTIONS = [
   { value: "refresh", label: "レス更新" },
   { value: "search", label: "検索" },
   { value: "tree", label: "ツリー表示" },
+  { value: "simple", label: "シンプル表示" },
   { value: "first", label: "先頭へ" },
   { value: "latest", label: "末尾へ" },
   { value: "autoScroll", label: "自動スクロール" },
   { value: "compose", label: "書き込む" },
 ] as const;
 
+export type ThreadDisplayModeKey = "threadTreeMode" | "simpleResponseDisplay";
 export type ThreadFooterAction = (typeof THREAD_FOOTER_ACTION_OPTIONS)[number]["value"];
 export const MIN_THREAD_FOOTER_ACTIONS = 3;
 export const MAX_THREAD_FOOTER_ACTIONS = 5;
@@ -225,9 +227,13 @@ export type InteractionSettings = {
   historySwipeDistance: number;
   /** 全スレッドで最後に選んだ表示順を共有する。 */
   threadTreeMode: boolean;
+  /** ツリーの並び順に関係なく、レス番号を本文の先頭に表示する。 */
+  simpleResponseDisplay: boolean;
   anchorTargetLimitEnabled: boolean;
   anchorTargetLimit: number;
   autoScrollSpeed: number;
+  /** 自動スクロールが末尾に到達してから新着レスを確認する間隔（秒）。 */
+  autoScrollRefreshIntervalSeconds: number;
   threadActionLongPressDelay: number;
   responseActionFlickMapping: ResponseActionFlickMapping;
   /** 保存名を維持しつつ、レス・板・スレッド一覧で共用するスクロールバー設定。 */
@@ -251,6 +257,9 @@ export type InteractionSettings = {
   boardListFooterActionWeights: FooterActionWeights<BoardListFooterAction>;
   footerDisplayMode: FooterDisplayMode;
 };
+
+/** 長押しで編集する項目だけを現在の操作設定へ反映する。 */
+export type AutoScrollSettings = Pick<InteractionSettings, "autoScrollSpeed" | "autoScrollRefreshIntervalSeconds">;
 
 export const DEFAULT_INTERACTION_SETTINGS: InteractionSettings = {
   developerMode: false,
@@ -280,9 +289,11 @@ export const DEFAULT_INTERACTION_SETTINGS: InteractionSettings = {
   historySwipeMapping: DEFAULT_HISTORY_SWIPE_MAPPING,
   historySwipeDistance: DEFAULT_HISTORY_SWIPE_DISTANCE,
   threadTreeMode: false,
+  simpleResponseDisplay: false,
   anchorTargetLimitEnabled: true,
   anchorTargetLimit: DEFAULT_ANCHOR_TARGET_LIMIT,
   autoScrollSpeed: 120,
+  autoScrollRefreshIntervalSeconds: 15,
   threadActionLongPressDelay: DEFAULT_THREAD_ACTION_LONG_PRESS_DELAY_MS,
   responseActionFlickMapping: DEFAULT_RESPONSE_ACTION_FLICK_MAPPING,
   threadScrollbarEnabled: true,
@@ -639,6 +650,7 @@ export function normalizeInteractionSettings(value: unknown): InteractionSetting
       HISTORY_SWIPE_DISTANCE_STEP,
     ),
     threadTreeMode: settings.threadTreeMode === true,
+    simpleResponseDisplay: settings.simpleResponseDisplay === true,
     anchorTargetLimitEnabled: settings.anchorTargetLimitEnabled !== false,
     anchorTargetLimit: normalizeSteppedNumber(
       settings.anchorTargetLimit,
@@ -650,9 +662,16 @@ export function normalizeInteractionSettings(value: unknown): InteractionSetting
     autoScrollSpeed: normalizeSteppedNumber(
       settings.autoScrollSpeed,
       DEFAULT_INTERACTION_SETTINGS.autoScrollSpeed,
-      MIN_AUTO_SCROLL_SPEED,
-      MAX_AUTO_SCROLL_SPEED,
-      AUTO_SCROLL_SPEED_STEP,
+      AUTO_SCROLL_SPEED.minimum,
+      AUTO_SCROLL_SPEED.maximum,
+      AUTO_SCROLL_SPEED.step,
+    ),
+    autoScrollRefreshIntervalSeconds: normalizeSteppedNumber(
+      settings.autoScrollRefreshIntervalSeconds,
+      DEFAULT_INTERACTION_SETTINGS.autoScrollRefreshIntervalSeconds,
+      AUTO_SCROLL_REFRESH_SECONDS.minimum,
+      AUTO_SCROLL_REFRESH_SECONDS.maximum,
+      AUTO_SCROLL_REFRESH_SECONDS.step,
     ),
     threadActionLongPressDelay: normalizeSteppedNumber(
       settings.threadActionLongPressDelay,

@@ -3,17 +3,23 @@ import type { ReactElement } from "react";
 import { FlatList } from "react-native";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import { IDENTITY_POPUP_INITIAL_RENDER_COUNT } from "./identityPopupPosition";
+import type { PopupMediaVisibilityController } from "./PopupMediaVisibility";
+import { popupBodyUsesChunks } from "./popupTreeLayout";
 import { ThreadVirtualizedList } from "./ThreadVirtualizedList";
 import { useIdentityPopupInitialScroll } from "./useIdentityPopupInitialScroll";
+
+const getRowKey = (item: typeParseDat) => String(item.index);
 
 type Props = {
   items: readonly typeParseDat[];
   initialIndex: number;
   viewportHeight: number;
   scrollEnabled: boolean;
+  /** Androidは定数で初期化し、表示する行だけ高さを見積もる。 */
+  initialRowHeight?: number;
   estimatedItemHeight: (item: typeParseDat) => number;
   getItemLayoutCacheKey: (item: typeParseDat) => string;
-  onViewableItemsChanged: (info: { viewableItems: readonly { index: number | null | undefined }[] }) => void;
+  mediaVisibility: Pick<PopupMediaVisibilityController, "onViewableItemsChanged" | "onVisibleRangeChanged">;
   renderItem: (info: { item: typeParseDat; index: number; onItemLayout: () => void }) => ReactElement;
 };
 
@@ -23,9 +29,10 @@ export function IdentityPopupList({
   initialIndex,
   viewportHeight,
   scrollEnabled,
+  initialRowHeight,
   estimatedItemHeight,
   getItemLayoutCacheKey,
-  onViewableItemsChanged,
+  mediaVisibility,
   renderItem,
 }: Props) {
   const initialScroll = useIdentityPopupInitialScroll(initialIndex);
@@ -36,13 +43,16 @@ export function IdentityPopupList({
         initialScrollIndex={initialIndex}
         initialViewportHeight={viewportHeight}
         drawDistance={viewportHeight}
-        estimatedItemHeight={estimatedItemHeight}
+        estimatedItemHeight={initialRowHeight ?? estimatedItemHeight}
+        getPreparedItemHeight={initialRowHeight === undefined ? undefined : estimatedItemHeight}
         getItemLayoutCacheKey={getItemLayoutCacheKey}
-        keyExtractor={(item) => String(item.index)}
+        mayRenderItemBodyInChunks={popupBodyUsesChunks}
+        keyExtractor={getRowKey}
         pullUpRefreshDistance={0}
         scrollEnabled={scrollEnabled}
         showsVerticalScrollIndicator
-        onViewableItemsChanged={onViewableItemsChanged}
+        persistentScrollbar
+        onVisibleRangeChanged={mediaVisibility.onVisibleRangeChanged}
         renderItem={({ item, index, onContentReady }) => renderItem({ item, index, onItemLayout: onContentReady })}
       />
     );
@@ -53,12 +63,12 @@ export function IdentityPopupList({
       data={items}
       initialNumToRender={IDENTITY_POPUP_INITIAL_RENDER_COUNT}
       removeClippedSubviews={false}
-      keyExtractor={(item) => String(item.index)}
+      keyExtractor={getRowKey}
       onScrollToIndexFailed={initialScroll.onScrollToIndexFailed}
       onContentSizeChange={initialScroll.scheduleAlign}
       onLayout={initialScroll.scheduleAlign}
       onScrollBeginDrag={initialScroll.cancel}
-      onViewableItemsChanged={onViewableItemsChanged}
+      onViewableItemsChanged={mediaVisibility.onViewableItemsChanged}
       scrollEnabled={scrollEnabled}
       showsVerticalScrollIndicator
       renderItem={({ item, index }) =>

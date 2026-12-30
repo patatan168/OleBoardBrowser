@@ -679,15 +679,17 @@ export default function HomeScreen() {
             initialHighlightRegexMode={thread.initialHighlightRegexMode}
             mediaSettings={mediaSettings}
             interactionSettings={thread.layoutTest?.displaySettings ?? interactionSettings}
-            onToggleTreeMode={() => {
+            onToggleThreadDisplay={(key) => {
               const settings = getThreadSettings();
-              void saveThreadSettings({ ...settings, threadTreeMode: !settings.threadTreeMode }).catch(() =>
+              const enabled = !settings[key];
+              void saveThreadSettings({ ...settings, [key]: enabled }).catch(() =>
                 reportError("レスの表示モードを保存できませんでした", "もう一度切り替えてください。"),
               );
+              return enabled;
             }}
-            onSaveAutoScrollSpeed={(autoScrollSpeed) => {
-              void saveThreadSettings({ ...getThreadSettings(), autoScrollSpeed }).catch(() =>
-                reportError("自動スクロールの速度を保存できませんでした", "速度を選び直してください。"),
+            onSaveAutoScrollSettings={(changes) => {
+              void saveThreadSettings({ ...getThreadSettings(), ...changes }).catch(() =>
+                reportError("自動スクロールの設定を保存できませんでした", "もう一度設定してください。"),
               );
             }}
             uploadSettings={uploadSettings}

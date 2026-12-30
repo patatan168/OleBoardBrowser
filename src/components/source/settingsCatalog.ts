@@ -30,7 +30,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; descriptio
   { id: "media", label: "画像・動画", description: "サムネイル、保存先、キャッシュ", icon: "画" },
   { id: "upload", label: "アップロード", description: "画像のアップロード先と認証情報", icon: "送" },
   { id: "kakikomi", label: "書き込み履歴", description: "kakikomi.txtの書き出し", icon: "書" },
-  { id: "responseDisplay", label: "レス表示", description: "本文・ヘッダーの文字、行間、余白", icon: "文" },
+  { id: "responseDisplay", label: "レス表示", description: "シンプル表示、文字、行間、余白", icon: "文" },
   { id: "interaction", label: "操作", description: "スクロール、更新、レスの強調", icon: "操" },
   { id: "wordMarkers", label: "キーワードマーカー", description: "レス本文の登録語にマーカーを引く", icon: "印" },
   { id: "footer", label: "フッター設定", description: "項目、並び順、横幅、文字・アイコン", icon: "下" },
@@ -202,6 +202,12 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     section: "interaction",
+    title: "自動スクロールのレス取得間隔",
+    description: "末尾で新着レスを確認する間隔を5〜300秒で調整。フッターの「自動スクロール」長押しでも変更できます。",
+    keywords: "オートスクロール 自動更新 更新間隔 新着確認 待機 リロード",
+  },
+  {
+    section: "interaction",
     title: "リンクの位置を表示",
     description: "レスのスクロールバーにリンクの丸印を表示",
     keywords: "マッピング X YouTube 画像 URL カスタムスクロールバー",
@@ -211,6 +217,12 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     title: "フッターの表示とショートカット",
     description: "スレッド・スレッド一覧の項目、並び順、横幅、文字・アイコン表示",
     keywords: "下部 ボタン アイコン プレビュー 検索 先頭 末尾 書き込み",
+  },
+  {
+    section: "responseDisplay",
+    title: "シンプル表示",
+    description: "レス番号と本文だけを表示します。",
+    keywords: "本文のみ ツリー表示 通常表示 長押し フッター 名前 日付 ID 非表示",
   },
   {
     section: "responseDisplay",

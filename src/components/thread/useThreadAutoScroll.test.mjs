@@ -77,6 +77,23 @@ test("速度のない旧設定には120を補い、選んだ速度を操作設�
   );
   const initial = await loadInteractionSettings();
   assert.equal(initial.autoScrollSpeed, 120);
+  assert.equal(initial.autoScrollRefreshIntervalSeconds, 15);
+  for (const seconds of [5, 37, 300]) {
+    await saveInteractionSettings({ ...initial, autoScrollRefreshIntervalSeconds: seconds });
+    assert.equal((await loadInteractionSettings()).autoScrollRefreshIntervalSeconds, seconds);
+  }
+  for (const [value, expected] of [
+    [-1, 5],
+    [301, 300],
+    [18.6, 19],
+    [null, 15],
+    [NaN, 15],
+  ]) {
+    assert.equal(
+      normalizeInteractionSettings({ autoScrollRefreshIntervalSeconds: value }).autoScrollRefreshIntervalSeconds,
+      expected,
+    );
+  }
   for (const speed of [20, 370, 600]) {
     await saveInteractionSettings({ ...initial, autoScrollSpeed: speed });
     const loaded = await loadInteractionSettings();
@@ -340,5 +357,99 @@ test("制御を切り替えた後の移動量は端数・平滑化・停止時�
   const initial = createAutoScrollMotion(true, 3);
   for (const time of [5000, 5016, 5032, 5050]) {
     assert.equal(motion.advance(time, 120), initial.advance(time, 120));
+  }
+});
+
+test("末尾では指定秒数ごとに取得し、移動・バックグラウンド・オフライン中は取得しない", () => {
+  for (const seconds of [5, 15, 37, 300]) {
+    let frame,
+      timer,
+      now = 0,
+      change,
+      cleanup,
+      refreshes = 0,
+      endOffset = 0;
+    const { useThreadAutoScroll: runHook } = loadProjectModule(
+      new URL("./useThreadAutoScroll.ts", import.meta.url),
+      {
+        react: {
+          useState: (value) => [value === null ? "thread" : value, () => {}],
+          useEffect: (run) => {
+            cleanup = run();
+          },
+          useEffectEvent: (fn) => fn,
+        },
+        "react-native": {
+          Platform: { OS: "web" },
+          AppState: {
+            currentState: "active",
+            addEventListener: (_, fn) => {
+              change = fn;
+              return { remove() {} };
+            },
+          },
+        },
+      },
+      {
+        performance: { now: () => now },
+        requestAnimationFrame: (fn) => {
+          frame = fn;
+          return 1;
+        },
+        cancelAnimationFrame: () => {
+          frame = null;
+        },
+        setTimeout: (fn) => {
+          timer = fn;
+          return 2;
+        },
+        clearTimeout: () => {
+          timer = null;
+        },
+      },
+    );
+    const options = {
+      scope: "thread",
+      speed: 120,
+      refreshIntervalSeconds: seconds,
+      available: true,
+      canRefresh: true,
+      refresh: async () => {
+        refreshes++;
+      },
+      listRef: { current: { getAutoScrollPosition: () => ({ offset: 0, endOffset }) } },
+    };
+    runHook(options);
+    frame(0);
+    now = seconds * 1000 - 1;
+    timer();
+    assert.equal(refreshes, 0);
+    now++;
+    timer();
+    assert.equal(refreshes, 1);
+    now += seconds * 1000;
+    timer();
+    assert.equal(refreshes, 2);
+    endOffset = 100;
+    now += seconds * 1000;
+    timer();
+    assert.equal(refreshes, 2);
+    change("background");
+    assert.equal(frame, null);
+    endOffset = 0;
+    change("active");
+    frame(now);
+    now += seconds * 1000 - 1;
+    timer();
+    assert.equal(refreshes, 2);
+    change("background");
+    assert.equal(timer, null);
+    cleanup();
+    runHook({ ...options, canRefresh: false });
+    frame(now);
+    now += seconds * 1000;
+    timer();
+    assert.equal(refreshes, 2);
+    cleanup();
   }
 });

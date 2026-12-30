@@ -21,6 +21,7 @@ import {
   getOrCreateResponseLayoutCacheKey,
   getOrCreateResponseLayoutKeySequence,
   getResponseLayoutMarker,
+  getSimpleResponseLayoutCacheKey,
   type ResponseLayoutKeySequence,
   withResponseTreeLayout,
 } from "@/functions/thread/responseLayoutCacheKey";
@@ -31,6 +32,7 @@ import {
 import { saveThreadLayoutEstimateSnapshot } from "@/functions/thread/threadLayoutEstimateStorage";
 import { appendThreadLayoutKeysHashNative } from "@/functions/thread/threadLayoutKeyHashNative";
 import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
+import { getAsciiArtMeasurementText, getThreadBodyTopMargin } from "./responseBodyStyle";
 import { getResponseContentWidth, getResponseTreeIndent, READ_MARKER_ESTIMATED_HEIGHT } from "./responseCellLayout";
 import type { ResponseDisplay } from "./responseContentTypes";
 import type { ThreadPresentationRuntimeDependencies } from "./threadScreenDependencies";
@@ -101,12 +103,15 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     ngMatchesByIndex,
     readMarkerAfterResponseNumber,
     readMarkerResponseNumber,
-    responseIdentityIndex,
-    responseReferenceCounts,
+    responseIdentityIndex: allIdentities,
+    responseReferenceCounts: allReferences,
     getResponseAsciiArtEnabled,
     getResponseDisplay,
     getResponseDisplayName,
   } = input;
+  const responseIdentityIndex = interactionSettings.simpleResponseDisplay ? null : allIdentities;
+  const responseReferenceCounts = interactionSettings.simpleResponseDisplay ? null : allReferences;
+  const bodyTopMargin = getThreadBodyTopMargin(interactionSettings);
   const normalResponseBodyWidth = getResponseContentWidth(
     viewportWidth,
     0,
@@ -130,57 +135,62 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
             interactionSettings.responseHorizontalPadding,
           )
         : normalResponseBodyWidth;
-      const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
-      const treeParent = item.treeParent ?? null;
-      const displayAlias = getResponseAliasName(responseAliasMap, item);
-      const displayName = getResponseDisplayName(item);
-      const headerDisplayName = displayAlias
-        ? `［${displayAlias}］ ${displayName}`
-        : displayName === ""
-          ? ""
-          : undefined;
-      const idOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index);
-      const secondaryIdOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index);
-      const wacchoiOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index);
       let chromeHeight: number;
-      if (item.headerLayoutHint && !displayAlias) {
-        // 解析済みの文字幅で計算できる全レスへ、未使用のヘッダー複製を作らない。
-        chromeHeight = estimateInitialResponseChromeHeightFromHint(
-          item,
-          item.headerLayoutHint,
-          referenceCount,
-          treeParent,
-          responseBodyWidth,
-          interactionSettings.responseVerticalPadding,
-          interactionSettings.responseHeaderFontSize,
-          interactionSettings.responseHeaderLineHeight,
-          idOccurrence,
-          secondaryIdOccurrence,
-          wacchoiOccurrence,
-          headerDisplayName,
-        );
+      if (!responseIdentityIndex || !responseReferenceCounts) {
+        chromeHeight =
+          interactionSettings.responseSeparatorTopPadding + interactionSettings.responseSeparatorBottomPadding;
       } else {
-        chromeHeight = estimateInitialResponseChromeHeight(
-          {
-            ...item,
-            displayName: headerDisplayName,
+        const referenceCount = responseReferenceCounts.get(item.index) ?? 0;
+        const treeParent = item.treeParent ?? null;
+        const displayAlias = getResponseAliasName(responseAliasMap, item);
+        const displayName = getResponseDisplayName(item);
+        const headerDisplayName = displayAlias
+          ? `［${displayAlias}］ ${displayName}`
+          : displayName === ""
+            ? ""
+            : undefined;
+        const idOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index);
+        const secondaryIdOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index);
+        const wacchoiOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index);
+        if (item.headerLayoutHint && !displayAlias) {
+          // 解析済みの文字幅で計算できる全レスへ、未使用のヘッダー複製を作らない。
+          chromeHeight = estimateInitialResponseChromeHeightFromHint(
+            item,
+            item.headerLayoutHint,
             referenceCount,
             treeParent,
+            responseBodyWidth,
+            interactionSettings.responseVerticalPadding,
+            interactionSettings.responseHeaderFontSize,
+            interactionSettings.responseHeaderLineHeight,
             idOccurrence,
             secondaryIdOccurrence,
             wacchoiOccurrence,
-          },
-          responseBodyWidth,
-          interactionSettings.responseVerticalPadding,
-          interactionSettings.responseHeaderFontSize,
-          interactionSettings.responseHeaderLineHeight,
-        );
+            headerDisplayName,
+          );
+        } else {
+          chromeHeight = estimateInitialResponseChromeHeight(
+            {
+              ...item,
+              displayName: headerDisplayName,
+              referenceCount,
+              treeParent,
+              idOccurrence,
+              secondaryIdOccurrence,
+              wacchoiOccurrence,
+            },
+            responseBodyWidth,
+            interactionSettings.responseVerticalPadding,
+            interactionSettings.responseHeaderFontSize,
+            interactionSettings.responseHeaderLineHeight,
+          );
+        }
+        // 描画と同じ上下個別余白へ置き換える。本文・メディアの推定は変えない。
+        chromeHeight +=
+          interactionSettings.responseSeparatorTopPadding +
+          interactionSettings.responseSeparatorBottomPadding -
+          interactionSettings.responseVerticalPadding * 2;
       }
-      // 描画と同じ上下個別余白へ置き換える。本文・メディアの推定は変えない。
-      chromeHeight +=
-        interactionSettings.responseSeparatorTopPadding +
-        interactionSettings.responseSeparatorBottomPadding -
-        interactionSettings.responseVerticalPadding * 2;
       const collapsedBody =
         interactionSettings.longResponseCollapseEnabled && !expandedLongResponses.has(item.hash)
           ? getCollapsedResponseBody(item.body, interactionSettings.longResponseThreshold)
@@ -192,7 +202,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
           responseBodyWidth,
           interactionSettings.responseBodyFontSize,
           interactionSettings.responseBodyLineHeight,
-          interactionSettings.responseBodyTopMargin,
+          bodyTopMargin,
           collapsedBody === null ? item.bodyLayoutHint : undefined,
         );
       if (collapsedBody !== null) estimate += COLLAPSE_CONTROL_ESTIMATED_HEIGHT;
@@ -219,7 +229,7 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       interactionSettings.longResponseThreshold,
       expandedLongResponses,
       interactionSettings.responseBodyLineHeight,
-      interactionSettings.responseBodyTopMargin,
+      bodyTopMargin,
       interactionSettings.responseHorizontalPadding,
       interactionSettings.responseHeaderFontSize,
       interactionSettings.responseHeaderLineHeight,
@@ -274,17 +284,21 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
           width,
           interactionSettings.responseBodyFontSize,
           interactionSettings.responseBodyLineHeight,
-          interactionSettings.responseBodyTopMargin,
+          bodyTopMargin,
           item.bodyLayoutHint,
         ) +
         estimateResponseBodyHeight(
           body,
           width,
           true,
-          getAsciiArtLayout(body, width, interactionSettings.responseBodyFontSize).lineHeight,
+          getAsciiArtLayout(
+            getAsciiArtMeasurementText(body, item.index, interactionSettings.simpleResponseDisplay),
+            width,
+            interactionSettings.responseBodyFontSize,
+          ).lineHeight,
           interactionSettings.responseBodyFontSize,
           interactionSettings.responseBodyLineHeight,
-          interactionSettings.responseBodyTopMargin,
+          bodyTopMargin,
         )
       );
     },
@@ -293,11 +307,12 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       expandedLongResponses,
       getResponseAsciiArtEnabled,
       getResponseDisplay,
+      interactionSettings.simpleResponseDisplay,
       interactionSettings.longResponseCollapseEnabled,
       interactionSettings.longResponseThreshold,
       interactionSettings.responseBodyFontSize,
       interactionSettings.responseBodyLineHeight,
-      interactionSettings.responseBodyTopMargin,
+      bodyTopMargin,
       interactionSettings.responseHorizontalPadding,
       ngMatchesByIndex,
       revealedNgIndexes,
@@ -332,7 +347,9 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     () =>
       getThreadResponseHash(
         [
-          `layout-v${RESPONSE_LAYOUT_SCHEMA_VERSION}`,
+          interactionSettings.simpleResponseDisplay
+            ? `simple-v${RESPONSE_LAYOUT_SCHEMA_VERSION}`
+            : `layout-v${RESPONSE_LAYOUT_SCHEMA_VERSION}`,
           url,
           viewportWidth,
           mediaSettings.thumbnailSize,
@@ -342,15 +359,19 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
           `long-collapse-${interactionSettings.longResponseCollapseEnabled ? interactionSettings.longResponseThreshold : "off"}`,
           `body-font-${interactionSettings.responseBodyFontSize}`,
           `body-line-${interactionSettings.responseBodyLineHeight}`,
-          `body-top-${interactionSettings.responseBodyTopMargin}`,
+          `body-top-${bodyTopMargin}`,
           `padding-x-${interactionSettings.responseHorizontalPadding}`,
           `padding-y-${interactionSettings.responseVerticalPadding}`,
           `separator-top-${interactionSettings.responseSeparatorTopPadding}`,
           `separator-bottom-${interactionSettings.responseSeparatorBottomPadding}`,
-          `hidden-name-${interactionSettings.hideDefaultResponseName ? JSON.stringify(boardDefaultName ?? null) : "off"}`,
-          `header-font-${interactionSettings.responseHeaderFontSize}`,
-          `header-line-${interactionSettings.responseHeaderLineHeight}`,
-          `aliases-${JSON.stringify(boardResponseAliases)}`,
+          ...(interactionSettings.simpleResponseDisplay
+            ? []
+            : [
+                `hidden-name-${interactionSettings.hideDefaultResponseName ? JSON.stringify(boardDefaultName ?? null) : "off"}`,
+                `header-font-${interactionSettings.responseHeaderFontSize}`,
+                `header-line-${interactionSettings.responseHeaderLineHeight}`,
+                `aliases-${JSON.stringify(boardResponseAliases)}`,
+              ]),
         ].join(":"),
       ),
     [
@@ -359,9 +380,10 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
       interactionSettings.longResponseThreshold,
       interactionSettings.responseBodyFontSize,
       interactionSettings.responseBodyLineHeight,
-      interactionSettings.responseBodyTopMargin,
+      bodyTopMargin,
       interactionSettings.responseHeaderFontSize,
       interactionSettings.responseHeaderLineHeight,
+      interactionSettings.simpleResponseDisplay,
       interactionSettings.responseHorizontalPadding,
       interactionSettings.responseVerticalPadding,
       interactionSettings.responseSeparatorTopPadding,
@@ -380,23 +402,22 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
   /** 幅と表示形態が一致する場合だけ、過去に実測したレス高を再利用する。 */
   const getResponseLayoutCacheKey = useCallback(
     (item: TreeResponse) => {
-      const idOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index);
-      const secondaryIdOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index);
-      const wacchoiOccurrence = getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index);
-      const asciiArtOverride = asciiArtOverrides.get(item.hash);
-      const marker = getResponseLayoutMarker(item.index, readMarkerResponseNumber, readMarkerAfterResponseNumber);
-      return getOrCreateResponseLayoutCacheKey({
-        asciiArtOverride,
+      const common = {
+        asciiArtOverride: asciiArtOverrides.get(item.hash),
         contextKey: responseLayoutContextKey,
-        idOccurrence,
         item,
-        marker,
+        marker: getResponseLayoutMarker(item.index, readMarkerResponseNumber, readMarkerAfterResponseNumber),
         expanded: interactionSettings.longResponseCollapseEnabled && expandedLongResponses.has(item.hash),
         ngHidden:
           ngMatchesByIndex.get(item.index)?.displayMode === "tap-to-reveal" && !revealedNgIndexes.has(item.index),
+      };
+      if (!responseIdentityIndex || !responseReferenceCounts) return getSimpleResponseLayoutCacheKey(common);
+      return getOrCreateResponseLayoutCacheKey({
+        ...common,
+        idOccurrence: getResponseIdentityOccurrence(responseIdentityIndex, "id", item.index),
         referenceCount: responseReferenceCounts.get(item.index) ?? 0,
-        secondaryIdOccurrence,
-        wacchoiOccurrence,
+        secondaryIdOccurrence: getResponseIdentityOccurrence(responseIdentityIndex, "secondaryId", item.index),
+        wacchoiOccurrence: getResponseIdentityOccurrence(responseIdentityIndex, "wacchoi", item.index),
       });
     },
     [
@@ -561,6 +582,8 @@ export function useThreadResponseLayout(runtime: ResponseLayoutRuntime, input: R
     getResponseLayoutCacheKey,
     itemLayoutCacheKeys,
     initialEstimatedItemHeights,
-    handleInitialEstimatedItemHeightsReady,
+    // 保存対象外のツリー・検索結果・復元済み一覧で全件分の高さ配列を複製しない。
+    handleInitialEstimatedItemHeightsReady:
+      snapshotKeys && !storedLayoutEstimateSnapshot ? handleInitialEstimatedItemHeightsReady : undefined,
   };
 }

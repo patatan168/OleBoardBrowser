@@ -49,6 +49,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           "../global.css": {},
           react: { ...f.react, memo: (component) => component },
           "react/jsx-runtime": f.jsx,
+          "./ThreadVirtualizedList": { ThreadVirtualizedList: "ThreadVirtualizedList" },
           "react-native": native,
           "react-native-gesture-handler": { GestureHandlerRootView: "GestureHandlerRootView" },
           "react-native-safe-area-context": {
@@ -79,6 +80,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         false,
         { color: "#123456" },
       );
+      let formats = 0;
       const props = {
         items: [item],
         contextModel: createResponseContextModel([item]),
@@ -91,7 +93,10 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         responseBodyStyle: style,
         responseHeaderFontSize: 12,
         responseHeaderLineHeight: 20,
-        getResponseDisplay: () => ({ body: item.body, hidden: false, asciiArtEnabled: false }),
+        getResponseDisplay: () => {
+          formats++;
+          return { body: item.body, hidden: false, asciiArtEnabled: false };
+        },
         getResponseAlias: () => null,
         getResponseDisplayName: () => item.name,
         getMediaLinks: (item) => [{ type: "image", url: `https://media.example.invalid/${item.index}.png` }],
@@ -108,10 +113,24 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         onClose: () => {},
       };
       let nodes = f.nodes(f.render(module[name], props));
+      assert.equal(nodes.find((node) => node.type === "Modal").props.animationType, "fade");
+      const many = Array.from({ length: 100 }, (_, i) => ({ ...item, index: i + 1, anchorTargets: i ? [1] : [] }));
+      const largeNodes = f.nodes(
+        f.render(module[name], {
+          ...props,
+          items: many,
+          contextModel: createResponseContextModel(many),
+        }),
+      );
+      const modal = largeNodes.find((node) => node.type === "Modal");
+      assert.equal(modal.props.animationType, "none");
+      assert.equal(modal.props.hardwareAccelerated, true);
       if (name === "Popup") {
         const panel = nodes.find((node) => typeof node.type === "function");
         assert.ok(panel, "返信ツリーのパネルが生成される");
         nodes = f.nodes(f.render(panel.type, panel.props));
+        const measured = nodes.find((node) => node.type?.name === "MeasuredPopupTree");
+        nodes = f.nodes(f.render(measured.type, measured.props));
         const element = nodes.find((node) => node.props.item?.index === 1);
         assert.ok(element);
         const row = f.render(element.type, element.props);
@@ -125,6 +144,12 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       } else {
         const list = nodes.find((node) => node.type === "IdentityPopupList");
         assert.ok(list);
+        for (let i = 0; i < 4000; i++) {
+          const row = { ...item, index: i + 1, hash: String(i) };
+          assert.ok(list.props.getItemLayoutCacheKey(row).length < 100);
+          assert.ok(list.props.estimatedItemHeight(row) > 0);
+        }
+        assert.equal(formats, 0, "初期高の準備では画面外の本文を整形しない");
         const pair = [25, 26].map((index) => ({ ...item, index }));
         const pairNodes = f.nodes(
           f.render(module[name], {

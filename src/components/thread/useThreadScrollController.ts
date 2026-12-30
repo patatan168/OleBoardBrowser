@@ -230,19 +230,19 @@ export function useThreadScrollController(
   /** 指定レスを一覧の上寄りへ移動し、本文をすぐ確認できる状態にする。 */
   const scrollToResponse = useCallback(
     (responseNumber: number) => {
-      const index = displayedDat.findIndex((item) => item.index === responseNumber);
+      // 検索解除やツリー切替で表示列とリストの世代がずれた場合だけ走査へ戻す。
+      const position = listRef.current?.getIndexForItemKey(String(responseNumber)) ?? -1;
+      const index =
+        displayedDat[position]?.index === responseNumber
+          ? position
+          : displayedDat.findIndex((item) => item.index === responseNumber);
       if (index < 0) return false;
       cancelPostedResponseEndIntent();
       interruptInitialEndRestoreAtCurrentPosition();
       listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.12 });
       return true;
     },
-    [
-      cancelPostedResponseEndIntent,
-      displayedDat,
-      interruptInitialEndRestoreAtCurrentPosition,
-      listRef.current?.scrollToIndex,
-    ],
+    [cancelPostedResponseEndIntent, displayedDat, interruptInitialEndRestoreAtCurrentPosition, listRef],
   );
 
   /** ポップアップを閉じ、検索中なら絞り込み解除後に選択レスへ移動する。 */

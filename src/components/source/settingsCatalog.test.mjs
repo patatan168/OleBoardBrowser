@@ -28,3 +28,10 @@ test("自動スクロールの速度と長押しの案内を操作設定から�
     assert.match(item.description, /フッター.*長押し/);
   }
 });
+test("レス取得間隔と自動更新を操作設定から見つけられる", () => {
+  for (const query of ["レス取得間隔", "自動更新", "新着確認"]) {
+    const item = searchSettings(query).find((entry) => entry.title === "自動スクロールのレス取得間隔");
+    assert.equal(item?.section, "interaction");
+    assert.match(item.description, /長押し/);
+  }
+});
