@@ -61,6 +61,7 @@ export async function expoLibraries(root) {
     okio: resolve("com.squareup.okio:okio"),
     zstd: resolve("com.squareup.zstd:zstd-kmp-okio"),
     brotli: resolve("org.brotli:dec"),
+    animationVersion: artifact(resolve("com.github.penfeizhou.android.animation:glide-plugin")).version,
     glide: resolve("com.github.bumptech.glide:glide"),
     glideOkHttp: resolve("com.github.bumptech.glide:okhttp3-integration"),
     okHttpVersion: artifact(resolve("com.squareup.okhttp3:okhttp")).version,
@@ -88,6 +89,43 @@ async function cronetLicense(coordinate, get) {
   }
 }
 
+/** タグや配布形式が変わり、許諾本文を確認できないときは更新を止める。 */
+async function licenseText(get, url, expected) {
+  const text = (await (await get(url)).text()).replace(/\r\n/g, "\n").trimEnd();
+  if (!expected.test(text) || text.length < 1000) throw new Error(`ライセンスを確認できません: ${url}`);
+  return text;
+}
+
+/** デコーダーのPOMからlibavifの版とコミットを特定して配布用の告知を取得する。 */
+async function avifLicense(version, get) {
+  const pom = `${central}/com/github/penfeizhou/android/animation/avif/${version}/avif-${version}.pom`;
+  const xml = await (await get(pom)).text();
+  const match = xml.match(
+    /<groupId>org\.aomedia\.avif\.android<\/groupId>\s*<artifactId>avif<\/artifactId>\s*<version>(\d+\.\d+\.\d+\.([a-f0-9]{7,40}))<\/version>/,
+  );
+  if (!match) throw new Error(`libavifの版を特定できません: ${pom}`);
+  const url = `https://raw.githubusercontent.com/AOMediaCodec/libavif/${match[2]}/LICENSE`;
+  return `libavif Android ${match[1]}\n${url}\n\n${await licenseText(get, url, /Redistribution and use/)}`;
+}
+
+/** Androidで使う版のタグから許諾本文と同梱ソフトウェアの告知をまとめて取得する。 */
+export async function imageLibraryLicense(name, version, get = download) {
+  const github = "https://raw.githubusercontent.com";
+  const runtime = `${github}/microsoft/onnxruntime/v${version}`;
+  const texts = await Promise.all(
+    name === "onnxruntime-android"
+      ? [
+          licenseText(get, `${runtime}/LICENSE`, /MIT License/i),
+          licenseText(get, `${runtime}/ThirdPartyNotices.txt`, /THIRD PARTY SOFTWARE NOTICES/i),
+        ]
+      : [
+          licenseText(get, `${github}/penfeizhou/APNG4Android/v${version}/LICENSE`, /Apache License/i),
+          avifLicense(version, get),
+        ],
+  );
+  return `${texts.join("\n\n")}\n`;
+}
+
 /** 全候補の解決が成功してから、ライセンスと固定版を保存する。 */
 export async function updateAndroidLibraries(root, get = download) {
   const file = join(root, "plugins/androidLibraries.json");
@@ -106,13 +144,32 @@ export async function updateAndroidLibraries(root, get = download) {
     if (key !== "expo") console.log(`${key}: ${previous[key] === value ? value : `${previous[key]} → ${value}`}`);
   }
   if (JSON.stringify(current) === JSON.stringify(next)) return;
-  const license = (coordinate) => join(root, `assets/licenses/cronet-bundled-${artifact(coordinate).version}.txt`);
-  if (current.cronet !== next.cronet) {
-    await writeFile(license(next.cronet), await cronetLicense(next.cronet, get), { flag: "wx" });
+  const changes = [
+    ["cronet-bundled", artifact(current.cronet).version, artifact(next.cronet).version],
+    ["onnxruntime-android", artifact(current.onnxRuntime).version, artifact(next.onnxRuntime).version],
+    ["apng4android", expo.animationVersion, next.expo.animationVersion],
+  ].filter(([, before, after]) => before !== after);
+  const licenses = await Promise.all(
+    changes.map(async ([name, before, after]) => ({
+      oldPath: before && join(root, `assets/licenses/${name}-${before}.txt`),
+      path: join(root, `assets/licenses/${name}-${after}.txt`),
+      text:
+        name === "cronet-bundled" ? await cronetLicense(next.cronet, get) : await imageLibraryLicense(name, after, get),
+    })),
+  );
+  const created = [];
+  try {
+    for (const { path, text } of licenses) {
+      await writeFile(path, text, { flag: "wx" });
+      created.push(path);
+    }
+    await writeFile(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+    await rename(`${file}.tmp`, file);
+  } catch (error) {
+    await Promise.all(created.map((path) => unlink(path)));
+    throw error;
   }
-  await writeFile(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
-  await rename(`${file}.tmp`, file);
-  if (current.cronet !== next.cronet) await unlink(license(current.cronet));
+  for (const { oldPath } of licenses) if (oldPath) await rm(oldPath, { force: true });
 }
 
 if (import.meta.main) await updateAndroidLibraries(join(import.meta.dirname, ".."));

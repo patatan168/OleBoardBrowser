@@ -1,0 +1,50 @@
+image-safety-xs.onnx is a modified version of Image Safety Classifier XS
+by Owen Elliott (MIT, see image-safety-LICENSE).
+https://huggingface.co/OwenElliott/image-safety-classifier-xs/tree/2b33625727f94d117e9896bec2521d8fa030caa2
+
+Ole Board Browser fixed batch size to one and pre-optimized the graph with
+ONNX Runtime 1.24.3 (extended CPU optimizations). Large convolution and
+linear weights are stored as float16 and cast to float32 for inference.
+The 20 exact GELU expressions are fused into ONNX Runtime Gelu operators.
+Attention normalization uses broadcasting and shares repeated reshapes.
+RGB normalization is performed by the Android input writer.
+
+Ole Board Browser added pooling, linear classifiers and similarity scores
+for wounds and normal controls. Training data for the added weights only
+(images resized to RGB 224x224, no source images bundled):
+
+Md Masudul Islam, Lower Limb and Feet Wound Image Dataset for Medical Analysis,
+Mendeley Data, v3, https://doi.org/10.17632/hsj38fwnvr.3
+Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/
+
+rupeshsah, Clinical Wound Image & Description Dataset
+https://huggingface.co/datasets/rupeshsah/wound/tree/540a4df51ee02acc927c9379de98f8c64e434aee
+Apache License 2.0 https://www.apache.org/licenses/LICENSE-2.0
+See image-safety-LICENSE-APACHE-SwiftFormer for the license text.
+
+Reference vectors added by Ole Board Browser for illustrated faces and hands.
+Images were resized and pooled into mean feature directions. No source images
+are bundled. The following references were used:
+
+alfredplpl, Anime with caption CC-0 dataset (Emi 2)
+https://huggingface.co/datasets/alfredplpl/anime-with-caption-cc0/tree/13c9c9a1df5cf927962b575e51b110c4fa113d5c
+128 face crops from the first shard, selected in anime_faces.csv.
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Laurence Moroney, Rock Paper Scissors, training split
+https://laurencemoroney.com/datasets.html
+CC BY 2.0 https://creativecommons.org/licenses/by/2.0/
+
+Ole Board Browser fitted two linear classifiers for illustration correction
+using 16 full images from the above CC0 anime selection and 80 CC0 images
+from The Cleveland Museum of Art (32 portraits and 48 figure studies).
+Accession numbers and file hashes are listed in museum_art.csv.
+https://www.clevelandart.org/open-access
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+Only aggregate reference vectors, coefficients and intercepts are included.
+No source images or per-image features are bundled.
+
+Ole Board Browser trained an additional linear classifier for blood-like
+patterns on the 32 CC0 portraits and 128 CC0 anime images identified above.
+Procedural stain patterns and red control regions were synthesized on these
+images. No external blood textures or evaluation images were used for fitting.

@@ -678,3 +678,27 @@ test("初期位置の通知だけでは先読みを広げず、ドラッグ開�
   assert.equal(row.activePreviews().length, 5);
   assert.equal(row.resize(245), 0);
 });
+
+test("AI判定を通過した画像だけをビューアーの横送りに含める", () => {
+  const first = image("first");
+  const second = image("second");
+  const f = fixture({ settings: { hideGore: true }, mediaLinks: [first, second] });
+  const previews = f.activePreviews();
+  assert.equal(previews[0].props.safety.hideGore, true);
+  assert.equal(f.press(0), undefined);
+  previews[0].props.allowedImages.add("first");
+  assert.deepEqual(Array.from(f.press(0).mediaItems), [first]);
+});
+
+test("フィルター有効時は動画本体を判定し、YouTubeはポスターのままにする", () => {
+  const x = { ...image("direct"), type: "video", previewUrl: "poster" };
+  const youtube = { ...x, url: "youtube", openInApp: false, youtubePoster: "wide" };
+  const f = fixture({ settings: { hideAdult: true }, mediaLinks: [x, youtube] });
+  const [video, poster] = f.activePreviews();
+  assert.equal(video.props.media.previewType, "video");
+  assert.equal(video.props.media.previewUrl, "direct");
+  assert.equal(poster.props.media.previewType, "image");
+  assert.equal(video.props.safety.hideAdult, true);
+  assert.equal(poster.props.safety.hideAdult, true);
+  assert.equal(f.press(0), undefined);
+});

@@ -16,6 +16,8 @@ function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
   const listeners = new Set();
   const sources = new Set();
   const frames = [];
+  const times = [];
+  const writes = new Map();
   const releasedPlayers = [];
   const decode = Promise.withResolvers();
   const jsx = (type, props) => ({ type, props });
@@ -26,7 +28,10 @@ function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
       return key === savedUrl ? readSavedImage() : null;
     },
     invalidateVideoThumbnailDiskCache() {},
-    writeVideoThumbnailDiskCache: async () => {},
+    writeVideoThumbnailDiskCache: async (key, frame) => {
+      writes.set(key, frame);
+    },
+    hasVideoThumbnailDiskCache: (key) => writes.has(key),
   };
   const memory = loadProjectModule(new URL("../../functions/media/videoThumbnailMemory.ts", import.meta.url), {
     "@/functions/media/videoThumbnailDiskCache": disk,
@@ -47,7 +52,9 @@ function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
               handlers.add(handle);
               return { remove: () => handlers.delete(handle) };
             },
-            generateThumbnailsAsync() {
+            duration: 10,
+            generateThumbnailsAsync(request) {
+              times.push(request);
               frames.push(source);
               return result.promise;
             },
@@ -93,10 +100,10 @@ function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
   );
 
   /** 表示入口をマウントし、コンポーネントが取得した画像参照と解除処理を返す。 */
-  function mount(url) {
+  function mount(url, sampleVideo = false) {
     const states = [];
     currentStates = states;
-    const { type, props } = VideoThumbnailPreview({ url, width: 200, height: 130 }).props.children;
+    const { type, props } = VideoThumbnailPreview({ url, sampleVideo, width: 200, height: 130 }).props.children;
     type(props);
     const cleanup = effects
       .splice(0)
@@ -112,6 +119,8 @@ function createFixture(readSavedImage, nextDecode, status = "readyToPlay") {
 
   return {
     frames,
+    times,
+    writes,
     releasedPlayers,
     sources,
     listeners,
@@ -363,4 +372,24 @@ test("共有動画の最後の表示を閉じたら5秒を待たず次の動画�
   assert.equal(fixture.listeners.size, 0);
   assert.deepEqual(fixture.timers, []);
   assert.deepEqual(fixture.frames, []);
+});
+
+test("フィルター有効時は同じプレイヤーで3場面を取得し、中盤・後半を保存後に解放する", async () => {
+  const f = createFixture();
+  const released = [];
+  const images = [0, 1, 2].map((i) => ({ release: () => released.push(i) }));
+  f.mount(coldUrl, true);
+  await setImmediate();
+  f.timers.shift().run();
+  await setImmediate();
+  assert.deepEqual(Array.from(f.times[0]), [0.25, 5, 8.5]);
+  f.decode.resolve(images);
+  await setImmediate();
+  assert.deepEqual(released, [1, 2]);
+  assert.equal(f.writes.size, 3);
+  assert.equal(f.writes.get(coldUrl), images[0]);
+  assert.equal(f.writes.get(`safety-v1:late:${coldUrl}`), images[2]);
+  f.mount(coldUrl, true);
+  await setImmediate();
+  assert.deepEqual(f.decoderStarts, [coldUrl]);
 });

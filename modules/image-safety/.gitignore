@@ -1,0 +1,7 @@
+# モデル再生成用のデータと中間出力
+/__pycache__/
+/cc0/
+/clinical/
+/runtime124/
+/*.zip
+/*.onnx

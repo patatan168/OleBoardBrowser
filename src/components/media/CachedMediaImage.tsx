@@ -56,7 +56,7 @@ type Props = Omit<ImageProps, "source"> & {
   awaitingAnimation?: boolean;
   imageStyle?: ImageProps["style"];
   imageSizePolicy?: MediaImageSizePolicy;
-  onPreviewReady?: () => void;
+  onPreviewReady?: (source: string | ImageSource) => void;
   onPreviewSettled?: () => void;
   /** 一覧の取得枠を待つ前にディスクを照会済み。待機中の取得完了は同期確認する。 */
   previewCacheChecked?: boolean;
@@ -322,7 +322,7 @@ export function CachedMediaImage({
     hasDisplayedRef.current = true;
     if (source && rememberMediaPreviewCache(url, source)) forgetMediaPreviewFailure(url);
     markLoadState("loaded");
-    onPreviewReadyRef.current?.();
+    if (source) onPreviewReadyRef.current?.(source);
     onPreviewSettledRef.current?.();
   };
 

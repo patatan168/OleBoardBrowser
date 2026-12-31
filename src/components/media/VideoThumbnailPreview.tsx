@@ -11,6 +11,7 @@ import { subscribeVideoThumbnail } from "@/functions/media/videoThumbnailJobs";
 import {
   acquireVideoThumbnail,
   getVideoThumbnailCacheKey,
+  hasVideoSamples,
   type VideoThumbnailHandle,
 } from "@/functions/media/videoThumbnailMemory";
 
@@ -18,6 +19,8 @@ import { MediaPreviewError } from "./MediaPreviewError";
 
 type Props = {
   badge?: ReactNode;
+  sampleVideo?: boolean;
+  concealed?: boolean;
   url: string;
   width: number;
   height: number;
@@ -76,7 +79,7 @@ function WebVideoThumbnail({ url, width, height, dark, badge, onReady }: Props) 
 }
 
 /** ネイティブでは動画フレームを静止画化し、生成直後にプレイヤーを解放する。 */
-function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady }: Props) {
+function NativeVideoThumbnail({ sampleVideo, concealed, url, width, height, dark = false, badge, onReady }: Props) {
   const [thumbnail, setThumbnail] = useState<VideoThumbnailHandle | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -102,7 +105,7 @@ function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady
     };
 
     const generateAndDisplayThumbnail = async () => {
-      const subscription = subscribeVideoThumbnail(url);
+      const subscription = subscribeVideoThumbnail(url, sampleVideo);
       releaseSubscription = subscription.release;
       try {
         await subscription.promise;
@@ -115,7 +118,10 @@ function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady
       }
     };
 
-    if (!displayCachedThumbnail(getVideoThumbnailCacheKey(url))) {
+    if (
+      (sampleVideo && !hasVideoSamples(getVideoThumbnailCacheKey(url))) ||
+      !displayCachedThumbnail(getVideoThumbnailCacheKey(url))
+    ) {
       void generateAndDisplayThumbnail().catch(() => {
         if (!cancelled) setFailed(true);
       });
@@ -125,7 +131,7 @@ function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady
       cancelled = true;
       releaseCurrentSubscription();
     };
-  }, [url]);
+  }, [url, sampleVideo]);
 
   useEffect(() => () => thumbnail?.release(), [thumbnail]);
 
@@ -146,7 +152,7 @@ function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady
         contentFit="contain"
         onDisplay={onReady}
         onError={() => setFailed(true)}
-        style={getThumbnailZoomLayout(width, height, zoom)}
+        style={[getThumbnailZoomLayout(width, height, zoom), concealed && { opacity: 0 }]}
       />
       {badge}
     </>
@@ -157,7 +163,17 @@ function NativeVideoThumbnail({ url, width, height, dark = false, badge, onReady
  * URLから動画の静止サムネイルを表示する。
  * Webは先頭フレーム、Android/iOSは共有メモリキャッシュへ生成した静止画を使用する。
  */
-export function VideoThumbnailPreview({ url, width, height, borderRadius = 0, dark = false, badge, onReady }: Props) {
+export function VideoThumbnailPreview({
+  sampleVideo,
+  concealed,
+  url,
+  width,
+  height,
+  borderRadius = 0,
+  dark = false,
+  badge,
+  onReady,
+}: Props) {
   const requestUrl = useMemo(() => getMediaRequestUrl(url), [url]);
   return (
     <View style={[styles.container, { width, height, borderRadius }]}>
@@ -173,6 +189,8 @@ export function VideoThumbnailPreview({ url, width, height, borderRadius = 0, da
         />
       ) : (
         <NativeVideoThumbnail
+          sampleVideo={sampleVideo}
+          concealed={concealed}
           key={requestUrl}
           badge={badge}
           url={requestUrl}

@@ -9,6 +9,8 @@ export const MAX_IMAGE_DOWNLOAD_SIZE_LIMIT_MB = 50;
 export const DEFAULT_IMAGE_DOWNLOAD_SIZE_LIMIT_MB = 10;
 
 export type MediaDisplaySettings = {
+  /** 初回の設定読込中は未判定のサムネイルを描画しない。保存対象外。 */
+  previewSettingsPending?: boolean;
   thumbnailSize: ThumbnailSize;
   alwaysDeferThumbnails: boolean;
   deferThumbnailsOnCellular: boolean;
@@ -18,6 +20,9 @@ export type MediaDisplaySettings = {
   saveMediaImmediately: boolean;
   saveDirectoryUri: string | null;
   saveDirectoryName: string | null;
+  hideGore: boolean;
+  hideAdult: boolean;
+  hideUnclassified: boolean;
   mosaicEnabled: boolean;
   negativeThreshold: number;
 };
@@ -32,6 +37,9 @@ export const DEFAULT_MEDIA_DISPLAY_SETTINGS: MediaDisplaySettings = {
   saveMediaImmediately: true,
   saveDirectoryUri: null,
   saveDirectoryName: null,
+  hideGore: false,
+  hideAdult: false,
+  hideUnclassified: true,
   mosaicEnabled: true,
   negativeThreshold: 1,
 };
@@ -77,6 +85,9 @@ export function normalizeMediaDisplaySettings(value: unknown): MediaDisplaySetti
         : DEFAULT_MEDIA_DISPLAY_SETTINGS.saveMediaImmediately,
     saveDirectoryUri: typeof settings.saveDirectoryUri === "string" ? settings.saveDirectoryUri : null,
     saveDirectoryName: typeof settings.saveDirectoryName === "string" ? settings.saveDirectoryName : null,
+    hideGore: settings.hideGore === true,
+    hideAdult: settings.hideAdult === true,
+    hideUnclassified: settings.hideUnclassified !== false,
     mosaicEnabled:
       typeof settings.mosaicEnabled === "boolean"
         ? settings.mosaicEnabled
@@ -136,6 +147,9 @@ export function createPortableMediaSettings(mediaSettings: MediaDisplaySettings)
     imageDownloadSizeLimitMb: mediaSettings.imageDownloadSizeLimitMb,
     allowUnknownImageSize: mediaSettings.allowUnknownImageSize,
     saveMediaImmediately: mediaSettings.saveMediaImmediately,
+    hideGore: mediaSettings.hideGore,
+    hideAdult: mediaSettings.hideAdult,
+    hideUnclassified: mediaSettings.hideUnclassified,
     mosaicEnabled: mediaSettings.mosaicEnabled,
     negativeThreshold: mediaSettings.negativeThreshold,
   };

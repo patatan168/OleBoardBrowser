@@ -45,8 +45,9 @@ Node.jsとnpmもメジャーをまたいで更新します。Node.jsは[公式�
 
 実行前に `mise.toml` と依存定義の差分を確認してください。既存の変更に重ねる場合は `mise exec -- npm run lib-upd -- --allow-dirty` を使えます。SDKのメジャーが変わった場合は、移行ガイドを確認し、ネイティブモジュールのビルドも検証してください。
 
-- Emoji2、Cronet、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
-- Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttpはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。
+- Emoji2、Cronet、ONNX Runtime Android、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
+- Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttp・APNG4AndroidはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。
+- ONNX Runtime と APNG4Android の更新時は、対象版のライセンス本文と第三者の告知（libavif を含む）も取得します。[画像判定モデル](../modules/image-safety/README.md)と再生成用の Python 依存は固定です。
 - 更新前と最終確定後でNode.js、npm、npmの直接・間接依存とAndroidの版がすべて同じ場合は、`npm test` を省略します。ライセンス再生成、Expoの互換性確認、Expo Doctor、型チェックは毎回実行します。
 
 Androidの固定版を更新した場合は、[Androidのビルド](#android)でも確認してください。`lib-upd` 自体はGradleを実行しません。

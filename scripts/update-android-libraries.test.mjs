@@ -30,10 +30,15 @@ test("Emoji2更新とExpoの同期を再実行しても結果が変わらず、�
     emoji2: "androidx.emoji2:emoji2-bundled:1.6.0",
     junit: "junit:junit:4.13.1",
     cronet: "org.chromium.net:cronet-bundled:500.1.0",
-    expo: {},
+    onnxRuntime: libraries.onnxRuntime,
+    expo: { animationVersion: libraries.expo.animationVersion },
   });
   await writeFile(file, before);
   const metadata = new Map([
+    [
+      "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/maven-metadata.xml",
+      libraries.onnxRuntime.split(":")[2],
+    ],
     ["https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2-bundled/maven-metadata.xml", "1.7.0"],
     ["https://repo.maven.apache.org/maven2/junit/junit/maven-metadata.xml", "4.13.2"],
     ["https://dl.google.com/dl/android/maven2/org/chromium/net/cronet-bundled/maven-metadata.xml", "500.1.1"],
@@ -54,4 +59,56 @@ test("Emoji2更新とExpoの同期を再実行しても結果が変わらず、�
   assert.deepEqual(updated.expo, libraries.expo);
   await updateAndroidLibraries(dir, get);
   assert.equal(await readFile(file, "utf8"), first);
+});
+
+test("画像判定の依存と許諾文を一緒に更新し、告知が不完全なら旧版を保持する", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ole safety libraries "));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(join(root, "node_modules"), join(dir, "node_modules"), "dir");
+  await mkdir(join(dir, "plugins"));
+  const licenses = join(dir, "assets/licenses");
+  await mkdir(licenses, { recursive: true });
+  const file = join(dir, "plugins/androidLibraries.json");
+  const config = {
+    cronet: libraries.cronet,
+    onnxRuntime: "com.microsoft.onnxruntime:onnxruntime-android:1.0.0",
+    expo: { animationVersion: "3.0.0" },
+  };
+  await writeFile(file, JSON.stringify(config));
+  const old = join(licenses, "onnxruntime-android-1.0.0.txt");
+  await writeFile(old, "old");
+  let complete = false;
+  const get = async (url) => {
+    if (url.endsWith("maven-metadata.xml")) {
+      const version = url.includes("cronet") ? libraries.cronet.split(":")[2] : "1.1.0";
+      return new Response(`<metadata><version>${version}</version></metadata>`);
+    }
+    if (url.endsWith(".pom"))
+      return new Response(
+        "<groupId>org.aomedia.avif.android</groupId><artifactId>avif</artifactId><version>1.1.1.1234abcd</version>",
+      );
+    if (url.endsWith("/libavif/1234abcd/LICENSE")) return new Response("Redistribution and use ".repeat(100));
+    if (url.includes("APNG4Android")) {
+      assert.ok(url.endsWith(`/v${libraries.expo.animationVersion}/LICENSE`));
+      return new Response("Apache License ".repeat(100));
+    }
+    assert.ok(url.includes("/microsoft/onnxruntime/v1.1.0/"));
+    if (url.endsWith("LICENSE")) return new Response("MIT License ".repeat(100));
+    return new Response(complete ? "THIRD PARTY SOFTWARE NOTICES ".repeat(100) : "missing");
+  };
+  await assert.rejects(updateAndroidLibraries(dir, get), /ライセンス/);
+  assert.equal(await readFile(old, "utf8"), "old");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), config);
+  complete = true;
+  await updateAndroidLibraries(dir, get);
+  assert.equal(
+    JSON.parse(await readFile(file, "utf8")).onnxRuntime,
+    "com.microsoft.onnxruntime:onnxruntime-android:1.1.0",
+  );
+  assert.match(await readFile(join(licenses, "onnxruntime-android-1.1.0.txt"), "utf8"), /MIT License.*\n\nTHIRD PARTY/);
+  assert.match(
+    await readFile(join(licenses, `apng4android-${libraries.expo.animationVersion}.txt`), "utf8"),
+    /Apache License[\s\S]+libavif Android 1\.1\.1\.1234abcd/,
+  );
+  await assert.rejects(readFile(old), { code: "ENOENT" });
 });

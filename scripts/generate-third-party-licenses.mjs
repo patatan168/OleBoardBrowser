@@ -48,6 +48,12 @@ function readLicenseText(packagePath) {
 /** package-lock外でAndroidビルドへ追加する依存関係の表示情報を返す。 */
 function createManualLicensePackages() {
   const libraries = JSON.parse(readFileSync(join(projectRoot, "plugins/androidLibraries.json"), "utf8"));
+  const modelAssets = join(projectRoot, "modules/image-safety/android/src/main/assets");
+  const modelTexts = ["NOTICE", "LICENSE", "LICENSE-APACHE-SwiftFormer"].map((file) =>
+    readFileSync(join(modelAssets, `image-safety-${file}`), "utf8").trim(),
+  );
+  const runtime = libraries.onnxRuntime.split(":")[2];
+  const animation = libraries.expo.animationVersion;
   const emojiVersion = libraries.emoji2.split(":")[2];
   const cronetVersion = libraries.cronet.split(":")[2];
   return [
@@ -69,6 +75,31 @@ function createManualLicensePackages() {
       ownLicenseText: readFileSync(join(projectRoot, `assets/licenses/cronet-bundled-${cronetVersion}.txt`), "utf8")
         .replace(/\r\n/g, "\n")
         .trim(),
+    },
+    {
+      name: "Image Safety Classifier XS",
+      version: "2b336257 (Ole Board Browser modified)",
+      license: "MIT AND Apache-2.0",
+      repositoryUrl:
+        "https://huggingface.co/OwenElliott/image-safety-classifier-xs/tree/2b33625727f94d117e9896bec2521d8fa030caa2",
+      ownLicenseText: modelTexts.join("\n\n"),
+    },
+    {
+      name: "ONNX Runtime Android",
+      version: runtime,
+      license: "MIT and third-party notices",
+      repositoryUrl: `https://github.com/microsoft/onnxruntime/tree/v${runtime}`,
+      ownLicenseText: readFileSync(
+        join(projectRoot, `assets/licenses/onnxruntime-android-${runtime}.txt`),
+        "utf8",
+      ).trim(),
+    },
+    {
+      name: "APNG4Android (GIF, WebP, APNG, AVIF)",
+      version: animation,
+      license: "Apache-2.0 and libavif notices",
+      repositoryUrl: `https://github.com/penfeizhou/APNG4Android/tree/v${animation}`,
+      ownLicenseText: readFileSync(join(projectRoot, `assets/licenses/apng4android-${animation}.txt`), "utf8").trim(),
     },
     {
       name: "Textar Light",

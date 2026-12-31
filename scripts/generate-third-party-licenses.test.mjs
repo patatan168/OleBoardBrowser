@@ -12,6 +12,7 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
   const root = await mkdtemp(join(tmpdir(), "ole license generator "));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const dir of [
+    "modules/image-safety/android/src/main/assets",
     "scripts",
     "plugins",
     "src/constants",
@@ -59,11 +60,18 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
   await writeFile(
     join(root, "plugins/androidLibraries.json"),
     JSON.stringify({
+      onnxRuntime: "com.microsoft.onnxruntime:onnxruntime-android:1.99.0",
+      expo: { animationVersion: "3.99.0" },
       emoji2: "androidx.emoji2:emoji2-bundled:1.99.0",
       cronet: "org.chromium.net:cronet-bundled:500.9.0",
     }),
   );
+  for (const file of ["NOTICE", "LICENSE", "LICENSE-APACHE-SwiftFormer"]) {
+    await writeFile(join(root, "modules/image-safety/android/src/main/assets", `image-safety-${file}`), file);
+  }
   for (const file of [
+    "onnxruntime-android-1.99.0.txt",
+    "apng4android-3.99.0.txt",
     "androidx-emoji2-bundled-template.txt",
     "cronet-bundled-500.9.0.txt",
     "textar-light-IPA-font-license-1.0.txt",
@@ -86,6 +94,13 @@ test("リポジトリ外に一時ファイルを渡さず設定に沿って生�
   const entry = catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "synthetic");
   assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name.startsWith("AndroidX Emoji2")).version, "1.99.0");
   assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "Cronet Bundled").version, "500.9.0");
+  const model = catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "Image Safety Classifier XS");
+  assert.equal(
+    catalog.THIRD_PARTY_LICENSE_TEXTS[model.licenseTextKey],
+    "NOTICE\n\nLICENSE\n\nLICENSE-APACHE-SwiftFormer",
+  );
+  assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name === "ONNX Runtime Android").version, "1.99.0");
+  assert.equal(catalog.THIRD_PARTY_LICENSES.find((item) => item.name.startsWith("APNG4Android")).version, "3.99.0");
   assert.equal(entry.version, "1.2.3");
   assert.equal(
     catalog.THIRD_PARTY_LICENSE_TEXTS[entry.licenseTextKey],

@@ -1,5 +1,5 @@
 /** 画像・動画のサムネイル表示と、取得枠および画像寸法の再利用を扱う。 */
-import { Image, type ImageLoadEventData } from "expo-image";
+import { Image, type ImageLoadEventData, type ImageSource } from "expo-image";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PixelRatio, Platform, StyleSheet, Text, View } from "react-native";
 import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
@@ -22,6 +22,7 @@ import {
   rememberMissingThumbnail,
 } from "@/functions/media/mediaPreviewFailureMemory";
 import { type MediaPreviewLoadTicket, mediaPreviewLoadQueue } from "@/functions/media/mediaPreviewLoadQueue";
+import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import { isAnimatedImageUrl, type MediaLink } from "@/functions/media/mediaUrl";
 import { nativeAdaptiveThumbnailFit } from "@/functions/media/nativeThumbnailFit";
 import {
@@ -34,6 +35,7 @@ import {
   isYouTubeThumbnailUrl,
 } from "@/functions/media/thumbnailFit";
 import { CachedMediaImage } from "./CachedMediaImage";
+import { ImageSafetyGate } from "./ImageSafetyGate";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
 import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
@@ -52,6 +54,11 @@ function useThumbnailCachePolicy() {
 }
 
 type PreviewFrame = {
+  safety?: MediaDisplaySettings;
+  onlyCached?: boolean;
+  allowedImages?: Set<string>;
+  mediaUrl?: string;
+  warnings?: number;
   dark: boolean;
   width: number;
   height: number;
@@ -65,6 +72,8 @@ type AlbumPreviewProps = PreviewFrame & {
 };
 
 type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
+  concealed?: boolean;
+  onSource?: (source: string | ImageSource) => void;
   blurred: boolean;
   fullScale?: boolean;
   youtube?: MediaLink["youtubePoster"];
@@ -190,8 +199,19 @@ function rememberLoadedImageDimensions(url: string, width: number, height: numbe
 /** 確認済みの画像は待機列の購読とタイマーを作らず、同じ表示中に取得経路を切り替えない。 */
 function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
   const [cachedUrl] = useState(() => (hasMediaPreviewCache(props.url) ? props.url : null));
-  if (cachedUrl !== props.url) return <PendingMediaThumbnail {...props} />;
-  return <CachedThumbnail {...props} />;
+  const Thumbnail = cachedUrl !== props.url ? PendingMediaThumbnail : CachedThumbnail;
+  if (!props.safety) return <Thumbnail {...props} />;
+  return (
+    <ImageSafetyGate
+      settings={props.safety}
+      warnings={props.warnings ?? 0}
+      url={props.url}
+      mediaUrl={props.mediaUrl ?? props.url}
+      allowedImages={props.allowedImages}
+    >
+      {(concealed, onSource) => <Thumbnail {...props} concealed={concealed} onSource={onSource} />}
+    </ImageSafetyGate>
+  );
 }
 
 /** 未確認の画像だけが優先度を購読し、ディスク上の画像は取得枠を使わず表示する。 */
@@ -238,6 +258,7 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
     if (activeUrl.current !== props.url || displayedUrl.current === props.url) return;
     displayedUrl.current = props.url;
     if (rememberMediaPreviewCache(props.url, source)) forgetMediaPreviewFailure(props.url);
+    props.onSource?.(source);
     props.onReady?.();
   };
   return (
@@ -260,7 +281,7 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
       priority="low"
       recyclingKey={props.url}
       source={source}
-      style={[styles.preview, { width: props.width, height: props.height }]}
+      style={[styles.preview, props.concealed && { opacity: 0 }, { width: props.width, height: props.height }]}
       transition={props.transition}
     />
   );
@@ -269,6 +290,10 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
 /** 元画像と枠の縦横比に応じ、表示倍率50%を下限として画像だけを引いたサムネイルを表示する。 */
 function LoadingMediaThumbnail({
   cachedPreview,
+  concealed,
+  safety,
+  onlyCached,
+  onSource,
   settle,
   blurred,
   dark,
@@ -331,6 +356,7 @@ function LoadingMediaThumbnail({
       contentFit={contentFit}
       enforceEarlyResizing
       imageStyle={[
+        concealed && { opacity: 0 },
         measuresImageDimensions && !currentDimensions && styles.previewAwaitingDimensions,
         youtube === "wide" && { height: posterHeight, top: (height - posterHeight) / 2, bottom: "auto" },
         zoom > 1 && getThumbnailZoomLayout(width, height, zoom),
@@ -339,11 +365,18 @@ function LoadingMediaThumbnail({
       previewCacheChecked
       priority="low"
       onLoad={measuresImageDimensions ? handleLoad : undefined}
-      onPreviewReady={onReady}
+      onPreviewReady={
+        onSource
+          ? (source) => {
+              onSource(source);
+              onReady?.();
+            }
+          : onReady
+      }
       onPreviewSettled={settle}
       showLoadingProgress
       showLoadingStatus={!cachedPreview}
-      sourceResolver={isAnimatedImageUrl(url) ? getAnimatedImageThumbnailSource : undefined}
+      sourceResolver={(!safety || onlyCached) && isAnimatedImageUrl(url) ? getAnimatedImageThumbnailSource : undefined}
       statusVariant={dark ? "dark" : "light"}
       transition={transition}
       blurRadius={blurred ? 30 : 0}
@@ -366,7 +399,18 @@ function getRefreshedVideoUrl(url: string, refreshVersion: number) {
 }
 
 /** Imgurアルバムの先頭画像を遅延解決して表示する。 */
-function ImgurAlbumPreview({ media, width, height, blurred, onReady, dark, imageSizePolicy }: AlbumPreviewProps) {
+function ImgurAlbumPreview({
+  safety,
+  allowedImages,
+  warnings,
+  media,
+  width,
+  height,
+  blurred,
+  onReady,
+  dark,
+  imageSizePolicy,
+}: AlbumPreviewProps) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null | undefined>(() =>
     hasMediaPreviewFailure(media.url) ? null : undefined,
   );
@@ -395,6 +439,10 @@ function ImgurAlbumPreview({ media, width, height, blurred, onReady, dark, image
   if (resolvedUrl) {
     return (
       <AdaptiveCachedMediaThumbnail
+        safety={safety}
+        allowedImages={allowedImages}
+        mediaUrl={media.url}
+        warnings={warnings}
         key={resolvedUrl}
         url={resolvedUrl}
         width={width}
@@ -438,7 +486,6 @@ export function FailedMediaPreview({ dark, height, media, width }: PreviewFrame 
 
 type MediaPreviewProps = Omit<AlbumPreviewProps, "onReady"> & {
   sizedUrl?: string;
-  onlyCached?: boolean;
   refreshVersion: number;
   loadPreview?: boolean;
   deferStartingPreview?: boolean;
@@ -451,6 +498,9 @@ type MediaPreviewProps = Omit<AlbumPreviewProps, "onReady"> & {
  */
 export const MediaPreview = memo(function MediaPreview({
   media,
+  safety,
+  allowedImages,
+  warnings,
   width,
   height,
   blurred,
@@ -482,6 +532,10 @@ export const MediaPreview = memo(function MediaPreview({
   if (media.previewResolver === "imgurAlbum") {
     return (
       <ImgurAlbumPreview
+        safety={safety}
+        allowedImages={allowedImages}
+        mediaUrl={media.url}
+        warnings={warnings}
         media={media}
         width={width}
         height={height}
@@ -504,16 +558,42 @@ export const MediaPreview = memo(function MediaPreview({
   }
   if (media.previewType === "video") {
     const previewUrl = getRefreshedVideoUrl(media.previewUrl, refreshVersion);
+    const preview = (concealed = false, loaded?: (source: string) => void) => (
+      <VideoThumbnailPreview
+        url={previewUrl}
+        width={width}
+        height={height}
+        dark={dark}
+        sampleVideo={!!safety && !onlyCached}
+        concealed={concealed}
+        onReady={
+          loaded
+            ? () => {
+                loaded(previewUrl);
+                onReady();
+              }
+            : onReady
+        }
+        badge={<VideoBadge />}
+      />
+    );
     return (
       <View style={[styles.preview, { width, height }]}>
-        <VideoThumbnailPreview
-          url={previewUrl}
-          width={width}
-          height={height}
-          dark={dark}
-          onReady={onReady}
-          badge={<VideoBadge />}
-        />
+        {safety ? (
+          <ImageSafetyGate
+            key={previewUrl}
+            video
+            settings={safety}
+            warnings={warnings ?? 0}
+            url={previewUrl}
+            mediaUrl={media.url}
+            allowedImages={allowedImages}
+          >
+            {preview}
+          </ImageSafetyGate>
+        ) : (
+          preview()
+        )}
       </View>
     );
   }
@@ -521,6 +601,11 @@ export const MediaPreview = memo(function MediaPreview({
   const youtube = media.youtubePoster;
   const thumbnail = (
     <AdaptiveCachedMediaThumbnail
+      safety={safety}
+      onlyCached={onlyCached}
+      allowedImages={allowedImages}
+      mediaUrl={media.url}
+      warnings={warnings}
       key={previewUrl}
       youtube={youtube}
       url={previewUrl}

@@ -208,7 +208,7 @@ function createThumbnailLayout(width: number) {
 const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailList({
   cacheDrawing = false,
   availableWidth,
-  mediaLinks,
+  mediaLinks: originalLinks,
   settings,
   warningCount,
   revealedWarningMediaUrls,
@@ -227,6 +227,16 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
 }: Props & { cacheDrawing?: boolean }) {
   const { isDark } = useAppTheme();
   const { width: windowWidth, scale } = useWindowDimensions();
+  const filterImages = Platform.OS === "android" && (settings.hideGore || settings.hideAdult);
+  // Xの直リンクは判定時だけ静止ポスターから動画本体に切り替える。
+  const mediaLinks = useMemo(() => {
+    if (!filterImages) return originalLinks;
+    return originalLinks.map((media) =>
+      media.type === "video" && media.previewType === "image" && media.openInApp && !media.youtubePoster
+        ? { ...media, previewType: "video" as const, previewUrl: media.url }
+        : media,
+    );
+  }, [filterImages, originalLinks]);
   const imageMediaLinks = useMemo(
     () =>
       mediaLinks.every((media) => media.type === "image")
@@ -321,6 +331,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     Platform.OS === "android" ? Math.min(mediaLinks.length - 1, mediaPreviewWindow.end + 1) : mediaLinks.length - 1;
   const cards =
     cardStart === 0 && cardEnd === mediaLinks.length - 1 ? mediaLinks : mediaLinks.slice(cardStart, cardEnd + 1);
+  const allowedImages = useMemo(() => (filterImages ? new Set<string>() : undefined), [filterImages]);
   const shouldHide = settings.mosaicEnabled && warningCount >= settings.negativeThreshold;
   const shouldSuppressGesturePress = gestureTouchHandlers?.shouldSuppressPress;
   const hasActiveMediaAction = viewerVisible || batchSelectionVisible || batchBusy;
@@ -443,10 +454,12 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     mediaLinks.forEach((media, index) => {
       const { hidden, previewDeferred } = getPreviewVisibility(media, index);
       if (hidden || previewDeferred) return;
+      // 別画像からの横送りでも未判定・非表示の画像を開かない。
+      if (allowedImages && !allowedImages.has(media.url)) return;
       if (index === mediaIndex) selectedIndex = allowedLinks.length;
       allowedLinks.push(media);
     });
-    void viewer.open(allowedLinks, selectedIndex);
+    if (selectedIndex >= 0) void viewer.open(allowedLinks, selectedIndex);
   };
 
   /** Androidではレス行が移動・離指を追跡するため、長押し開始時のイベントをそのまま渡す。 */
@@ -507,6 +520,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
               previewDeferred &&
               !hidden &&
               hasMediaPreviewFailure(media.previewResolver === "imgurAlbum" ? media.url : media.previewUrl);
+            const filtering = filterImages && !hidden && !previewDeferred && !failedWhileDeferred;
             const canRetry = !hidden && (!previewDeferred || failedWhileDeferred);
             const refresh = refreshByUrl.get(media.url);
             const refreshVersion = refresh?.version ?? 0;
@@ -516,6 +530,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
               Boolean(readyPreviewUrls?.has(media.url));
             return (
               <MediaPreviewPressable
+                filtering={filtering}
                 key={`${media.url}:${mediaIndex}`}
                 accessibilityRole={
                   hidden || previewDeferred || media.openInApp || media.previewResolver ? "button" : "link"
@@ -608,6 +623,9 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   <MediaPreview
                     key={`${media.url}-preview-${refreshVersion}`}
                     media={media}
+                    safety={filtering ? settings : undefined}
+                    allowedImages={allowedImages}
+                    warnings={settings.mosaicEnabled ? warningCount : 0}
                     sizedUrl={refreshVersion > 0 ? undefined : sizedUrl}
                     onlyCached={onlyCached}
                     width={width}
@@ -617,7 +635,8 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     dark={isDark}
                     imageSizePolicy={imageSizePolicy}
                     deferStartingPreview={
-                      deferStartingPreviews && (media.previewType === "video" || media.previewResolver === "imgurAlbum")
+                      deferStartingPreviews &&
+                      (filtering || media.previewType === "video" || media.previewResolver === "imgurAlbum")
                     }
                     onReady={markPreviewReady}
                     loadPreview={
@@ -777,6 +796,8 @@ function ScrollingThumbnails({ mediaLinks, settings }: Props) {
 function canShowScrollingThumbnails(props: Props) {
   return (
     props.mediaLinks.length > 0 &&
+    !props.settings.previewSettingsPending &&
+    !(Platform.OS === "android" && (props.settings?.hideGore || props.settings?.hideAdult)) &&
     !props.deferPreviews &&
     !props.suspendPreviews &&
     !props.releasePreviews &&
@@ -805,6 +826,7 @@ export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props)
   const motion =
     cell?.active &&
     (entering ||
+      (Platform.OS === "android" && (props.settings?.hideGore || props.settings?.hideAdult)) ||
       props.mediaLinks.some((media) => media.previewType === "video" || media.previewResolver === "imgurAlbum"))
       ? cell.priorities
       : null;
@@ -818,7 +840,7 @@ export const MediaThumbnailList = memo(function MediaThumbnailList(props: Props)
     if (entering && !scrolling) setEntering(false);
   }, [entering, scrolling]);
   if (scrolling) return <ScrollingThumbnails {...props} />;
-  if (props.mediaLinks.length === 0) return null;
+  if (props.mediaLinks.length === 0 || props.settings?.previewSettingsPending) return null;
   if (!cell) return <InteractiveMediaThumbnailList {...props} />;
   return (
     <InteractiveMediaThumbnailList

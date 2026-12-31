@@ -39,14 +39,11 @@ function useDisplaySetting<T>(
   return { value, queue };
 }
 
+const pendingMediaSettings = { ...DEFAULT_MEDIA_DISPLAY_SETTINGS, previewSettingsPending: true };
+
 /** 設定の連続保存と失敗時の復元を管理し、バックアップ用に保存待機と値の採用も提供する。 */
 export function useHomeDisplaySettings(onError: (summary: string, detail: string) => void) {
-  const media = useDisplaySetting(
-    DEFAULT_MEDIA_DISPLAY_SETTINGS,
-    loadMediaDisplaySettings,
-    saveMediaDisplaySettings,
-    onError,
-  );
+  const media = useDisplaySetting(pendingMediaSettings, loadMediaDisplaySettings, saveMediaDisplaySettings, onError);
   const interaction = useDisplaySetting(
     DEFAULT_INTERACTION_SETTINGS,
     loadInteractionSettings,

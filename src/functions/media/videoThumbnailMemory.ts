@@ -29,6 +29,16 @@ export function getVideoThumbnailCacheKey(url: string) {
   }
 }
 
+/** 画面表示用JPEGと同じ容量制限で判定用の2枚を管理する。 */
+export function videoSampleKeys(cacheKey: string) {
+  return ["middle", "late"].map((part) => `safety-v1:${part}:${cacheKey}`);
+}
+
+/** 保存済みの先頭画像だけでは判定済みとして扱わない。 */
+export function hasVideoSamples(cacheKey: string) {
+  return videoSampleKeys(cacheKey).every(hasVideoThumbnailDiskCache);
+}
+
 /** 利用中でない古い動画サムネイルから解放し、デコード済み画像の保持量を制限する。 */
 function pruneVideoThumbnailCache(protectedKey?: string) {
   while (videoThumbnailCache.size > VIDEO_THUMBNAIL_MEMORY_CACHE_LIMIT) {
@@ -126,6 +136,7 @@ export function invalidateVideoThumbnail(url: string) {
   const cacheKey = getVideoThumbnailCacheKey(url);
   activeGenerations.delete(cacheKey);
   invalidateVideoThumbnailDiskCache(cacheKey);
+  for (const key of videoSampleKeys(cacheKey)) invalidateVideoThumbnailDiskCache(key);
   const entry = videoThumbnailCache.get(cacheKey);
   if (!entry) return;
   videoThumbnailCache.delete(cacheKey);

@@ -142,3 +142,9 @@ export async function clearVideoThumbnailDiskCache() {
   diskRevision += 1;
   clearCacheDirectory(videoThumbnailDirectory, "動画サムネイル");
 }
+
+/** 判定処理がアプリ内のJPEGを直接参照するためのURI。 */
+export function videoFrameUri(key: string) {
+  const file = getVideoThumbnailFile(key);
+  return file.exists ? file.uri : null;
+}

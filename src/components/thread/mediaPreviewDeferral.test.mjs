@@ -286,6 +286,8 @@ test("つまみで新規に入ったキャッシュ画像だけ操作準備を�
   assert.equal(render(props).type, "Scrolling");
   for (const override of [
     { warningCount: 1 },
+    { settings: { hideGore: true } },
+    { settings: { hideAdult: true } },
     { deferPreviews: true },
     { releasePreviews: true },
     { suspendPreviews: true },

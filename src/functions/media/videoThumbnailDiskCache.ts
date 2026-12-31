@@ -21,3 +21,8 @@ export function invalidateVideoThumbnailDiskCache(_cacheKey: string) {}
 
 /** Web/未知プラットフォームでは動画サムネイルの端末キャッシュを削除しない。 */
 export async function clearVideoThumbnailDiskCache() {}
+
+/** ネイティブJPEGを持たない環境では判定用ファイルなし。 */
+export function videoFrameUri(_key: string): string | null {
+  return null;
+}

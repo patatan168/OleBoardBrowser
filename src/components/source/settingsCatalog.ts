@@ -180,7 +180,7 @@ const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     section: "media",
     title: "注意画像を隠す",
     description: "注意返信が付いた画像の表示としきい値",
-    keywords: "グロ 閲覧注意 モザイク",
+    keywords: "グロ 閲覧注意 モザイク AI画像フィルター アダルト 判定履歴",
   },
   {
     section: "interaction",

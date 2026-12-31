@@ -1,12 +1,13 @@
 /** サムネイル、保存先、回線別取得、モザイクの設定画面。 */
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { NumericStepper } from "@/components/common/NumericStepper";
 import { MediaCacheSettingsCard } from "@/components/media/MediaCacheSettingsCard";
 import { settingsPanelStyles } from "@/components/settings/settingsPanelStyles";
 import { useAppTheme } from "@/components/theme/AppThemeProvider";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { FEEDBACK_COLORS } from "@/constants/feedbackColors";
+import { imageSafety } from "@/functions/media/imageSafetyNative";
 import {
   MAX_IMAGE_DOWNLOAD_SIZE_LIMIT_MB,
   type MediaDisplaySettings,
@@ -298,6 +299,49 @@ export function MediaSettingsPanel({ settings, onSave }: Props) {
           対象レスへの注意返信がこの件数以上になると隠します。
         </Text>
       </View>
+      {Platform.OS === "android" && imageSafety && (
+        <View style={[settingsPanelStyles.card, isDark && settingsPanelStyles.cardDark]}>
+          <Text style={[settingsPanelStyles.title, isDark && settingsPanelStyles.textDark]}>AI画像フィルター</Text>
+          <Text style={[settingsPanelStyles.description, isDark && settingsPanelStyles.secondaryTextDark]}>
+            レスの画像を端末内で判定します。動画とアニメーションは最大3場面、YouTubeは表紙だけを調べます。通信量が増える場合があります。すべての場面は検出できません。
+          </Text>
+          {(
+            [
+              ["hideGore", "グロ画像を隠す"],
+              ["hideAdult", "アダルト画像を隠す"],
+              ["hideUnclassified", "判定できない画像を隠す"],
+            ] as const
+          ).map(([key, label]) => (
+            <View key={key} style={styles.switchRow}>
+              <Text style={[styles.switchText, isDark && settingsPanelStyles.textDark]}>{label}</Text>
+              <Switch
+                accessibilityLabel={label}
+                value={displaySettings[key]}
+                onValueChange={(value) => updateSetting({ [key]: value })}
+              />
+            </View>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            style={[styles.segment, isDark && styles.segmentDark]}
+            onPress={() =>
+              Alert.alert("判定履歴を削除", "保存した判定結果をすべて削除します。", [
+                { text: "キャンセル" },
+                {
+                  text: "削除",
+                  onPress: () =>
+                    void imageSafety
+                      ?.clear()
+                      .then(() => Alert.alert("判定履歴を削除しました"))
+                      .catch(() => setError("判定履歴を削除できませんでした")),
+                },
+              ])
+            }
+          >
+            <Text style={[styles.segmentLabel, isDark && settingsPanelStyles.textDark]}>判定履歴を削除</Text>
+          </Pressable>
+        </View>
+      )}
       {error && <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text>}
     </ScrollView>
   );

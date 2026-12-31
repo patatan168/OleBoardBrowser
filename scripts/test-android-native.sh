@@ -9,7 +9,7 @@ if [[ ! -x "${android_project}/gradlew" ]]; then
 fi
 cmp "${root}/plugins/androidLibraries.json" "${android_project}/../plugins/androidLibraries.json"
 # テスト対象を追加するときはここに列挙する。同じ一覧からソース照合とGradleタスクを組み立てる。
-modules=(legacy-text-decoder android-scroll-placeholder android-animated-image)
+modules=(legacy-text-decoder android-scroll-placeholder android-animated-image image-safety)
 gradle_tasks=()
 for module in "${modules[@]}"; do
   diff -qr --exclude=build --exclude=.gradle --exclude=.cxx \

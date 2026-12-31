@@ -3,16 +3,22 @@ import { Platform } from "react-native";
 import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { configureMediaPreviewCache } from "@/functions/media/mediaPreviewCache";
 import { hasMediaPreviewFailure, rememberMediaPreviewFailure } from "@/functions/media/mediaPreviewFailureMemory";
-import { readVideoThumbnailDiskCache } from "@/functions/media/videoThumbnailDiskCache";
+import {
+  invalidateVideoThumbnailDiskCache,
+  readVideoThumbnailDiskCache,
+  writeVideoThumbnailDiskCache,
+} from "@/functions/media/videoThumbnailDiskCache";
 import { generateVideoThumbnail, type VideoSourceWait } from "@/functions/media/videoThumbnailFrame";
 import {
   beginVideoThumbnailGeneration,
   finishVideoThumbnailGeneration,
   getVideoThumbnailCacheKey,
+  hasVideoSamples,
   hasVideoThumbnailMemoryCache,
   isVideoThumbnailMemoryGenerationCurrent,
   persistVideoThumbnail,
   rememberVideoThumbnail,
+  videoSampleKeys,
 } from "@/functions/media/videoThumbnailMemory";
 
 let androidThumbnailQueue: Promise<void> = Promise.resolve();
@@ -32,8 +38,9 @@ function enqueueAndroidThumbnail(task: () => Promise<void>) {
 }
 
 /** 同一動画のJPEG読み込みと新規生成を共有し、利用者が離れたジョブの生成を取り消す。 */
-export function subscribeVideoThumbnail(url: string) {
+export function subscribeVideoThumbnail(url: string, sampleVideo = false) {
   const cacheKey = getVideoThumbnailCacheKey(url);
+  const needsSamples = () => sampleVideo && !hasVideoSamples(cacheKey);
   const existingJob = videoThumbnailJobs.get(cacheKey);
   if (
     existingJob &&
@@ -51,12 +58,32 @@ export function subscribeVideoThumbnail(url: string) {
   const canGenerate = () => job.consumers > 0 && isVideoThumbnailMemoryGenerationCurrent(cacheKey, generation);
   /** キャッシュミス時にだけプレイヤーを作成し、生成結果を共有キャッシュへ保存する。 */
   const generate = async () => {
-    if (!canGenerate() || hasVideoThumbnailMemoryCache(cacheKey) || hasMediaPreviewFailure(cacheKey)) return;
+    if (
+      !canGenerate() ||
+      (!needsSamples() && hasVideoThumbnailMemoryCache(cacheKey)) ||
+      hasMediaPreviewFailure(cacheKey)
+    )
+      return;
 
     await configureMediaPreviewCache().catch(() => undefined);
     if (!canGenerate()) return;
     try {
-      const thumbnail = await generateVideoThumbnail(url, job, canGenerate);
+      const thumbnail = await generateVideoThumbnail(
+        url,
+        job,
+        canGenerate,
+        sampleVideo
+          ? async (samples) => {
+              if (!canGenerate()) return;
+              const keys = videoSampleKeys(cacheKey);
+              for (const key of keys) invalidateVideoThumbnailDiskCache(key);
+              if (samples.length !== keys.length) return;
+              await Promise.allSettled(
+                samples.map((sample, index) => writeVideoThumbnailDiskCache(keys[index], sample)),
+              );
+            }
+          : undefined,
+      );
       if (!thumbnail) return;
       if (job.consumers === 0 || !rememberVideoThumbnail(cacheKey, thumbnail, generation)) {
         thumbnail.release();
@@ -72,7 +99,8 @@ export function subscribeVideoThumbnail(url: string) {
   };
   /** 保存済みJPEGは動画デコーダーの待機列を通さず表示できるようにする。 */
   const load = async () => {
-    const cachedThumbnail = await readVideoThumbnailDiskCache(cacheKey).catch(() => null);
+    // 保存済みJPEGを省く場合も購読登録後に有効性を確認する。
+    const cachedThumbnail = await (needsSamples() ? null : readVideoThumbnailDiskCache(cacheKey).catch(() => null));
     if (cachedThumbnail) {
       if (job.consumers === 0 || !rememberVideoThumbnail(cacheKey, cachedThumbnail, generation)) {
         cachedThumbnail.release();
