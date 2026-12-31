@@ -6,6 +6,7 @@ import {
   countNegativeMediaWarnings,
   createMediaLayoutHint,
   extractMediaLinks,
+  getImageAnimationHint,
   hasNegativeMediaWarning,
   isAnimatedImageCandidateUrl,
   isAnimatedImageUrl,
@@ -320,4 +321,12 @@ test("同じ画像URLの判定を共有しても直前の省略URLの一部な�
     summarizeMediaLinksFromRanges(url, [0, url.length], known);
   }
   assert.ok(known.size <= 64);
+});
+
+test("ビューアーはクエリと拡張子の競合時もGIFのフレーム判定を優先する", () => {
+  assert.equal(getImageAnimationHint("https://example.com/file.APNG?fm=%67IF"), "gif");
+  assert.equal(getImageAnimationHint("https://example.com/file.gif?format=apng"), "gif");
+  assert.equal(getImageAnimationHint("https://example.com/file.png?fm=APNG"), "apng");
+  assert.equal(getImageAnimationHint("https://example.com/file?format=%77ebp"), "candidate");
+  assert.equal(getImageAnimationHint("https://example.com/gif.jpg"), null);
 });

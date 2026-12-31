@@ -13,16 +13,5 @@ export async function getAnimatedImageOriginalFileUri(_url: string) {
   return null;
 }
 
-/** 未知のプラットフォームではビュアー用原本を取得しない。 */
-export async function acquireAnimatedImageOriginalFileUri(_url: string) {
-  return null;
-}
-
-/** 未知のプラットフォームではビュアー利用状態を持たない。 */
-export function releaseAnimatedImageOriginalFileUri(_url: string) {}
-
-/** 未知のプラットフォームでは静止生成を待機させない。 */
-export async function waitForAnimatedImageViewerRelease(_url: string) {}
-
 /** 未知のプラットフォームでは削除対象を持たない。 */
 export async function clearAnimatedImageOriginalDiskCache() {}

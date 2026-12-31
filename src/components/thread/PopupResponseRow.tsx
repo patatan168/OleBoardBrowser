@@ -28,6 +28,7 @@ import { PopupResponseMedia } from "./PopupResponseMedia";
 import { PopupResponseSeparator } from "./PopupResponseSeparator";
 import { POPUP_ROW_BORDER, POPUP_ROW_PADDING } from "./popupTreeLayout";
 import { ResponseBody } from "./RenderBody";
+import { ResponseRowBackground } from "./ResponseHeaderSurface";
 import { ResponseTreeIndent } from "./ResponseTreeIndent";
 import type { ResponseDisplay } from "./responseContentTypes";
 import type { useResponseLongPressFlick } from "./useResponseLongPressFlick";
@@ -190,13 +191,14 @@ export const PopupResponseRow = memo(function PopupResponseRow({
         isOwn && (isDark ? styles.ownDark : styles.own),
       ]}
     >
+      {onBackgroundPress && <ResponseRowBackground onPress={onBackgroundPress} onLongPressStart={beginFlick} />}
       <PopupResponseHeader
         item={item}
         isDark={isDark}
         variant={variant}
         sourceResponseNumber={isTree ? undefined : sourceResponseNumber}
         referenceCount={referenceCount}
-        tapTargets={tapTargets}
+        onBackgroundPress={onBackgroundPress}
         displayName={getResponseDisplayName(item)}
         alias={getResponseAlias(item)}
         identityIndex={responseIdentityIndex}
@@ -209,7 +211,6 @@ export const PopupResponseRow = memo(function PopupResponseRow({
           regexMode: searchRegexMode,
         }}
         flick={flick}
-        onAnchorPress={onAnchorPress}
         onIdentityPress={onIdentityPress}
         onJumpToResponse={onJumpToResponse}
       />

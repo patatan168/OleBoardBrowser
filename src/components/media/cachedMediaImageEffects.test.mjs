@@ -187,8 +187,12 @@ function createImageFixture(
       hasMediaPreviewCache: (url) => sizeCheck?.known?.(url) ?? false,
       checkMediaPreviewCache: sizeCheck?.check,
       getMediaPreviewImageSource: (value) => value,
-      rejectMediaPreviewCache() {},
-      rememberMediaPreviewCache() {},
+      rejectMediaPreviewCache() {
+        return true;
+      },
+      rememberMediaPreviewCache() {
+        return true;
+      },
     },
     "@/functions/media/mediaPreviewFailureMemory": {
       forgetMediaPreviewFailure() {},

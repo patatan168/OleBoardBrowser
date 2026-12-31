@@ -1,6 +1,6 @@
 /** 元画像を変更せず、ビューアー内の表示にだけ回転と色調補正を適用する。 */
 import type { ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 
 export const DEFAULT_ADJUSTMENTS = { rotation: 0, brightness: 100, contrast: 100 };
 export type ImageAdjustments = typeof DEFAULT_ADJUSTMENTS;
@@ -8,6 +8,20 @@ export type ImageAdjustments = typeof DEFAULT_ADJUSTMENTS;
 /** 色調補正を保ったまま、指定方向に90度回転する。 */
 export function rotateImage(value: ImageAdjustments, direction: "right" | "left") {
   return { ...value, rotation: (value.rotation + (direction === "right" ? 90 : 270)) % 360 };
+}
+
+/** 背景や読み込み表示に色補正をかけないよう、画像本体にだけ渡す。 */
+export function getImageAdjustmentStyle({
+  brightness,
+  contrast,
+}: ImageAdjustments): Pick<ViewStyle, "filter"> | undefined {
+  if (brightness === 100 && contrast === 100) return undefined;
+  return {
+    filter:
+      Platform.OS === "web"
+        ? `brightness(${brightness}%) contrast(${contrast}%)`
+        : [{ brightness: brightness / 100 }, { contrast: contrast / 100 }],
+  };
 }
 
 /** 回転後の表示枠を中央に合わせ、パンやピンチの座標系を画面の向きに保つ。 */
@@ -22,14 +36,8 @@ export function ImagePresentation({
   adjustments: ImageAdjustments;
   children: ReactNode;
 }) {
-  const { rotation, brightness, contrast } = adjustments;
+  const { rotation } = adjustments;
   const swap = rotation % 180 !== 0;
-  const filter =
-    brightness === 100 && contrast === 100
-      ? undefined
-      : Platform.OS === "web"
-        ? `brightness(${brightness}%) contrast(${contrast}%)`
-        : [{ brightness: brightness / 100 }, { contrast: contrast / 100 }];
   return (
     <View
       style={{
@@ -39,7 +47,6 @@ export function ImagePresentation({
         left: swap ? (width - height) / 2 : 0,
         top: swap ? (height - width) / 2 : 0,
         transform: rotation ? [{ rotate: `${rotation}deg` }] : undefined,
-        filter,
       }}
     >
       {children}

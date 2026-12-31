@@ -36,6 +36,7 @@ import {
 import {
   createPullUpResponseEndSnapshot,
   measureResponseEndGeometry,
+  PULL_UP_RESPONSE_END_TOLERANCE,
   type PullUpResponseEndSnapshot,
   resolvePullUpResponseEndGeometry,
 } from "@/functions/thread/pullUpRefresh";
@@ -295,6 +296,7 @@ const ThreadVirtualizedListInner = <T,>(
   const pendingLayoutStartRef = useRef(Infinity);
   const committedMeasurementRef = useRef<{ model: HeightIndex<T>; revision: number } | null>(null);
   const layoutCommitFrameRef = useRef<number | "microtask" | null>(null);
+  const [listId] = useState(() => Symbol("thread-list"));
   const [responseEndController] = useState(createResponseEndNavigationController);
   const pullUpFooterSettleRef = useRef<{ requestId: number; resolve: (settled: boolean) => void } | null>(null);
   const {
@@ -1164,6 +1166,26 @@ const ThreadVirtualizedListInner = <T,>(
     });
   }, [getResponseEndGeometry, getResponseEndState]);
 
+  /** 末尾を越えた分だけ戻す。セル再配置と慣性停止を同じ描画フレームにまとめる。 */
+  const restorePullUpFooter = useCallback(() => {
+    if (
+      anchorRequestRef.current ||
+      continuousProgrammaticScrollRef.current ||
+      getResponseEndState().status === "seeking"
+    )
+      return false;
+    const end = getResponseEndOffset();
+    const actual = lastNativePhysicalOffsetRef.current + correctionDebtRef.current;
+    // 別の移動命令が先に出ていれば、遅いnative通知でその移動を取り消さない。
+    if (Math.min(actual, getLogicalOffset()) <= end + PULL_UP_RESPONSE_END_TOLERANCE) return false;
+    // 収納には本文末尾への到達だけが必要。更新距離分の可動域が揃うまで待たない。
+    const { navigationGeometry } = getResponseEndGeometry();
+    if (!resolvePullUpResponseEndGeometry(navigationGeometry).responseEndReachable) return true;
+    itemPositionTransitionSuppressionRef.current = true;
+    scrollToLogicalOffset(end, false, false, true, "layout");
+    return true;
+  }, [getLogicalOffset, getResponseEndGeometry, getResponseEndOffset, getResponseEndState, scrollToLogicalOffset]);
+
   const reconcileCorrectionDebt = useCallback(() => {
     const debt = correctionDebtRef.current;
     if (Math.abs(debt) < 0.5) return;
@@ -1381,6 +1403,7 @@ const ThreadVirtualizedListInner = <T,>(
   useImperativeHandle(
     forwardedRef,
     () => ({
+      listId,
       prepareScrollTarget(position) {
         if (Platform.OS !== "android" || !supportsNativeScrollCorrection || !getPreparedItemHeight) return;
         prepareVirtualizedScrollTarget(
@@ -1392,6 +1415,7 @@ const ThreadVirtualizedListInner = <T,>(
         );
       },
       finishUserScroll,
+      restorePullUpFooter,
       preserveVisibleItemContentPosition,
       reportReadBoundaryHeight,
       getContentEndNavigationSnapshot,
@@ -1425,7 +1449,7 @@ const ThreadVirtualizedListInner = <T,>(
         observeScrollMotion(offset, performance.now(), speed);
         return true;
       },
-      getAutoScrollPosition() {
+      getResponseScrollPosition() {
         return { offset: getLogicalOffset(), endOffset: getResponseEndOffset() };
       },
       finishAutoScroll() {
@@ -1551,6 +1575,7 @@ const ThreadVirtualizedListInner = <T,>(
       stopScrollbarMomentum,
     }),
     [
+      listId,
       beginEndpointJumpRender,
       nativeAutoScroll,
       canAdvanceNativeRun,
@@ -1563,6 +1588,7 @@ const ThreadVirtualizedListInner = <T,>(
       interruptAnchorRequest,
       getLogicalOffset,
       finishUserScroll,
+      restorePullUpFooter,
       preserveVisibleItemContentPosition,
       reportReadBoundaryHeight,
       getContentEndNavigationSnapshot,

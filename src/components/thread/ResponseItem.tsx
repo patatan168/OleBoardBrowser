@@ -20,7 +20,7 @@ import { isThreadLayoutTraceEnabled, traceThreadLayout } from "@/functions/threa
 import { ResponseBodyContent } from "./ResponseBodyContent";
 import { CellBottomSeparator } from "./ResponseCellSeparator";
 import { type ResponseHeaderField, ResponseHeaderFlow } from "./ResponseHeaderFlow";
-import { HEADER_HANDLES_LONG_PRESS, ResponseHeaderSurface } from "./ResponseHeaderSurface";
+import { HEADER_HANDLES_LONG_PRESS, ResponseHeaderSurface, ResponseRowBackground } from "./ResponseHeaderSurface";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
 import { ResponseTreeIndent } from "./ResponseTreeIndent";
 import { getResponseTreeIndent } from "./responseCellLayout";
@@ -413,7 +413,7 @@ export const ResponseItem = memo(function ResponseItem({
 
     const { row, highlight } = renderTheme.insets;
     return (
-      <ResponseHeaderSurface style={row} onLongPressStart={beginLongPressFlick} flick={flick}>
+      <ResponseHeaderSurface style={row} onPress={openTapTargets} onLongPressStart={beginLongPressFlick} flick={flick}>
         {highlightBackgroundColor !== undefined && (
           <View
             pointerEvents="none"
@@ -560,6 +560,7 @@ export const ResponseItem = memo(function ResponseItem({
       {...flick.responderProps}
       style={(inheritListBackground ? renderTheme.shells.shared : renderTheme.shells.row)[shellKind]}
     >
+      {openTapTargets && <ResponseRowBackground onPress={openTapTargets} onLongPressStart={beginLongPressFlick} />}
       {content}
       <CellBottomSeparator isDark={renderTheme.isDark} spanResponseShell />
     </View>,

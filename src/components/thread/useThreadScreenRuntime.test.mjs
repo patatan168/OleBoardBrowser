@@ -7,6 +7,7 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 import * as search from "../../functions/common/searchQuery.ts";
 import * as posted from "../../functions/thread/postedResponseEndSession.ts";
 import * as gesture from "../../functions/thread/scrollGestureLifecycle.ts";
+import * as recovery from "./pullUpFooterRecovery.ts";
 import * as caches from "./threadPresentationLazyCache.ts";
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -61,6 +62,7 @@ function fixture(initial = {}) {
     "@/functions/thread/responseAliasStorage": { createResponseAliasMap: () => new Map() },
     "./useRenderedSearchQuery": { useRenderedSearchQuery: (q) => q },
     "./threadPresentationLazyCache": caches,
+    "./pullUpFooterRecovery": recovery,
   };
   for (const name of readdirSync(new URL(".", import.meta.url)).filter((n) => /^useThread\w+State\.ts$/.test(n))) {
     dependencies[`./${name.slice(0, -3)}`] = loadTypeScriptModule(new URL(name, import.meta.url), dependencies);

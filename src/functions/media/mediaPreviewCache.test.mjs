@@ -6,6 +6,7 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
 import { createSharedInitialization } from "../common/sharedInitialization.ts";
+import * as imageCacheSource from "./imageCacheSource.ts";
 import { createMediaPreviewCacheState } from "./mediaPreviewCacheState.ts";
 
 const policy = JSON.parse(readFileSync(new URL("../../constants/mediaCachePolicy.json", import.meta.url), "utf8"));
@@ -27,6 +28,8 @@ function fixture({
       getItem: async () => null,
       setItem: async () => calls.push("save-keys"),
     },
+    "./imageCacheSource": imageCacheSource,
+    "./imageCacheTasks": { invalidateImageCacheTasks: async () => calls.push("cancel-frames") },
     "expo-file-system": { File: class {}, Paths: {} },
     "expo-image": {
       Image: {
@@ -111,7 +114,14 @@ test("保存済みの個別容量を動画・iOS画像に適用し、補助容�
 test("一括削除は動画本体・画像・アニメ原本・動画サムネイルをすべて削除する", async () => {
   const api = fixture();
   await api.clearMediaPreviewCache();
-  for (const call of ["clear-formats", "clear-videos", "clear-images", "clear-animated", "clear-thumbnails"])
+  for (const call of [
+    "cancel-frames",
+    "clear-formats",
+    "clear-videos",
+    "clear-images",
+    "clear-animated",
+    "clear-thumbnails",
+  ])
     assert.ok(api.calls.includes(call));
   assert.ok(api.calls.indexOf("clear-videos") < api.calls.indexOf("clear-images"));
 });

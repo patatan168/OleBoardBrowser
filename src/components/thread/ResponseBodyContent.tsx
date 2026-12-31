@@ -180,6 +180,19 @@ export function useProgressiveBodyRender(
   return { mediaReady, renderedCount: Math.min(chunkCount, renderedCount) };
 }
 
+/**
+ * 描画条件ごとに長文の要素を保持し、表示が進んだ分だけ追加する。
+ * コンポーネント内の空配列はReact Compilerが再利用し、返信追加前の押下処理まで残るため、
+ * キャッシュは描画関数と同じ寿命になるようにここで生成する。
+ */
+function createChunkRenderer(create: (index: number) => ReactElement) {
+  const chunks: ReactElement[] = [];
+  return (count: number) => {
+    while (chunks.length < count) chunks.push(create(chunks.length));
+    return chunks.slice(0, count);
+  };
+}
+
 /** 親のレイアウト補正を維持し、本文完了後にだけメディアをマウントする。 */
 export const ResponseBodyContent = memo(function ResponseBodyContent(props: Props) {
   const {
@@ -372,14 +385,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent(props: Prop
       );
     };
     if (bodyTokenChunks.length === 1) return createChunk(bodyTokenChunks[0], 0);
-    const chunks: ReactElement[] = [];
-    // 未表示ブロックは要素も生成せず、同じ描画条件の既存要素だけを再利用する。
-    return (count: number) => {
-      for (let index = chunks.length; index < count; index += 1) {
-        chunks.push(createChunk(bodyTokenChunks[index], index));
-      }
-      return chunks;
-    };
+    return createChunkRenderer((index) => createChunk(bodyTokenChunks[index], index));
   }, [
     bodyTokenChunks,
     quoted,
@@ -492,7 +498,7 @@ function ProgressiveBody({
         onLayout={onLayout}
         style={bodyChunksPending ? { minHeight: estimatedBodyHeight } : undefined}
       >
-        {renderChunks(renderedBodyChunkCount).slice(0, renderedBodyChunkCount)}
+        {renderChunks(renderedBodyChunkCount)}
       </View>
       {collapseControl}
       {mediaLinks.length > 0 && !bodyMediaReady ? <View style={{ height: deferredMediaMountHeight }} /> : media}

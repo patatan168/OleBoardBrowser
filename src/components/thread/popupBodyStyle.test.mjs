@@ -237,6 +237,16 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
         flows.map((node) => node.props.parentHandlesLongPress),
         [true, true],
       );
+      const background = nodes.find((node) => node.type?.name === "ResponseRowBackground");
+      const rowSurface = f.render(background.type, background.props);
+      assert.equal(rowSurface.props.onPress, headerSurface.props.onPress);
+      assert.equal(headerSurface.props.onPress, flows[0].props.onPress);
+      rowSurface.props.onPress();
+      headerSurface.props.onPress();
+      assert.deepEqual(actions.splice(0), [
+        ["anchor", [1], 1],
+        ["anchor", [1], 1],
+      ]);
       headerSurface.props.onLongPress(event);
       row.props.onResponderMove(event);
       const id = f.nodes(flows[1]).find((node) => node.type === "ConfiguredLongPressText");

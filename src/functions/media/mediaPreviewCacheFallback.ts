@@ -1,5 +1,5 @@
 /** Webなど、アプリが画像ファイルを直接管理しない環境向けのキャッシュ操作。 */
-import { Image } from "expo-image";
+import { Image, type ImageSource } from "expo-image";
 import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
 import { clearMediaPreviewFailures } from "@/functions/media/mediaPreviewFailureMemory";
@@ -28,10 +28,14 @@ export async function checkMediaPreviewCache(_url: string) {
 }
 
 /** 表示済みURLの索引はネイティブ版だけが管理する。 */
-export function rememberMediaPreviewCache(_url: string) {}
+export function rememberMediaPreviewCache(_url: string, _source: string | ImageSource) {
+  return true;
+}
 
 /** 修復用キャッシュキーはネイティブ版だけが管理する。 */
-export function rejectMediaPreviewCache(_url: string) {}
+export function rejectMediaPreviewCache(_url: string, _source: string | ImageSource) {
+  return true;
+}
 
 /** キャッシュ容量の割り当ては実行環境に委ねる。 */
 export async function configureMediaPreviewCache() {}

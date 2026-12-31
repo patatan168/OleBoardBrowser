@@ -11,6 +11,7 @@ import {
   checkMediaPreviewCache,
   getMediaPreviewImageSource,
   hasMediaPreviewCache,
+  rejectMediaPreviewCache,
   rememberMediaPreviewCache,
 } from "@/functions/media/mediaPreviewCache";
 import {
@@ -231,12 +232,12 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
     };
   }, [cachedUrl]);
   if (!nativeAdaptiveThumbnailFit || cachedUrl !== props.url) return <LoadingMediaThumbnail {...props} cachedPreview />;
+  const source = getMediaPreviewImageSource(props.url);
   /** Androidが先に通知した表示または読込成功を一度だけ列へ伝える。 */
   const markDisplayed = () => {
     if (activeUrl.current !== props.url || displayedUrl.current === props.url) return;
     displayedUrl.current = props.url;
-    forgetMediaPreviewFailure(props.url);
-    rememberMediaPreviewCache(props.url);
+    if (rememberMediaPreviewCache(props.url, source)) forgetMediaPreviewFailure(props.url);
     props.onReady?.();
   };
   return (
@@ -251,13 +252,14 @@ function CachedThumbnail(props: AdaptiveCachedMediaThumbnailProps) {
       onLoad={markDisplayed}
       onError={(event) => {
         if (activeUrl.current !== props.url) return;
-        if (shouldStopMediaAutoRetry(event)) rememberMediaPreviewFailure(props.url, true);
+        if (shouldStopMediaAutoRetry(event) && rejectMediaPreviewCache(props.url, source))
+          rememberMediaPreviewFailure(props.url, true);
         activeUrl.current = null;
         setFailedUrl(props.url);
       }}
       priority="low"
       recyclingKey={props.url}
-      source={getMediaPreviewImageSource(props.url)}
+      source={source}
       style={[styles.preview, { width: props.width, height: props.height }]}
       transition={props.transition}
     />

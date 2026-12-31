@@ -189,9 +189,9 @@ export function CachedMediaImage({
   onErrorRef.current = onError;
   /** サイズ確認・サムネイル生成・本体取得の失敗を同じ表示へ反映する。 */
   const failPreview = useCallback(
-    (event: ImageErrorEventData, manualRetryOnly: boolean) => {
-      rejectMediaPreviewCache(url);
-      rememberMediaPreviewFailure(url, manualRetryOnly);
+    (event: ImageErrorEventData, manualRetryOnly: boolean, failedSource?: string | ImageSource | null) => {
+      if (!failedSource || rejectMediaPreviewCache(url, failedSource))
+        rememberMediaPreviewFailure(url, manualRetryOnly);
       setUrlLoadState({ url, state: "error" });
       onPreviewSettledRef.current?.();
       onErrorRef.current?.(event);
@@ -320,8 +320,7 @@ export function CachedMediaImage({
     if (successfulLoadRef.current === loadIdentity) return;
     successfulLoadRef.current = loadIdentity;
     hasDisplayedRef.current = true;
-    forgetMediaPreviewFailure(url);
-    rememberMediaPreviewCache(url);
+    if (source && rememberMediaPreviewCache(url, source)) forgetMediaPreviewFailure(url);
     markLoadState("loaded");
     onPreviewReadyRef.current?.();
     onPreviewSettledRef.current?.();
@@ -365,7 +364,7 @@ export function CachedMediaImage({
   const cancelLoading = () => {
     if (loadState !== "loading" || activeLoad.current !== loadIdentity) return;
     activeLoad.current = null;
-    rejectMediaPreviewCache(url);
+    if (source) rejectMediaPreviewCache(url, source);
     markLoadState("canceled");
     onPreviewSettledRef.current?.();
   };
@@ -413,13 +412,13 @@ export function CachedMediaImage({
               setIsRetry(true);
               return;
             }
-            failPreview(event, manualRetryOnly);
+            failPreview(event, manualRetryOnly, source);
           }}
           onLoad={(event) => {
             if (activeLoad.current !== loadIdentity) return;
             if (videoPoster?.isPlaceholder(event.source.width, event.source.height)) {
               activeLoad.current = null;
-              failPreview({ error: "動画のサムネイルを取得できません" }, true);
+              failPreview({ error: "動画のサムネイルを取得できません" }, true, source);
               videoPoster.onMissing?.();
               return;
             }

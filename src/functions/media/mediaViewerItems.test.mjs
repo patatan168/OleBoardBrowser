@@ -39,3 +39,27 @@ test("重複URLでもタップした出現位置を保持する", async () => {
   const result = await setup().resolveMediaViewerItems([direct, album, direct], 2);
   assert.equal(result.initialIndex, 3);
 });
+
+test("通常の画像と動画だけなら入力を共有し、選択位置の範囲外は開かない", async () => {
+  const items = Object.freeze([direct, video, direct]);
+  const api = setup(assert.fail);
+  const result = await api.resolveMediaViewerItems(items, 2);
+  assert.equal(result.mediaItems, items);
+  assert.equal(result.initialIndex, 2);
+  assert.equal(await api.resolveMediaViewerItems(items, 3), null);
+  assert.equal(await api.resolveMediaViewerItems([], 0), null);
+  assert.equal(await api.resolveMediaViewerItems([external, video], 1).then((value) => value.initialIndex), 0);
+  assert.equal(await api.resolveMediaViewerItems([external, album], 0), null);
+});
+
+test("同じアルバムは取得を一回にまとめ、展開位置は出現ごとに維持する", async () => {
+  let calls = 0;
+  const api = setup(async () => {
+    calls++;
+    return [image("first"), video];
+  });
+  const result = await api.resolveMediaViewerItems([album, external, direct, album], 3);
+  assert.equal(calls, 1);
+  assert.equal(result.initialIndex, 3);
+  assert.equal(result.mediaItems.length, 5);
+});

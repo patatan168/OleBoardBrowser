@@ -94,47 +94,45 @@ function hasImageFormatParameter(url: URL) {
   );
 }
 
-/**
- * URLの拡張子または形式指定から、一覧で静止サムネイル化するアニメーション画像か判定する。
- * @param rawUrl 判定対象の画像URL。
- * @returns GIFまたはAPNGとして明示されたURLならtrue。
- */
+/** 静止サムネイルの対象形式を返す。通常URLは解析せず、エスケープは正規化後に判定する。 */
+export function getExplicitAnimationFormat(rawUrl: string) {
+  if (!/gif|apng|[%\t\n\r]/i.test(rawUrl)) return null;
+  const hint = getImageAnimationHint(rawUrl);
+  return hint === "gif" || hint === "apng" ? hint : null;
+}
+
+/** GIFまたはAPNGと明示された、一覧で静止サムネイルを使う画像か判定する。 */
 export function isAnimatedImageUrl(rawUrl: string) {
-  // 形式名を含まない通常URLでは解析を省く。クエリのエスケープとURL正規化は従来どおり扱う。
-  if (!/gif|apng|[%\t\n\r]/i.test(rawUrl)) return false;
+  return getExplicitAnimationFormat(rawUrl) !== null;
+}
+
+/** 画像形式の指定を一度のURL解析で分類する。指定が競合した場合は静止画もあるGIFを優先する。 */
+export function getImageAnimationHint(rawUrl: string): "gif" | "apng" | "candidate" | null {
+  if (!/gif|png|webp|avif|[%\t\n\r]/i.test(rawUrl)) return null;
   try {
     const url = new URL(normalizeIncompleteHttpUrl(rawUrl));
-    if (/\.(?:gif|apng)$/i.test(url.pathname)) return true;
-    return [url.searchParams.get("format"), url.searchParams.get("fm")].some((format) =>
-      /^(?:gif|apng)$/i.test(format ?? ""),
-    );
+    const extension = /\.(gif|apng|png|webp|avif)$/i.exec(url.pathname)?.[1]?.toLowerCase();
+    if (extension === "gif") return "gif";
+    const format = url.searchParams.get("format")?.toLowerCase();
+    const fm = url.searchParams.get("fm")?.toLowerCase();
+    if (format === "gif" || fm === "gif") return "gif";
+    if (extension === "apng" || format === "apng" || fm === "apng") return "apng";
+    return extension || /^(png|webp|avif)$/.test(format ?? "") || /^(png|webp|avif)$/.test(fm ?? "")
+      ? "candidate"
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /** 実データのアニメーション判定が必要な画像URLかを、形式候補だけで絞り込む。 */
 export function isAnimatedImageCandidateUrl(rawUrl: string) {
-  try {
-    const url = new URL(normalizeIncompleteHttpUrl(rawUrl));
-    if (/\.(?:gif|apng|png|webp|avif)$/i.test(url.pathname)) return true;
-    return [url.searchParams.get("format"), url.searchParams.get("fm")].some((format) =>
-      /^(?:gif|apng|png|webp|avif)$/i.test(format ?? ""),
-    );
-  } catch {
-    return false;
-  }
+  return getImageAnimationHint(rawUrl) !== null;
 }
 
 /** Android標準のGIF表示へ渡せる、GIFとして明示されたURLか判定する。 */
 export function isGifImageUrl(rawUrl: string) {
-  try {
-    const url = new URL(normalizeIncompleteHttpUrl(rawUrl));
-    if (/\.gif$/i.test(url.pathname)) return true;
-    return [url.searchParams.get("format"), url.searchParams.get("fm")].some((format) => /^gif$/i.test(format ?? ""));
-  } catch {
-    return false;
-  }
+  return getImageAnimationHint(rawUrl) === "gif";
 }
 
 /** Imgurの公開アルバムURLか判定する。 */

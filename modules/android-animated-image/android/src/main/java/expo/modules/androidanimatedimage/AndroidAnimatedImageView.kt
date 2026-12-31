@@ -49,18 +49,14 @@ class AndroidAnimatedImageView(context: Context, appContext: AppContext) : ExpoV
             .getOrElse { WebResourceResponse(currentMimeType(), null, ByteArrayInputStream(ByteArray(0))) }
         }
         return runCatching {
-          if (currentMediaType == "gif") {
-            openBufferedGifStream(context, requestedUrl, currentUserAgent, currentCacheUri)
-          } else {
-            openAnimatedImageStream(
-              context,
-              requestedUrl,
-              currentUserAgent,
-              currentCacheUri,
-              currentMediaType,
-              currentMimeType(),
-            )
-          }
+          openAnimatedImageStream(
+            context,
+            requestedUrl,
+            currentUserAgent,
+            currentCacheUri,
+            currentMediaType,
+            currentMimeType(),
+          )
         }
           .onFailure {
             Log.w(LOG_TAG, "animated image stream failed", it)

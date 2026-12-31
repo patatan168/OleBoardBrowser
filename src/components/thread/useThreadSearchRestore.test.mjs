@@ -47,7 +47,7 @@ function fixture() {
     listScrollActiveRef: ref(false),
     scrollOffsetRef: ref(500),
     pullUpRevealDistanceRef: ref(0),
-    pullUpSettleTimerRef: ref(null),
+    pullUpFooterRecovery: { cancel() {} },
     refreshingRef: ref(false),
     postedResponseEndSessionRef: ref({ session: null }),
     genericContentEndRuntimeRef: ref(null),

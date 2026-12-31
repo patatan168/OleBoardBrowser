@@ -1,21 +1,16 @@
 /** ビューアーの画像表示、ピンチ拡縮、アニメーション形式の切り替えを扱う。 */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { type AnimatedImageFormat, detectAnimatedImageFormat } from "@/functions/media/animatedImageFormat";
 import type { MediaImageSizePolicy } from "@/functions/media/mediaImageSizePolicy";
 import { isMediaAutoRetryBlocked } from "@/functions/media/mediaPreviewFailureMemory";
-import {
-  isAnimatedImageCandidateUrl,
-  isAnimatedImageUrl,
-  isGifImageUrl,
-  type MediaLink,
-} from "@/functions/media/mediaUrl";
+import { getImageAnimationHint, type MediaLink } from "@/functions/media/mediaUrl";
 import { getMediaSwipeDirection, type MediaSwipeDirection } from "@/functions/media/mediaViewerSwipe";
 import { AndroidAnimatedImage } from "./AndroidAnimatedImage";
 import { CachedMediaImage } from "./CachedMediaImage";
-import { type ImageAdjustments, ImagePresentation } from "./ImageAdjustments";
+import { getImageAdjustmentStyle, type ImageAdjustments, ImagePresentation } from "./ImageAdjustments";
 
 const MAX_IMAGE_SCALE = 5;
 const RESET_IMAGE_SCALE_THRESHOLD = 1.03;
@@ -28,15 +23,6 @@ type ZoomableImageProps = {
   width: number;
   imageSizePolicy: MediaImageSizePolicy;
 };
-
-/**
- * 明示されたAPNGはすぐに再生経路へ渡し、GIFは1フレームの場合があるため実データで判定する。
- * @param url 画像のURL。
- * @returns 即座に選択できるアニメーション形式。実データ判定が必要ならnull。
- */
-function getExplicitAnimatedImageFormat(url: string): AnimatedImageFormat | null {
-  return !isGifImageUrl(url) && isAnimatedImageUrl(url) ? "apng" : null;
-}
 
 /**
  * ジェスチャーの実行スレッド側で位置や倍率を指定範囲内に収める。
@@ -57,15 +43,10 @@ function clamp(value: number, minimum: number, maximum: number) {
  */
 export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSwipe, width }: ZoomableImageProps) {
   const scale = useSharedValue(1);
-  const startScale = useSharedValue(1);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
-  const pinchStartX = useSharedValue(0);
-  const pinchStartY = useSharedValue(0);
-  const pinchOriginX = useSharedValue(0);
-  const pinchOriginY = useSharedValue(0);
-  const panStartX = useSharedValue(0);
-  const panStartY = useSharedValue(0);
+  const pinchStart = useSharedValue({ scale: 1, x: 0, y: 0, originX: 0, originY: 0 });
+  const panStart = useSharedValue({ x: 0, y: 0 });
 
   const [nativeAnimatedFailureUrl, setNativeAnimatedFailureUrl] = useState<string | null>(null);
   const [detectedAnimation, setDetectedAnimation] = useState<{
@@ -73,13 +54,12 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
     url: string;
   } | null>(null);
   const url = item.previewUrl;
-  const explicitFormat = Platform.OS === "android" ? getExplicitAnimatedImageFormat(url) : null;
+  const hint = useMemo(() => (Platform.OS === "android" ? getImageAnimationHint(url) : null), [url]);
   const detected = detectedAnimation?.url === url ? detectedAnimation : null;
-  const format = explicitFormat ?? detected?.format;
-  const blocked = isMediaAutoRetryBlocked(url);
-  const shouldDetect =
-    Platform.OS === "android" && explicitFormat === null && !blocked && isAnimatedImageCandidateUrl(url);
-  const awaitingAnimation = shouldDetect && !detected && isGifImageUrl(url);
+  const format = hint === "apng" ? "apng" : detected?.format;
+  const blocked = hint !== null && isMediaAutoRetryBlocked(url);
+  const shouldDetect = !blocked && (hint === "gif" || hint === "candidate");
+  const awaitingAnimation = shouldDetect && !detected && hint === "gif";
 
   useEffect(() => {
     setDetectedAnimation(null);
@@ -87,12 +67,13 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
 
     let cancelled = false;
     void detectAnimatedImageFormat(url).then((format) => {
-      if (!cancelled) setDetectedAnimation({ format, url });
+      // 静止PNGなどは表示が変わらない。GIFのみ判定待ちを解除する。
+      if (!cancelled && (format || hint === "gif")) setDetectedAnimation({ format, url });
     });
     return () => {
       cancelled = true;
     };
-  }, [shouldDetect, url]);
+  }, [hint, shouldDetect, url]);
 
   const previousFrame = useRef({ url: item.url, rotation: adjustments.rotation, width, height });
   useLayoutEffect(() => {
@@ -110,30 +91,39 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
     translateY.value = 0;
   }, [item.url, adjustments.rotation, height, width, scale, translateX, translateY]);
 
+  /** ピンチ終了とダブルタップで同じ等倍位置へ戻す。 */
+  const resetZoom = () => {
+    "worklet";
+    if (scale.value !== 1) scale.value = withTiming(1);
+    if (translateX.value !== 0) translateX.value = withTiming(0);
+    if (translateY.value !== 0) translateY.value = withTiming(0);
+  };
+
   const pinchGesture = Gesture.Pinch()
     .onBegin((event) => {
-      startScale.value = scale.value;
-      pinchStartX.value = translateX.value;
-      pinchStartY.value = translateY.value;
-      pinchOriginX.value = event.focalX - width / 2;
-      pinchOriginY.value = event.focalY - height / 2;
+      pinchStart.value = {
+        scale: scale.value,
+        x: translateX.value,
+        y: translateY.value,
+        originX: event.focalX - width / 2,
+        originY: event.focalY - height / 2,
+      };
     })
     .onUpdate((event) => {
-      const nextScale = clamp(startScale.value * event.scale, 1, MAX_IMAGE_SCALE);
-      const relativeScale = nextScale / startScale.value;
+      const start = pinchStart.value;
+      const nextScale = clamp(start.scale * event.scale, 1, MAX_IMAGE_SCALE);
+      const relativeScale = nextScale / start.scale;
       const maximumX = (width * (nextScale - 1)) / 2;
       const maximumY = (height * (nextScale - 1)) / 2;
       scale.value = nextScale;
-      translateX.value = clamp(pinchStartX.value + pinchOriginX.value * (1 - relativeScale), -maximumX, maximumX);
-      translateY.value = clamp(pinchStartY.value + pinchOriginY.value * (1 - relativeScale), -maximumY, maximumY);
+      translateX.value = clamp(start.x + start.originX * (1 - relativeScale), -maximumX, maximumX);
+      translateY.value = clamp(start.y + start.originY * (1 - relativeScale), -maximumY, maximumY);
     })
     .onFinalize(() => {
       if (scale.value >= RESET_IMAGE_SCALE_THRESHOLD) {
         return;
       }
-      scale.value = withTiming(1);
-      translateX.value = withTiming(0);
-      translateY.value = withTiming(0);
+      resetZoom();
     });
 
   /** 等倍時は画像切替、拡大時は画像内移動として扱う1本指ジェスチャー。 */
@@ -141,8 +131,7 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
     .maxPointers(1)
     .minDistance(2)
     .onBegin(() => {
-      panStartX.value = translateX.value;
-      panStartY.value = translateY.value;
+      panStart.value = { x: translateX.value, y: translateY.value };
     })
     .onUpdate((event) => {
       if (scale.value < RESET_IMAGE_SCALE_THRESHOLD) {
@@ -151,10 +140,11 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
         }
         return;
       }
+      const start = panStart.value;
       const maximumX = (width * (scale.value - 1)) / 2;
       const maximumY = (height * (scale.value - 1)) / 2;
-      translateX.value = clamp(panStartX.value + event.translationX, -maximumX, maximumX);
-      translateY.value = clamp(panStartY.value + event.translationY, -maximumY, maximumY);
+      translateX.value = clamp(start.x + event.translationX, -maximumX, maximumX);
+      translateY.value = clamp(start.y + event.translationY, -maximumY, maximumY);
     })
     .onEnd((event) => {
       if (scale.value >= RESET_IMAGE_SCALE_THRESHOLD) return;
@@ -168,19 +158,13 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
     })
     .onFinalize(() => {
       if (scale.value >= RESET_IMAGE_SCALE_THRESHOLD) return;
-      translateX.value = withTiming(0, { duration: 120 });
-      translateY.value = withTiming(0, { duration: 120 });
+      if (translateX.value !== 0) translateX.value = withTiming(0, { duration: 120 });
+      if (translateY.value !== 0) translateY.value = withTiming(0, { duration: 120 });
     });
 
-  const resetGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDuration(250)
-    .onEnd(() => {
-      scale.value = withTiming(1);
-      translateX.value = withTiming(0);
-      translateY.value = withTiming(0);
-    });
+  const resetGesture = Gesture.Tap().numberOfTaps(2).maxDuration(250).onEnd(resetZoom);
 
+  const adjustmentStyle = getImageAdjustmentStyle(adjustments);
   const imageStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }, { translateY: translateY.value }, { scale: scale.value }],
   }));
@@ -192,6 +176,7 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
         <ImagePresentation width={width} height={height} adjustments={adjustments}>
           {format && nativeAnimatedFailureUrl !== url && !blocked ? (
             <AndroidAnimatedImage
+              imageStyle={adjustmentStyle}
               url={item.previewUrl}
               format={format}
               autoplay
@@ -201,6 +186,7 @@ export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSw
           ) : (
             <CachedMediaImage
               awaitingAnimation={awaitingAnimation}
+              imageStyle={adjustmentStyle}
               url={item.previewUrl}
               autoplay
               contentFit="contain"

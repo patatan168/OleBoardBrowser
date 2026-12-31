@@ -42,7 +42,14 @@ const NativeAndroidAnimatedImage = requireNativeViewManager<NativeProps>("Androi
 const THUMBNAIL_HEAD_START_MS = 1_200;
 
 /** 実画像の初回表示まで読込中を保ち、再生開始後は通信待ちが起きても表示状態を戻さない。 */
-export function AndroidAnimatedImage({ autoplay = true, format, onError, style, url }: AndroidAnimatedImageProps) {
+export function AndroidAnimatedImage({
+  autoplay = true,
+  format,
+  imageStyle,
+  onError,
+  style,
+  url,
+}: AndroidAnimatedImageProps) {
   const cachedSourceUri = useMemo(() => getCachedAnimatedImageOriginalFileUri(url), [url]);
   const [placeholderState, setPlaceholderState] = useState<{ source: ImageSource | null; url: string }>({
     source: null,
@@ -130,7 +137,7 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
           contentFit="contain"
           priority="high"
           source={placeholderSource}
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, imageStyle]}
         />
       ) : null}
       <NativeAndroidAnimatedImage
@@ -145,7 +152,7 @@ export function AndroidAnimatedImage({ autoplay = true, format, onError, style, 
         remoteUri={cachedSourceUri || (cacheTargetResolved && streamStartedUrl === url) ? remoteUri : null}
         sourceUri={cachedSourceUri}
         userAgent={userAgent}
-        style={[StyleSheet.absoluteFill, revealed ? undefined : styles.streamHidden]}
+        style={[StyleSheet.absoluteFill, imageStyle, revealed ? undefined : styles.streamHidden]}
       />
       {!revealed ? <ImageLoadingOverlay /> : null}
     </View>

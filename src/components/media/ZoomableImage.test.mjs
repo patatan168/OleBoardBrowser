@@ -14,6 +14,7 @@ function createViewer(detect, os = "android", blocked = false) {
   const jsx = (type, props) => ({ type, props });
   const { ZoomableImage } = loadTypeScriptModule(new URL("./ZoomableImage.tsx", import.meta.url), {
     react: {
+      useMemo: (factory) => factory(),
       useEffect(callback, deps) {
         const index = effectIndex++;
         if (effects[index]?.deps.every((value, i) => value === deps[i])) return;
@@ -40,7 +41,10 @@ function createViewer(detect, os = "android", blocked = false) {
     "@/functions/media/animatedImageFormat": { detectAnimatedImageFormat: detect },
     "@/functions/media/mediaUrl": mediaUrl,
     "@/functions/media/mediaViewerSwipe": {},
-    "./ImageAdjustments": { ImagePresentation: "ImagePresentation" },
+    "./ImageAdjustments": {
+      ImagePresentation: "ImagePresentation",
+      getImageAdjustmentStyle: () => ({ filter: [{ contrast: 0.4 }] }),
+    },
     "./AndroidAnimatedImage": { AndroidAnimatedImage: "AndroidAnimatedImage" },
     "./CachedMediaImage": { CachedMediaImage: "CachedMediaImage" },
   });
@@ -108,4 +112,13 @@ test("再取得を停止したGIFでは形式判定と読み込み表示を同�
   const image = render("https://example.invalid/blocked.gif");
   assert.equal(image.type, "CachedMediaImage");
   assert.equal(image.props.awaitingAnimation, false);
+});
+
+test("静止画とアニメーションの色補正は背景を含むstyleから分離する", () => {
+  const render = createViewer(assert.fail);
+  for (const ext of ["jpg", "apng"]) {
+    const { props } = render(`https://example.test/image.${ext}`);
+    assert.equal(props.style.filter, undefined);
+    assert.equal(props.imageStyle.filter[0].contrast, 0.4);
+  }
 });

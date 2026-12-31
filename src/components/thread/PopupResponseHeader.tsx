@@ -26,7 +26,7 @@ type Props = {
   sourceResponseNumber?: number;
   variant: "anchor" | "identity";
   referenceCount: number;
-  tapTargets: readonly number[] | null;
+  onBackgroundPress?: () => void;
   displayName: string;
   alias: string | null;
   identityIndex: ResponseIdentityIndex;
@@ -34,7 +34,6 @@ type Props = {
   lineHeight: number;
   search: Pick<Parameters<typeof SearchHighlightedText>[0], "query" | "backgroundColor" | "orMode" | "regexMode">;
   flick: Pick<ReturnType<typeof useResponseLongPressFlick<typeParseDat>>, "begin" | "move" | "finish" | "cancel">;
-  onAnchorPress: (targets: readonly number[], sourceResponseNumber: number) => void;
   onIdentityPress: (kind: ResponseIdentityKind, key: string, value: string, sourceResponseNumber: number) => void;
   onJumpToResponse: (responseNumber: number) => void;
 };
@@ -46,7 +45,7 @@ export function PopupResponseHeader({
   sourceResponseNumber,
   variant,
   referenceCount,
-  tapTargets,
+  onBackgroundPress,
   displayName,
   alias,
   identityIndex,
@@ -54,7 +53,6 @@ export function PopupResponseHeader({
   lineHeight,
   search,
   flick,
-  onAnchorPress,
   onIdentityPress,
   onJumpToResponse,
 }: Props) {
@@ -110,13 +108,13 @@ export function PopupResponseHeader({
   };
 
   return (
-    <ResponseHeaderSurface flick={flick} onLongPressStart={beginFlick}>
+    <ResponseHeaderSurface onPress={onBackgroundPress} flick={flick} onLongPressStart={beginFlick}>
       <View pointerEvents="box-none" style={styles.headingRow}>
         <ResponseHeaderFlow
           keepNumberWithNext
           parentHandlesLongPress={HEADER_HANDLES_LONG_PRESS}
           onLongPress={beginFlick}
-          onPress={tapTargets === null ? undefined : () => onAnchorPress(tapTargets, item.index)}
+          onPress={onBackgroundPress}
           style={styles.headingFlow}
           textStyle={[styles.heading, { fontSize, lineHeight }, isDark && styles.textDark]}
         >

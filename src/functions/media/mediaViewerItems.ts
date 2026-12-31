@@ -3,7 +3,7 @@ import { loadImgurAlbumMedia } from "./imgurAlbum";
 import type { MediaLink } from "./mediaUrl";
 
 export type MediaViewerSelection = {
-  mediaItems: MediaLink[];
+  mediaItems: readonly MediaLink[];
   initialIndex: number;
 };
 
@@ -16,18 +16,39 @@ export async function resolveMediaViewerItems(
   mediaLinks: readonly MediaLink[],
   selectedIndex: number,
 ): Promise<MediaViewerSelection | null> {
-  const groups = await Promise.all(
-    mediaLinks.map(async (media) => {
-      if (media.previewResolver === "imgurAlbum") {
-        const items = await loadImgurAlbumMedia(media.url);
-        return items.map((item) => ({ ...item, sourceUrl: media.url }));
-      }
-      return media.openInApp ? [media] : [];
-    }),
-  );
-  if (!groups[selectedIndex]?.length) return null;
-  return {
-    mediaItems: groups.flat(),
-    initialIndex: groups.slice(0, selectedIndex).reduce((count, items) => count + items.length, 0),
-  };
+  const selected = mediaLinks[selectedIndex];
+  if (!selected || (!selected.openInApp && selected.previewResolver !== "imgurAlbum")) return null;
+  if (mediaLinks.every((item) => item.openInApp && item.previewResolver !== "imgurAlbum")) {
+    return { mediaItems: mediaLinks, initialIndex: selectedIndex };
+  }
+
+  // アルバムだけを並列取得し、同じURLが複数回登場しても取得は一度にまとめる。
+  const albums = new Map<string, readonly MediaLink[]>();
+  for (const item of mediaLinks) {
+    if (item.previewResolver === "imgurAlbum") albums.set(item.url, []);
+  }
+  if (albums.size) {
+    await Promise.all(
+      Array.from(albums.keys(), async (url) => {
+        const items = await loadImgurAlbumMedia(url);
+        albums.set(
+          url,
+          items.map((item) => ({ ...item, sourceUrl: url })),
+        );
+      }),
+    );
+  }
+
+  const mediaItems: MediaLink[] = [];
+  let initialIndex = 0;
+  for (const [index, item] of mediaLinks.entries()) {
+    if (index === selectedIndex) initialIndex = mediaItems.length;
+    if (item.previewResolver === "imgurAlbum") {
+      for (const entry of albums.get(item.url) ?? []) mediaItems.push(entry);
+    } else if (item.openInApp) {
+      mediaItems.push(item);
+    }
+    if (index === selectedIndex && initialIndex === mediaItems.length) return null;
+  }
+  return { mediaItems, initialIndex };
 }

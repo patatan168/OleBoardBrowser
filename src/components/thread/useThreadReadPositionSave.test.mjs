@@ -129,6 +129,7 @@ function fixture(ephemeral = false) {
     clearTimer,
     cancelAnimationFrame() {},
     cancelPostedResponseGestureProtection() {},
+    pullUpFooterRecovery: { cancel() {} },
     cancelSearchRestoreCompletionTimer() {},
     cancelSearchRestoreKeyboardTimer() {},
     updateActivityScrollbarMetrics() {},

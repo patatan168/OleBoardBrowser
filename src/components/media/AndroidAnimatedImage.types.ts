@@ -5,6 +5,7 @@ import type { AnimatedImageFormat } from "@/functions/media/animatedImageFormat"
 export type AndroidAnimatedImageProps = {
   autoplay?: boolean;
   format: AnimatedImageFormat;
+  imageStyle?: Pick<ViewStyle, "filter">;
   onError?: () => void;
   style?: StyleProp<ViewStyle>;
   url: string;

@@ -78,7 +78,7 @@ export function useThreadAutoScroll({
       frame = timer = null;
       if (!foreground) return;
       const list = listRef.current;
-      const position = list?.getAutoScrollPosition();
+      const position = list?.getResponseScrollPosition();
       if (list && position && position.endOffset - position.offset > END_TOLERANCE) {
         if (atEnd !== false) {
           atEnd = false;

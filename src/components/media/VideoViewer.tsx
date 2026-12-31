@@ -15,6 +15,8 @@ const FULLSCREEN_OPTIONS = { enable: Platform.OS !== "android" };
 const VIDEO_SWIPE_ACTIVATION_DISTANCE = 18;
 const VIDEO_SWIPE_VERTICAL_TOLERANCE = 14;
 const VIDEO_CONTROL_GESTURE_EXCLUSION_HEIGHT = 96;
+// 高ビットレート動画では時間より先に先読み容量の目安に達した時点で取得を休止する。
+const ANDROID_VIDEO_BUFFER_BYTES = 32 * 1024 * 1024;
 
 type VideoViewerProps = {
   fullscreen?: boolean;
@@ -47,10 +49,15 @@ function ReadyVideoViewer({ fullscreen, onFullscreenPress, height, onSwipe, url 
       ? { viewerFullscreen: fullscreen, onViewerFullscreenPress: onFullscreenPress }
       : {};
   const source = useMemo(() => createDirectVideoSource(url), [url]);
-  const player = useVideoPlayer(source);
-  const statusEvent = useEvent(player, "statusChange", {
-    status: player.status,
+  const player = useVideoPlayer(source, (instance) => {
+    if (Platform.OS === "android") {
+      instance.bufferOptions = {
+        maxBufferBytes: ANDROID_VIDEO_BUFFER_BYTES,
+        prioritizeTimeOverSizeThreshold: false,
+      };
+    }
   });
+  const statusEvent = useEvent(player, "statusChange");
   const status = statusEvent?.status ?? player.status;
   const error = statusEvent?.error;
   const retry = () => {

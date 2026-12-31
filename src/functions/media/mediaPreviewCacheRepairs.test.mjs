@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
+import { getAnimatedImageThumbnailCacheKey } from "./imageCacheSource.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function fixture(clearMemoryCache = async () => true) {
+function fixture(clearMemoryCache = async () => true, image = {}) {
   const downloads = [],
     writes = [],
     saved = [],
@@ -34,6 +35,7 @@ function fixture(clearMemoryCache = async () => true) {
         },
         clearMemoryCache,
         clearDiskCache: async () => true,
+        ...image,
       },
     },
     "expo-video": { setVideoCacheSizeAsync: async () => {}, clearVideoCacheAsync: async () => {} },
@@ -92,11 +94,11 @@ test("別画像の表示成功時にも、未表示の修復候補を保存し�
     d.finish();
   });
   await Promise.all([first, second]);
-  f.api.rememberMediaPreviewCache(a);
+  f.api.rememberMediaPreviewCache(a, f.api.getMediaPreviewImageSource(a));
   await tick();
   assert.equal(f.saved.at(-1).length, 1);
   assert.equal(f.saved.at(-1)[0][0], a);
-  f.api.rejectMediaPreviewCache(b);
+  f.api.rejectMediaPreviewCache(b, f.api.getMediaPreviewImageSource(b));
   assert.equal(f.api.getMediaPreviewImageSource(b).cacheKey, b);
 });
 
@@ -131,4 +133,106 @@ test("メモリ解放中に一括削除された修復キーは一時的にも�
   assert.equal(await repair, false);
   assert.equal(f.api.getMediaPreviewImageSource(url).cacheKey, url);
   assert.equal(f.removed.length, 1);
+});
+
+test("旧画像の表示成功や失敗は、同じURLの新しい修復候補を確定・破棄しない", async () => {
+  const f = fixture();
+  const url = "https://example.invalid/item.png";
+  const before = f.api.getMediaPreviewImageSource(url);
+  const repair = f.api.repairMediaPreviewCache(url);
+  await tick();
+  f.downloads[0].finish();
+  await repair;
+  const current = f.api.getMediaPreviewImageSource(url);
+  f.api.rejectMediaPreviewCache(url, before);
+  assert.equal(f.api.getMediaPreviewImageSource(url).cacheKey, current.cacheKey);
+  f.api.rememberMediaPreviewCache(url, before);
+  await tick();
+  assert.equal(f.saved.length, 0);
+  assert.equal(f.api.hasMediaPreviewCache(url), false);
+  f.api.rememberMediaPreviewCache(url, current);
+  await tick();
+  assert.deepEqual(f.saved.at(-1), [[url, current.cacheKey]]);
+});
+
+test("ディスク照会中に修復された場合は古いファイルや確認結果を返さない", async () => {
+  const read = Promise.withResolvers();
+  const f = fixture(undefined, { getCachePathAsync: () => read.promise });
+  const url = "https://example.invalid/miss.png";
+  const cached = f.api.checkMediaPreviewCache(url);
+  const path = f.api.getMediaPreviewCacheFileUri(url);
+  const repair = f.api.repairMediaPreviewCache(url);
+  await tick();
+  f.downloads[0].finish();
+  await repair;
+  read.resolve("/old.png");
+  assert.deepEqual(await Promise.all([cached, path]), [false, null]);
+});
+
+test("削除前のディスク照会は同じキーの新しい照会を上書きしない", async () => {
+  const old = Promise.withResolvers(),
+    fresh = Promise.withResolvers();
+  let calls = 0;
+  const f = fixture(undefined, { getCachePathAsync: () => (++calls === 1 ? old.promise : fresh.promise) });
+  const url = "https://example.invalid/item.png";
+  const first = f.api.getMediaPreviewCacheFileUri(url);
+  await f.api.clearMediaPreviewCache();
+  const second = f.api.checkMediaPreviewCache(url);
+  old.resolve("/old.png");
+  assert.equal(await first, null);
+  fresh.resolve("/new.png");
+  assert.equal(await second, true);
+});
+
+test("修復画像の保存中に一括削除したら、保存を待ってからディスクを消す", async () => {
+  const write = Promise.withResolvers();
+  const events = [];
+  const f = fixture(undefined, {
+    writeToCacheAsync: () => write.promise,
+    clearDiskCache: async () => {
+      events.push("delete");
+      return true;
+    },
+  });
+  const repair = f.api.repairMediaPreviewCache("https://example.invalid/item.png");
+  await tick();
+  f.downloads[0].finish();
+  await tick();
+  const clear = f.api.clearMediaPreviewCache();
+  await tick();
+  assert.deepEqual(events, []);
+  write.resolve();
+  await clear;
+  assert.equal(await repair, false);
+  assert.deepEqual(events, ["delete"]);
+});
+
+test("静止フレームの成功通知は生成元の修復キーが一致する場合だけ保存する", async () => {
+  const f = fixture();
+  const url = "https://example.invalid/item.gif";
+  const repair = f.api.repairMediaPreviewCache(url);
+  await tick();
+  f.downloads[0].finish();
+  await repair;
+  const key = f.api.getMediaPreviewImageSource(url).cacheKey;
+  const thumbnail = (original) => ({ uri: url, cacheKey: getAnimatedImageThumbnailCacheKey(original) });
+  assert.equal(f.api.rememberMediaPreviewCache(url, thumbnail(url)), false);
+  assert.equal(f.api.rememberMediaPreviewCache(url, thumbnail(key)), true);
+  await tick();
+  assert.deepEqual(f.saved.at(-1), [[url, key]]);
+});
+
+test("形式判定とキャッシュ確認で進行中のディスク照会を共有する", async () => {
+  let reads = 0;
+  const f = fixture(undefined, {
+    getCachePathAsync: async () => {
+      reads++;
+      return "/local.gif";
+    },
+  });
+  const url = "https://example.invalid/file.gif";
+  const result = await Promise.all([f.api.getMediaPreviewCacheFileUri(url), f.api.checkMediaPreviewCache(url)]);
+  assert.deepEqual(result, ["file:///local.gif", true]);
+  assert.equal(reads, 1);
+  assert.equal(f.api.hasMediaPreviewCache(url), true);
 });

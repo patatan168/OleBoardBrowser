@@ -111,7 +111,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     displayedDatSourceRef,
     pullUpGestureRef,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     scrollGestureReleaseTimerRef,
     scrollGestureLifecycleRef,
     postRefreshTimerRef,
@@ -281,7 +281,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     discardReadPositionSave();
     // 検索中は投稿末尾へ移動しないため、検索結果で進行中の引き量を保持する。
     if (!postedResponseEndSessionRef.current.searchPaused) {
-      clearTimer(pullUpSettleTimerRef);
+      pullUpFooterRecovery.cancel();
       pullUpGestureRef.current = null;
       pullUpRevealDistanceRef.current = 0;
     }
@@ -292,7 +292,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     discardReadPositionSave,
     interruptInitialEndRestoreAtCurrentPosition,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     genericContentEndRuntimeRef,
     pendingFirstJumpRef,
     pullUpGestureRef,
@@ -727,7 +727,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
   /** 子リストのrefが切断される前に現在位置を採取し、慣性中でも最後の既読を保存する。 */
   const cleanupThreadRuntime = useEffectEvent(() => {
     scheduleReadPositionSave(firstVisibleResponseRef.current);
-    clearTimer(pullUpSettleTimerRef);
+    pullUpFooterRecovery.cancel();
     cancelPostedResponseGestureProtection();
     clearTimer(postRefreshTimerRef);
     clearTimer(initialEndRestoreTimerRef);
@@ -809,7 +809,7 @@ export function useThreadScreenCore(runtime: ThreadCoreRuntimeDependencies) {
     initialEndRestoreSequenceRef.current += 1;
     clearTimer(initialEndRestoreTimerRef);
     initialEndRestoreRuntimeRef.current = null;
-    clearTimer(pullUpSettleTimerRef);
+    pullUpFooterRecovery.cancel();
     cancelPostedResponseGestureProtection();
     clearTimer(postRefreshTimerRef);
     if (refreshLayoutFrameRef.current !== null) {

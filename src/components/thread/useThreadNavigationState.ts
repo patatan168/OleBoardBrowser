@@ -18,6 +18,7 @@ import {
   type ScrollGestureLifecycleEvent,
   type ScrollGestureLifecycleState,
 } from "@/functions/thread/scrollGestureLifecycle";
+import { createPullUpFooterRecovery } from "./pullUpFooterRecovery";
 import type { PostedResponseRefreshContext } from "./threadLoadTypes";
 import type { GenericContentEndRuntime, InitialEndRestoreRuntime } from "./threadReadRestore";
 
@@ -40,7 +41,7 @@ export function useThreadNavigationState() {
   const edgeNavigationJumpRef = useRef<Record<"up" | "down", () => void>>({ up: () => {}, down: () => {} });
   const pullUpGestureRef = useRef<PullUpRefreshGesture | null>(null);
   const pullUpRevealDistanceRef = useRef(0);
-  const pullUpSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pullUpFooterRecovery] = useState(createPullUpFooterRecovery);
   const scrollGestureReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollGestureLifecycleRef = useRef<ScrollGestureLifecycleState>(createScrollGestureLifecycleState());
   const postRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,7 +80,7 @@ export function useThreadNavigationState() {
     edgeNavigationJumpRef,
     pullUpGestureRef,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     scrollGestureReleaseTimerRef,
     scrollGestureLifecycleRef,
     postRefreshTimerRef,

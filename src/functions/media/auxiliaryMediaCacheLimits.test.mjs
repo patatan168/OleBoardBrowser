@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as serial from "../common/serialTaskQueue.ts";
+import * as imageCacheSource from "./imageCacheSource.ts";
 import * as httpFailure from "./mediaHttpFailure.ts";
 
 const cacheLimits = loadTypeScriptModule(new URL("./mediaCacheLimits.ts", import.meta.url), {
@@ -71,6 +72,7 @@ function filesystem(directoryName, existingSizes) {
 function animatedCacheFixture(existingSizes, downloadFile = async () => false) {
   const fs = filesystem("animated-image-originals-v1", existingSizes);
   const api = loadTypeScriptModule(new URL("./animatedImageOriginalDiskCache.native.ts", import.meta.url), {
+    "./imageCacheSource": imageCacheSource,
     "expo-file-system": fs,
     "@/functions/media/mediaCacheLimits": cacheLimits,
     "@/functions/media/mediaCacheOperations": loadTypeScriptModule(

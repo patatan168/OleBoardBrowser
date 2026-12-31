@@ -8,7 +8,7 @@ import java.io.InputStream
 import java.io.SequenceInputStream
 
 
-/** 判定で消費したGIF先頭だけを、後続のRange再開に使える範囲で保持する。 */
+/** 判定で消費した先頭データだけを、後続のRange再開に使える範囲で保持する。 */
 internal class PrefixRecordingInputStream(input: InputStream, private val maximumBytes: Int) : FilterInputStream(input) {
   private val output = ByteArrayOutputStream(minOf(maximumBytes, 256 * 1024))
   private var consumedBytes = 0
@@ -205,9 +205,9 @@ internal fun hasExpectedAnimatedImageHeader(bytes: ByteArray, mediaType: String)
     if (bytes.size < 16 || !bytes.copyOfRange(4, 8).startsWithAscii("ftyp")) {
       false
     } else {
-      (8..bytes.size - 4 step 4).filter { it != 12 }.any { offset ->
-        val brand = bytes.copyOfRange(offset, offset + 4)
-        brand.startsWithAscii("avif") || brand.startsWithAscii("avis")
+      val end = minOf(bytes.size.toLong(), readBigEndianUInt32(bytes.copyOfRange(0, 4))).toInt()
+      (8..end - 4 step 4).any { offset ->
+        offset != 12 && (bytes.matchesTag(offset, "avif") || bytes.matchesTag(offset, "avis"))
       }
     }
   }

@@ -46,7 +46,8 @@ const parentCallback = extract(
 );
 
 /** リストと親の実コールバック間で補正回数を数える。 */
-function createScenario(events) {
+function createScenario(events, responseEnd = 9900) {
+  const footerCorrections = [];
   const state = { current: createScrollGestureLifecycleState() };
   let corrections = 0;
   const finishUserScroll = () => {
@@ -62,7 +63,9 @@ function createScenario(events) {
   const parent = vm.runInNewContext(parentCallback, {
     scrollGestureLifecycleRef: state,
     dispatchScrollGestureEvent: dispatch,
-    listRef: { current: { finishUserScroll } },
+    listRef: { current: { finishUserScroll, getResponseEndOffset: () => responseEnd } },
+    PULL_UP_RESPONSE_END_TOLERANCE: 1,
+    settlePullUpFooter: (immediate) => footerCorrections.push(immediate),
     handleListScrollEnd: noop,
   });
   const list = vm.runInNewContext(listCallback, {
@@ -77,6 +80,7 @@ function createScenario(events) {
   return {
     end: () => list({ nativeEvent: { contentSize: { height: 10000 }, contentOffset: { y: 190 } } }),
     corrections: () => corrections,
+    footerCorrections,
   };
 }
 const begin = { type: "BEGIN", offset: 0, postedSessionId: null, pullUpEnabled: false };
@@ -102,6 +106,18 @@ test("指がない明示移動の終了は従来どおり補正を確定する",
   const scenario = createScenario([]);
   scenario.end();
   assert.equal(scenario.corrections(), 1);
+});
+
+test("離指確定後の遅い慣性終了では、余白が再び開いた場合だけ収納する", () => {
+  for (const [end, events, expected] of [
+    [138, [], [true]],
+    [189, [], []],
+    [138, [{ type: "TOUCH_START" }], []],
+  ]) {
+    const scenario = createScenario(events, end);
+    scenario.end();
+    assert.deepEqual(scenario.footerCorrections, expected);
+  }
 });
 
 test("スクロール開始のない指保持中も古い終了通知では補正しない", () => {

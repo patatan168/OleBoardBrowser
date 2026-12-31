@@ -23,6 +23,14 @@ import {
   releaseVideoThumbnailRuntimeMemory,
   waitForVideoThumbnailDiskWrites,
 } from "@/functions/media/videoThumbnailMemory";
+import {
+  getAnimatedImageThumbnailCacheKey,
+  getImageCacheExtension,
+  getImageCacheKey,
+  toLocalFileUri,
+  withImageCacheKey,
+} from "./imageCacheSource";
+import { invalidateImageCacheTasks, pathReads, saveImageCacheEntry } from "./imageCacheTasks";
 
 export { checksPreviewSizeOnDownload } from "@/functions/media/downloadMediaFile";
 export type { MediaPreviewCacheInfo } from "@/functions/media/mediaPreviewCache.types";
@@ -32,20 +40,13 @@ const IOS_NATIVE_MEMORY_CAPACITY_MB = 96;
 const IOS_NATIVE_MEMORY_ITEM_LIMIT = 256;
 const REPAIRED_CACHE_KEYS_STORAGE_KEY = "media-preview-repaired-cache-keys-v1";
 const cacheState = createMediaPreviewCacheState();
-const pendingCacheChecks = new Map<string, Promise<boolean>>();
 const enqueueMappingSave = createSerialTaskQueue();
 
 /** expo-imageへ渡す元の取得先とキャッシュキーを返す。 */
 function getBaseImageSource(url: string) {
   const source = getMediaImageSource(url);
-  const cacheKey = typeof source === "string" ? source : (source.cacheKey ?? source.uri ?? url);
+  const cacheKey = getImageCacheKey(source, url);
   return { source, cacheKey };
-}
-
-/** 修復済みキーがあれば、取得URLを変えずにキャッシュキーだけ差し替える。 */
-function applyRepairedCacheKey(source: string | ImageSource, repairedCacheKey: string): ImageSource {
-  if (typeof source === "string") return { uri: source, cacheKey: repairedCacheKey };
-  return { ...source, cacheKey: repairedCacheKey };
 }
 
 /** 永続化された修復キーを件数制限付きで読み込む。 */
@@ -59,16 +60,6 @@ async function loadRepairedCacheKeys() {
 function enqueueRepairedCacheKeysSave() {
   const snapshot = cacheState.serializeMappings();
   return enqueueMappingSave(() => AsyncStorage.setItem(REPAIRED_CACHE_KEYS_STORAGE_KEY, snapshot));
-}
-
-/** 一時ファイルへ元画像の拡張子を引き継ぎ、GIFなどの形式判定を保つ。 */
-function getTemporaryImageExtension(uri: string) {
-  try {
-    const extension = new URL(uri).pathname.match(/\.[a-zA-Z0-9]{1,8}$/)?.[0];
-    return extension?.toLowerCase() ?? ".image";
-  } catch {
-    return ".image";
-  }
 }
 
 /** expo-imageが現在使うネイティブキャッシュキーを返す。 */
@@ -85,14 +76,25 @@ function getNativeCacheKey(url: string) {
 export function getMediaPreviewImageSource(url: string): string | ImageSource {
   const { source, cacheKey } = getBaseImageSource(url);
   const effectiveKey = cacheState.getEffectiveKey(cacheKey);
-  return effectiveKey === cacheKey ? source : applyRepairedCacheKey(source, effectiveKey);
+  return effectiveKey === cacheKey ? source : withImageCacheKey(source, effectiveKey);
+}
+
+/** 同じキーの照会を共有し、照会中に削除・修復されたファイルを返さない。 */
+async function readPreviewPath(baseKey: string, key: string, remember = false) {
+  const generation = cacheState.generation();
+  const path = await pathReads.read(key, async (current) =>
+    current() ? Image.getCachePathAsync(key).catch(() => null) : null,
+  );
+  if (!path || generation !== cacheState.generation() || key !== cacheState.getEffectiveKey(baseKey)) return null;
+  if (remember) cacheState.rememberKnown(key);
+  return path;
 }
 
 /** Android標準デコーダーへ渡せる、アプリ内画像キャッシュのfile URIを返す。 */
 export async function getMediaPreviewCacheFileUri(url: string) {
-  const cachePath = await Image.getCachePathAsync(getNativeCacheKey(url)).catch(() => null);
-  if (!cachePath) return null;
-  return cachePath.startsWith("/") ? `file://${cachePath}` : cachePath;
+  const { cacheKey } = getBaseImageSource(url);
+  const path = await readPreviewPath(cacheKey, cacheState.getEffectiveKey(cacheKey));
+  return path ? toLocalFileUri(path) : null;
 }
 
 /**
@@ -120,35 +122,33 @@ export function hasMediaPreviewCache(url: string) {
 
 /** ネイティブディスクキャッシュを非同期で確認し、以後の同期判定へ記録する。 */
 export async function checkMediaPreviewCache(url: string) {
-  const cacheKey = getNativeCacheKey(url);
-  if (cacheState.isKnown(cacheKey)) return true;
-  const pending = pendingCacheChecks.get(cacheKey);
-  if (pending) return pending;
-  const generation = cacheState.generation();
-  const check = Image.getCachePathAsync(cacheKey)
-    .then((cachePath) => {
-      if (!cachePath || generation !== cacheState.generation()) return false;
-      cacheState.rememberKnown(cacheKey);
-      return true;
-    })
-    .catch(() => false)
-    .finally(() => {
-      if (pendingCacheChecks.get(cacheKey) === check) pendingCacheChecks.delete(cacheKey);
-    });
-  pendingCacheChecks.set(cacheKey, check);
-  return check;
+  const { cacheKey: baseKey } = getBaseImageSource(url);
+  const key = cacheState.getEffectiveKey(baseKey);
+  if (cacheState.isKnown(key)) return true;
+  return Boolean(await readPreviewPath(baseKey, key, true));
+}
+
+/** 同じURLでも修復前の画像から届いた通知は、新しい表示候補に反映しない。 */
+function matchesDisplayedSource(baseKey: string, source: string | ImageSource, url: string) {
+  const current = cacheState.getEffectiveKey(baseKey);
+  const displayed = getImageCacheKey(source, url);
+  return displayed === current || displayed === getAnimatedImageThumbnailCacheKey(current);
 }
 
 /** 表示完了したURLをキャッシュ済みとして記録し、修復キーをこの時点で確定する。 */
-export function rememberMediaPreviewCache(url: string) {
+export function rememberMediaPreviewCache(url: string, source: string | ImageSource) {
   const { cacheKey: baseKey } = getBaseImageSource(url);
+  if (!matchesDisplayedSource(baseKey, source, url)) return false;
   if (cacheState.confirmImage(baseKey)) void enqueueRepairedCacheKeysSave().catch(() => undefined);
+  return true;
 }
 
 /** 表示に失敗した未確定の修復キーを破棄し、直前の参照先へ戻す。 */
-export function rejectMediaPreviewCache(url: string) {
+export function rejectMediaPreviewCache(url: string, source: string | ImageSource) {
   const { cacheKey: baseKey } = getBaseImageSource(url);
+  if (!matchesDisplayedSource(baseKey, source, url)) return false;
   if (cacheState.rejectImage(baseKey)) invalidateAnimatedImageFormats(url);
+  return true;
 }
 
 /** ネイティブキャッシュの上限情報を返す。使用量と件数は公開APIで取得できない。 */
@@ -176,13 +176,13 @@ export async function repairMediaPreviewCache(url: string, policy?: MediaImageSi
   const ticket = cacheState.beginRepair(baseKey);
   const temporaryFile = new File(
     Paths.cache,
-    `media-preview-repair-${Date.now()}-${ticket.sequence}${getTemporaryImageExtension(uri)}`,
+    `media-preview-repair-${Date.now()}-${ticket.sequence}${getImageCacheExtension(uri)}`,
   );
   try {
     const downloadedFile = await downloadMediaFile(uri, temporaryFile, headers, "image", policy);
     if (!cacheState.isRepairCurrent(ticket)) return false;
     const repairedKey = `${baseKey}#ole-cache-repair-${Date.now()}-${ticket.sequence}`;
-    await Image.writeToCacheAsync(downloadedFile.uri, repairedKey);
+    await saveImageCacheEntry(downloadedFile.uri, repairedKey, () => cacheState.isRepairCurrent(ticket));
     if (!cacheState.isRepairCurrent(ticket)) return false;
     await Image.clearMemoryCache().catch(() => false);
     const staged = cacheState.stageRepair(ticket, repairedKey);
@@ -217,7 +217,7 @@ export async function clearMediaPreviewCache() {
   invalidateAnimatedImageFormats();
   clearMediaPreviewFailures();
   clearVideoThumbnailMemoryCache();
-  pendingCacheChecks.clear();
+  await invalidateImageCacheTasks();
   await runCacheClearOperations([
     { label: "アニメーション原本", run: clearAnimatedImageOriginalDiskCache },
     {

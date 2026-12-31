@@ -29,7 +29,7 @@ function simulate(density, fps, speed, os = "android", delayFrames = 0, jitter =
     },
   );
   const list = {
-    getAutoScrollPosition: () => ({ offset: offsets.at(-1 - delayFrames) ?? 0, endOffset: 10000 }),
+    getResponseScrollPosition: () => ({ offset: offsets.at(-1 - delayFrames) ?? 0, endOffset: 10000 }),
     scrollToOffset({ offset, continuous }) {
       assert.equal(continuous, true);
       offsets.push(offset);
@@ -229,7 +229,7 @@ test("Androidの自走中はJSから重ねて移動せず、位置確認後に�
     },
   );
   const list = {
-    getAutoScrollPosition: () => ({ offset, endOffset: 2000 }),
+    getResponseScrollPosition: () => ({ offset, endOffset: 2000 }),
     advanceNativeAutoScroll: () => native,
     finishAutoScroll: () => {
       stops++;
@@ -306,7 +306,7 @@ test("検索変更で停止し、0件からの復帰や元の条件への変更�
   );
   const listRef = {
     current: {
-      getAutoScrollPosition: () => ({ offset, endOffset: 2000 }),
+      getResponseScrollPosition: () => ({ offset, endOffset: 2000 }),
       scrollToOffset: (params) => {
         offset = params.offset;
       },
@@ -417,7 +417,7 @@ test("末尾では指定秒数ごとに取得し、移動・バックグラウ�
       refresh: async () => {
         refreshes++;
       },
-      listRef: { current: { getAutoScrollPosition: () => ({ offset: 0, endOffset }) } },
+      listRef: { current: { getResponseScrollPosition: () => ({ offset: 0, endOffset }) } },
     };
     runHook(options);
     frame(0);

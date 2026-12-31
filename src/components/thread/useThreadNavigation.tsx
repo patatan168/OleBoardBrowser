@@ -16,9 +16,9 @@ import {
 import { isPostedResponseEndSessionLocked } from "@/functions/thread/postedResponseEndSession";
 import {
   createPullUpRefreshGesture,
-  isPullUpResponseEndGeometryUnchanged,
   observePullUpRefreshGesture,
   PULL_UP_FOOTER_EXTRA_HEIGHT,
+  PULL_UP_RESPONSE_END_TOLERANCE,
   type PullUpRefreshRelease,
   resolveCurrentRefreshReadBoundary,
   resolvePostedResponsePullUpAction,
@@ -40,8 +40,6 @@ import {
   clearTimer,
   EDGE_NAVIGATION_MAX_SCROLL_SPEED,
   EDGE_NAVIGATION_SCROLL_SAMPLE_MAX_AGE,
-  PULL_UP_SETTLE_FALLBACK_DELAY,
-  PULL_UP_SETTLE_TOLERANCE,
 } from "./threadScreenTiming";
 
 type PendingRefresh = {
@@ -105,7 +103,7 @@ export function useThreadNavigation(
     displayedDatSourceRef,
     pullUpGestureRef,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     scrollGestureLifecycleRef,
     postRefreshTimerRef,
     refreshLayoutFrameRef,
@@ -471,14 +469,29 @@ export function useThreadNavigation(
     ],
   );
 
+  /** 遅れて届く慣性や再計測で再び見えた更新領域を、次の操作を妨げずに収納する。 */
+  const settlePullUpFooter = useCallback(
+    (immediate = false) => {
+      if (pullUpRefreshEnabled) pullUpFooterRecovery.schedule(listRef, scrollGestureLifecycleRef, immediate);
+    },
+    [listRef, pullUpRefreshEnabled, pullUpFooterRecovery, scrollGestureLifecycleRef],
+  );
+
+  /** ドラッグ終了後に届いた位置通知も監視し、収納済みなら処理を増やさない。 */
+  const checkPullUpOverflow = useCallback(() => {
+    if (pullUpRevealDistanceRef.current > PULL_UP_RESPONSE_END_TOLERANCE) settlePullUpFooter();
+  }, [pullUpRevealDistanceRef, settlePullUpFooter]);
+
   /** 更新後のレイアウトに合わせて可視範囲を再計算する。 */
   const settleRefreshLayout = useCallback(() => {
     if (refreshLayoutFrameRef.current !== null) cancelAnimationFrame(refreshLayoutFrameRef.current);
     refreshLayoutFrameRef.current = requestAnimationFrame(() => {
       refreshLayoutFrameRef.current = null;
       listRef.current?.recomputeViewableItems();
+      const position = listRef.current?.getResponseScrollPosition();
+      if (position && position.offset > position.endOffset + PULL_UP_RESPONSE_END_TOLERANCE) settlePullUpFooter();
     });
-  }, [listRef, refreshLayoutFrameRef]);
+  }, [listRef, refreshLayoutFrameRef, settlePullUpFooter]);
 
   /** 同じ引っ張り操作の収納が終わったら、公開待ちの取得を再開する。 */
   const releasePullUpDisplay = useCallback((wait = pullUpDisplayWaitRef.current) => {
@@ -498,7 +511,7 @@ export function useThreadNavigation(
       const footerVisible =
         pullUpGestureRef.current !== null &&
         postedResponseGestureSessionIdRef.current === null &&
-        pullUpRevealDistanceRef.current > PULL_UP_SETTLE_TOLERANCE;
+        pullUpRevealDistanceRef.current > PULL_UP_RESPONSE_END_TOLERANCE;
       if (!waiting?.settlement && !footerVisible) return;
       pullUpDisplayWaitRef.current ??= { resume: new Set() };
       const wait = pullUpDisplayWaitRef.current;
@@ -655,41 +668,6 @@ export function useThreadNavigation(
     postedResponseDispatchRef.current,
   ]);
 
-  /** 引き出した更新領域を通常末尾へ戻し、ネイティブ側が残した場合だけ後から補正する。 */
-  const settlePullUpFooter = useCallback(
-    (baselineOffset: number) => {
-      clearTimer(pullUpSettleTimerRef);
-      if (pullUpRevealDistanceRef.current <= PULL_UP_SETTLE_TOLERANCE) return;
-      listRef.current?.scrollToOffset({ offset: baselineOffset, animated: false });
-      const settledEnd = listRef.current?.getResponseEndSnapshot() ?? null;
-      const settledRequestId = listRef.current?.getContentEndNavigationSnapshot().requestId ?? null;
-      pullUpSettleTimerRef.current = setTimeout(() => {
-        pullUpSettleTimerRef.current = null;
-        const currentList = listRef.current;
-        const currentEnd = currentList?.getResponseEndSnapshot();
-        // 既読線の反映でモデルが作り直されても、同じ実測末尾に残った余白は収納できる。
-        if (
-          !currentList ||
-          !currentEnd ||
-          !isPullUpResponseEndGeometryUnchanged(settledEnd, currentEnd) ||
-          currentList.getContentEndNavigationSnapshot().requestId !== settledRequestId
-        )
-          return;
-        const currentRevealDistance = Math.max(0, scrollMotionRef.current.offset - currentEnd.offset);
-        pullUpRevealDistanceRef.current = currentRevealDistance;
-        if (currentRevealDistance <= PULL_UP_SETTLE_TOLERANCE) return;
-        currentList.scrollToOffset({ offset: currentEnd.offset, animated: false });
-      }, PULL_UP_SETTLE_FALLBACK_DELAY);
-    },
-    [
-      pullUpSettleTimerRef,
-      scrollMotionRef.current.offset,
-      pullUpRevealDistanceRef.current,
-      pullUpRevealDistanceRef,
-      listRef.current,
-    ],
-  );
-
   /**
    * 離指時も投稿後の取得や末尾追従が続いていれば、通常の更新を抑止して投稿側の末尾処理を適用する。
    * @returns 通常の引っ張り終了処理を行わずに処理した場合はtrue。
@@ -762,7 +740,7 @@ export function useThreadNavigation(
       pullUpRevealDistanceRef.current = revealDistance;
       pullUpGestureRef.current = null;
       const pendingRefresh = pendingRefreshRef.current;
-      const shouldWaitForFooter = pendingRefresh !== null && revealDistance > PULL_UP_SETTLE_TOLERANCE;
+      const shouldWaitForFooter = pendingRefresh !== null && revealDistance > PULL_UP_RESPONSE_END_TOLERANCE;
       if (outcome === "refresh" || shouldWaitForFooter) {
         handleListScrollEnd();
         const list = listRef.current;
@@ -792,10 +770,15 @@ export function useThreadNavigation(
             }
           }
           // 収納中に新しいドラッグが始まったら、次の離指が公開を引き継ぐ。
-          if (!settled && pullUpGestureRef.current && pullUpRevealDistanceRef.current > PULL_UP_SETTLE_TOLERANCE) {
+          if (
+            !settled &&
+            pullUpGestureRef.current &&
+            pullUpRevealDistanceRef.current > PULL_UP_RESPONSE_END_TOLERANCE
+          ) {
             wait.settlement = undefined;
             return;
           }
+          if (!settled && list.getContentEndNavigationSnapshot().status === "stalled") settlePullUpFooter(true);
           releasePullUpDisplay(wait);
         });
       } else if (outcome === "recover") {
@@ -807,7 +790,7 @@ export function useThreadNavigation(
       } else {
         releasePullUpDisplay();
         handleListScrollEnd();
-        settlePullUpFooter(baselineOffset);
+        if (revealDistance > PULL_UP_RESPONSE_END_TOLERANCE) settlePullUpFooter(true);
       }
     },
     [
@@ -872,7 +855,7 @@ export function useThreadNavigation(
       });
       pullUpGestureRef.current = pullUpEnabled ? createPullUpRefreshGesture(contentOffsetY) : null;
       handleListMomentumBegin();
-      clearTimer(pullUpSettleTimerRef);
+      pullUpFooterRecovery.cancel();
       if (refreshLayoutFrameRef.current !== null) {
         cancelAnimationFrame(refreshLayoutFrameRef.current);
         refreshLayoutFrameRef.current = null;
@@ -885,7 +868,7 @@ export function useThreadNavigation(
       pendingLatestJumpOwnerRef,
       pendingLatestJumpRef,
       pullUpGestureRef,
-      pullUpSettleTimerRef,
+      pullUpFooterRecovery,
       refreshLayoutFrameRef,
       postedResponseGestureSessionIdRef,
       postedResponseEndSessionRef,
@@ -927,19 +910,22 @@ export function useThreadNavigation(
 
   /** 慣性を指で止めた瞬間に、前の解放から残る停止判定を取り消す。 */
   const handleThreadScrollTouchStart = useCallback(() => {
+    pullUpFooterRecovery.cancel();
     dispatchScrollGestureEvent({ type: "TOUCH_START" });
-  }, [dispatchScrollGestureEvent]);
+  }, [dispatchScrollGestureEvent, pullUpFooterRecovery]);
 
   /** nativeのdrag終了通知が欠けても、最後の指が離れたら同じ静止判定へ接続する。 */
   const handleThreadScrollTouchRelease = useCallback(() => {
     traceThreadLayout("scroll-touch-release", { active: scrollGestureLifecycleRef.current.active });
     dispatchScrollGestureEvent({ type: "TOUCH_RELEASE" });
-  }, [dispatchScrollGestureEvent, scrollGestureLifecycleRef]);
+    checkPullUpOverflow();
+  }, [checkPullUpOverflow, dispatchScrollGestureEvent, scrollGestureLifecycleRef]);
 
   /** 取り消された指操作の更新を破棄し、スクロール位置とフッターを収める。 */
   const handleThreadScrollTouchCancel = useCallback(() => {
     dispatchScrollGestureEvent({ type: "TOUCH_CANCEL" });
-  }, [dispatchScrollGestureEvent]);
+    checkPullUpOverflow();
+  }, [checkPullUpOverflow, dispatchScrollGestureEvent]);
 
   /** 離した時点で成立した更新を先に確定し、それ以外は慣性が止まるまで待つ。 */
   const handleThreadScrollEnd = useCallback(
@@ -971,13 +957,12 @@ export function useThreadNavigation(
       if (previousState.active) return;
       listRef.current?.finishUserScroll();
       handleListScrollEnd();
+      const end = listRef.current?.getResponseEndOffset();
+      if (end !== undefined && event.nativeEvent.contentOffset.y > end + PULL_UP_RESPONSE_END_TOLERANCE) {
+        settlePullUpFooter(true);
+      }
     },
-    [
-      dispatchScrollGestureEvent,
-      handleListScrollEnd,
-      listRef.current?.finishUserScroll,
-      scrollGestureLifecycleRef.current,
-    ],
+    [settlePullUpFooter, dispatchScrollGestureEvent, handleListScrollEnd, listRef, scrollGestureLifecycleRef],
   );
 
   // 検索中もタッチ前から同じ可動域を確保し、ドラッグ途中のフッター再計測を避ける。
@@ -1020,6 +1005,7 @@ export function useThreadNavigation(
     edgeNavigationPanResponder,
     edgeNavigationGesture,
     refreshResponses,
+    checkPullUpOverflow,
     handleThreadScrollBegin,
     handleWebThreadScroll,
     handleThreadScrollEnd,

@@ -111,3 +111,17 @@ test("更新予約後もReact配置commitまでは待ち、古い高さの確認
   batch.acknowledge(new Map());
   assert.equal(batch.hasPending(), false);
 });
+
+test("同じ行の旧世代の計測が遅れても、現在の世代の高さを失わない", () => {
+  const results = [];
+  const batch = createBoardMeasurementBatch({
+    schedule: () => 1,
+    cancel() {},
+    getModelId: () => 2,
+    commit: (updates) => results.push(updates.get("same")),
+  });
+  batch.enqueue("same", 2, 80);
+  batch.enqueue("same", 1, 60);
+  batch.flush();
+  assert.deepEqual(results, [80]);
+});

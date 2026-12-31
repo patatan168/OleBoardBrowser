@@ -51,6 +51,8 @@ export type CommitResponseLayout = () => boolean;
 
 /** スレッド画面から仮想リストを操作するための公開ハンドル。 */
 export type ThreadVirtualizedListHandle = {
+  /** ハンドルの再生成をまたいで同じ一覧を識別する。 */
+  readonly listId: symbol;
   /** 同じセル内の本文開始位置が変わったとき、表示中の本文を実測差分で固定する。 */
   preserveVisibleItemContentPosition: (
     itemKey: string,
@@ -73,12 +75,14 @@ export type ThreadVirtualizedListHandle = {
   reportReadBoundaryHeight: (marker: ReadBoundaryAnchor) => boolean;
   /** 引っ張り領域が収納されたことをnative座標で確認する。中断時はfalseを返す。 */
   settlePullUpRefresh: () => Promise<boolean>;
+  /** 余白だけを収納する。実測または移動完了を再確認する必要があればtrue。 */
+  restorePullUpFooter: () => boolean;
   getResponseEndSnapshot: () => PullUpResponseEndSnapshot;
   /** 実測の到達可否を確認せず、現在のモデル上のレス末尾位置を返す。 */
   getResponseEndOffset: () => number;
   /** スクロール中の論理座標と、引っ張り更新領域を除いた本文末尾を返す。 */
   advanceNativeAutoScroll?: (speed: number, time: number, offset: number, endOffset: number) => boolean;
-  getAutoScrollPosition: () => { offset: number; endOffset: number };
+  getResponseScrollPosition: () => { offset: number; endOffset: number };
   /** 自動スクロールから通常の描画範囲と高さ補正に戻す。 */
   finishAutoScroll: () => void;
   /** 同じ高さモデルと補正済み座標から、つまみ用の位置・寸法を一括取得する。 */

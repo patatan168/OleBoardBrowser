@@ -6,9 +6,8 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 
 function fixture(os) {
   const f = componentFixture();
-  const { ImageAdjustmentControls, ImagePresentation, DEFAULT_ADJUSTMENTS } = loadTypeScriptModule(
-    new URL("./ImageAdjustments.tsx", import.meta.url),
-    {
+  const { getImageAdjustmentStyle, ImageAdjustmentControls, ImagePresentation, DEFAULT_ADJUSTMENTS } =
+    loadTypeScriptModule(new URL("./ImageAdjustments.tsx", import.meta.url), {
       "react/jsx-runtime": f.jsx,
       "react-native": {
         Platform: { OS: os },
@@ -17,8 +16,7 @@ function fixture(os) {
         Text: "Text",
         Pressable: "Pressable",
       },
-    },
-  );
+    });
   let value = DEFAULT_ADJUSTMENTS;
   return {
     tap(label) {
@@ -31,6 +29,7 @@ function fixture(os) {
       const button = f.nodes(controls).find((n) => n.props.accessibilityLabel === label);
       if (!button.props.disabled) button.props.onPress();
     },
+    imageStyle: () => getImageAdjustmentStyle(value),
     style: () => ImagePresentation({ width: 300, height: 500, adjustments: value }).props.style,
     get current() {
       return value;
@@ -63,10 +62,12 @@ for (const os of ["android", "web"])
     }
     assert.equal(v.current.brightness, 10);
     assert.equal(v.current.contrast, 200);
+    assert.equal(v.style().filter, undefined);
     assert.equal(
-      JSON.stringify(v.style().filter),
+      JSON.stringify(v.imageStyle().filter),
       JSON.stringify(os === "web" ? "brightness(10%) contrast(200%)" : [{ brightness: 0.1 }, { contrast: 2 }]),
     );
     v.tap("画像調整をリセット");
+    assert.equal(v.imageStyle(), undefined);
     assert.equal(v.style().filter, undefined);
   });

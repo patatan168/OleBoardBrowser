@@ -1,4 +1,5 @@
 /** アニメーション画像の原本を容量・件数の上限付きで保持する。 */
+
 import { Directory, File, Paths } from "expo-file-system";
 import { downloadAnimatedImageFileHttp1 } from "@/functions/media/androidAnimatedImageDownload";
 import { pruneDiskCacheDirectory } from "@/functions/media/diskCachePruning";
@@ -9,12 +10,11 @@ import { getActiveMediaCacheLimits } from "@/functions/media/mediaCacheRuntime";
 import { shouldStopMediaAutoRetry } from "@/functions/media/mediaHttpFailure";
 import { getMediaImageSource } from "@/functions/media/mediaRequestUrl";
 import { getResponseLayoutTestMedia } from "@/functions/thread/responseLayoutTestMediaRegistry";
+import { getImageCacheExtension } from "./imageCacheSource";
 
 const CACHE_DIRECTORY_NAME = "animated-image-originals-v1";
 const cacheDirectory = new Directory(Paths.cache, CACHE_DIRECTORY_NAME);
 const pendingDownloads = new Map<string, Promise<string | null>>();
-const activeViewerCounts = new Map<string, number>();
-const viewerReleaseWaiters = new Map<string, Set<() => void>>();
 let cacheGeneration = 0;
 let downloadSequence = 0;
 
@@ -30,17 +30,8 @@ function hashUrl(url: string) {
   return `${(left >>> 0).toString(16).padStart(8, "0")}${(right >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-/** 画像形式判定用の拡張子だけを安全に引き継ぐ。 */
-function getExtension(url: string) {
-  try {
-    return new URL(url).pathname.match(/\.[a-zA-Z0-9]{1,8}$/)?.[0].toLowerCase() ?? ".image";
-  } catch {
-    return ".image";
-  }
-}
-
 function getCacheFile(url: string) {
-  return new File(cacheDirectory, `${hashUrl(url)}${getExtension(url)}`);
+  return new File(cacheDirectory, `${hashUrl(url)}${getImageCacheExtension(url)}`);
 }
 
 /** 保存済みのアニメーション画像原本だけを返し、通信は開始しない。 */
@@ -137,38 +128,6 @@ export function getAnimatedImageOriginalFileUri(url: string): Promise<string | n
   });
   pendingDownloads.set(url, download);
   return download;
-}
-
-/** ビュアー利用数を増やして原本取得を開始する。 */
-export function acquireAnimatedImageOriginalFileUri(url: string) {
-  activeViewerCounts.set(url, (activeViewerCounts.get(url) ?? 0) + 1);
-  return getAnimatedImageOriginalFileUri(url);
-}
-
-/** ビュアー利用を終了し、待機中の静止サムネイル生成を再開する。 */
-export function releaseAnimatedImageOriginalFileUri(url: string) {
-  const nextCount = Math.max(0, (activeViewerCounts.get(url) ?? 0) - 1);
-  if (nextCount > 0) {
-    activeViewerCounts.set(url, nextCount);
-    return;
-  }
-  activeViewerCounts.delete(url);
-  const waiters = viewerReleaseWaiters.get(url);
-  viewerReleaseWaiters.delete(url);
-  waiters?.forEach((resolve) => {
-    resolve();
-  });
-}
-
-/** ビュアーが開いた直後は静止フレーム生成を止め、デコード資源を競合させない。 */
-export async function waitForAnimatedImageViewerRelease(url: string) {
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  if ((activeViewerCounts.get(url) ?? 0) === 0) return;
-  await new Promise<void>((resolve) => {
-    const waiters = viewerReleaseWaiters.get(url) ?? new Set<() => void>();
-    waiters.add(resolve);
-    viewerReleaseWaiters.set(url, waiters);
-  });
 }
 
 /** 専用原本キャッシュを無効化し、進行中取得の完了結果も破棄させる。 */

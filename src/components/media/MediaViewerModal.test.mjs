@@ -57,7 +57,7 @@ function fixture(type, openExternalUrl = assert.fail) {
     initialIndex: 0,
     onClose: () => closed++,
   };
-  const render = () => f.render(MediaViewerModal, props);
+  const render = (overrides = {}) => f.render(MediaViewerModal, { ...props, ...overrides });
   const video = (tree) => f.nodes(tree).find((n) => n.type === "VideoViewer").props;
   f.nodes(render())
     .find((n) => n.props.onLayout)
@@ -71,6 +71,20 @@ function fixture(type, openExternalUrl = assert.fail) {
     },
   };
 }
+
+test("画像と動画の長いタイトルは縮小せず2行まで折り返し、末尾を省略する", () => {
+  for (const type of ["image", "video"]) {
+    const { f, render } = fixture(type);
+    const displayName = `長いファイル名_${"jpgpqy".repeat(10)}.${type === "image" ? "jpg" : "mp4"}`;
+    const tree = render({ mediaItems: [{ type, displayName, previewUrl: "sample" }] });
+    const title = f.nodes(tree).find((node) => node.type === "Text" && node.props.children === displayName);
+    assert.equal(title.props.numberOfLines, 2);
+    assert.equal(title.props.ellipsizeMode, "tail");
+    assert.ok(!title.props.adjustsFontSizeToFit);
+    assert.notEqual(title.props.style.includeFontPadding, false);
+    assert.equal(title.props.style.lineHeight, undefined);
+  }
+});
 
 test("動画は全画面でスワイプを止め、戻る操作で元の動画へ復帰してから閉じる", () => {
   const viewer = fixture("video");

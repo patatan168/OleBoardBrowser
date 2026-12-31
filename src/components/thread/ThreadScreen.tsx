@@ -256,6 +256,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     edgeNavigationPanResponder,
     edgeNavigationGesture,
     refreshResponses,
+    checkPullUpOverflow,
     handleThreadScrollBegin,
     handleWebThreadScroll,
     handleThreadScrollEnd,
@@ -324,6 +325,13 @@ export default function ThreadScreen(props: ThreadScreenProps) {
     }
   }, [autoScroll.enabled, searchVisible, searchListAnchorRequest, handleSearchAnchorInterrupted]);
   const setAutoScrollScope = autoScroll.setActiveScope;
+  const handleThreadScroll = useCallback<typeof handleListScroll>(
+    (event) => {
+      handleListScroll(event);
+      checkPullUpOverflow();
+    },
+    [checkPullUpOverflow, handleListScroll],
+  );
   const stopAutoScrollOnDrag = useCallback<typeof handleThreadScrollBegin>(
     (event) => {
       setAutoScrollScope(null);
@@ -700,7 +708,7 @@ export default function ThreadScreen(props: ThreadScreenProps) {
                         ? (currentInitialListPosition.readBoundaryViewportOffset ?? undefined)
                         : undefined
                     }
-                    onScroll={handleListScroll}
+                    onScroll={handleThreadScroll}
                     onScrollBeginDrag={stopAutoScrollOnDrag}
                     onMomentumScrollBegin={handleThreadMomentumBegin}
                     onMomentumScrollEnd={handleThreadMomentumEnd}

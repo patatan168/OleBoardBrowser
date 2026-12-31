@@ -45,6 +45,7 @@ export function createBoardMeasurementBatch({ schedule, cancel, getModelId, comm
       return pending.size > 0 || awaitingCommit.size > 0;
     },
     enqueue(key: string, modelId: number, height: number) {
+      if (modelId !== getModelId()) return;
       pending.set(key, { modelId, height });
       if (frame !== null) return;
       const expectedGeneration = generation;

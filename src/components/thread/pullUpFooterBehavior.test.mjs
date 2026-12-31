@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import {
   createPostedResponseEndSessionState,
   reducePostedResponseEndSession,
@@ -11,7 +12,6 @@ import {
 import {
   createPullUpRefreshGesture,
   getPullUpScrollMetrics,
-  isPullUpResponseEndGeometryUnchanged,
   measureResponseEndGeometry,
   observePullUpRefreshGesture,
   PULL_UP_RESPONSE_END_TOLERANCE,
@@ -123,7 +123,7 @@ function finishQualifiedPullUpBeforeRetouch(postedSessionId, retryActiveAtStart 
     postedResponseEndSessionRef,
     postedResponseGestureSessionIdRef: { current: null },
     pullUpGestureRef,
-    pullUpSettleTimerRef: { current: null },
+    pullUpFooterRecovery: { cancel() {} },
     refreshLayoutFrameRef: { current: null },
     resolvePostedResponsePullUpAction,
   });
@@ -218,7 +218,7 @@ test("検索結果を引いている途中に投稿が反映されても、そ�
     interruptInitialEndRestoreAtCurrentPosition: noop,
     pendingFirstJumpRef: { current: false },
     genericContentEndRuntimeRef: { current: null },
-    pullUpSettleTimerRef: { current: null },
+    pullUpFooterRecovery: { cancel() {} },
     pullUpGestureRef,
     pullUpRevealDistanceRef,
   });
@@ -233,7 +233,7 @@ test("公開待ちは引っ張り領域がある間だけ登録し、取消や�
     const distanceRef = { current: 0 };
     const controller = new AbortController();
     const waitForDisplay = loadCallback("./useThreadNavigation.tsx", "waitForPullUpDisplay", {
-      PULL_UP_SETTLE_TOLERANCE: 1,
+      PULL_UP_RESPONSE_END_TOLERANCE,
       pullUpDisplayWaitRef: gateRef,
       pullUpGestureRef: { current: {} },
       postedResponseGestureSessionIdRef: { current: null },
@@ -267,7 +267,7 @@ test("引っ張り更新はフッターの収納を確認してから一度だ�
     const { promise, resolve } = Promise.withResolvers();
     const finish = loadCallback("./useThreadNavigation.tsx", "finishPullUpScrollRelease", {
       traceThreadLayout() {},
-      PULL_UP_SETTLE_TOLERANCE: 1,
+      PULL_UP_RESPONSE_END_TOLERANCE,
       pendingRefreshRef,
       pullUpDisplayWaitRef,
       releasePullUpDisplay: (wait) => releases.push(wait),
@@ -281,7 +281,12 @@ test("引っ張り更新はフッターの収納を確認してから一度だ�
       settlePullUpFooter() {},
       refreshResponses: (...args) => calls.push(args),
       refreshGenerationRef,
-      listRef: { current: { settlePullUpRefresh: () => promise } },
+      listRef: {
+        current: {
+          settlePullUpRefresh: () => promise,
+          getContentEndNavigationSnapshot: () => ({ status: "interrupted" }),
+        },
+      },
       pullUpGestureRef: { current: null },
       pullUpRevealDistanceRef: { current: 0 },
       interactionSettings: { refreshPosition: "stay" },
@@ -368,7 +373,7 @@ test("更新結果を取得できなければ、その更新が予約した末�
       dispatchScrollGestureEvent: noop,
       pullUpGestureRef: { current: null },
       handleListMomentumBegin: noop,
-      pullUpSettleTimerRef: { current: null },
+      pullUpFooterRecovery: { cancel() {} },
       refreshLayoutFrameRef: { current: null },
       clearTimer: noop,
     });
@@ -470,38 +475,105 @@ test("末尾へ到達できる実寸なら描画待ちだけで更新を禁止�
   boundaryLayouts.set("19", { delta: 18, applyLayout: () => true });
   assert.equal(resolvePullUpResponseEndGeometry(getGeometry().navigationGeometry).pullUpReady, false);
 });
-for (const change of ["none", "geometry", "revision", "request"]) {
-  test(`フッター収納は同じ実測末尾と追従要求にだけ適用する (${change})`, () => {
-    let snapshot = { offset: 1000, ready: true, revision: 1 },
-      requestId = null,
-      frame;
-    const offsets = [];
-    const settle = loadCallback("./useThreadNavigation.tsx", "settlePullUpFooter", {
-      clearTimer: () => {},
+/** 収納を要求した直後に末尾の再計測や新しい操作が割り込む状況を再現する。 */
+function createFooterRecovery() {
+  const state = { end: 1000, ready: true, requestId: null, status: "idle", target: 1088 };
+  const lastNativePhysicalOffsetRef = { current: 1088 };
+  const scrollGestureLifecycleRef = { current: createScrollGestureLifecycleState() };
+  const offsets = [];
+  const timers = [];
+  const restorePullUpFooter = loadCallback("./ThreadVirtualizedList.tsx", "restorePullUpFooter", {
+    anchorRequestRef: { current: null },
+    continuousProgrammaticScrollRef: { current: false },
+    correctionDebtRef: { current: 0 },
+    itemPositionTransitionSuppressionRef: { current: false },
+    lastNativePhysicalOffsetRef,
+    getLogicalOffset: () => state.target,
+    getResponseEndState: () => state,
+    getResponseEndOffset: () => state.end,
+    getResponseEndGeometry: () => ({
+      navigationGeometry: {
+        layoutReady: state.ready,
+        correctionPending: false,
+        endOffset: state.end,
+        maximumOffset: state.end + 52,
+        footerHeight: 52,
+      },
+    }),
+    resolvePullUpResponseEndGeometry,
+    PULL_UP_RESPONSE_END_TOLERANCE,
+    scrollToLogicalOffset: (offset, animated, reflectBeforeNative, synchronizeLayout) => {
+      assert.equal(animated, false);
+      assert.equal(reflectBeforeNative, false);
+      assert.equal(synchronizeLayout, true);
+      offsets.push(offset);
+    },
+  });
+  const { createPullUpFooterRecovery } = loadTypeScriptModule(
+    new URL("./pullUpFooterRecovery.ts", import.meta.url),
+    {},
+    {
+      clearTimeout: () => {},
       setTimeout: (run) => {
-        frame = run;
-        return 1;
+        timers.push(run);
+        return run;
       },
-      pullUpSettleTimerRef: { current: null },
-      pullUpRevealDistanceRef: { current: 88 },
-      scrollMotionRef: { current: { offset: 1088 } },
-      listRef: {
-        current: {
-          scrollToOffset: ({ offset }) => offsets.push(offset),
-          getResponseEndSnapshot: () => snapshot,
-          getContentEndNavigationSnapshot: () => ({ requestId }),
-        },
-      },
-      PULL_UP_SETTLE_TOLERANCE: 1,
-      PULL_UP_SETTLE_FALLBACK_DELAY: 220,
-      isPullUpResponseEndGeometryUnchanged,
-    });
-    settle(1000);
-    if (change === "geometry") snapshot = { offset: 1034, ready: true, revision: 2 };
-    if (change === "revision") snapshot = { ...snapshot, revision: 2 };
-    if (change === "request") requestId = 7;
-    frame();
-    assert.deepEqual(offsets, change === "geometry" || change === "request" ? [1000] : [1000, 1000]);
+    },
+  );
+  const recovery = createPullUpFooterRecovery();
+  const listRef = { current: { listId: Symbol(), restorePullUpFooter, getContentEndNavigationSnapshot: () => state } };
+  const settle = (immediate) => recovery.schedule(listRef, scrollGestureLifecycleRef, immediate);
+  return {
+    listRef,
+    cancel: recovery.cancel,
+    settle,
+    state,
+    offsets,
+    timers,
+    lastNativePhysicalOffsetRef,
+    scrollGestureLifecycleRef,
+  };
+}
+
+test("末尾の再計測中は待機し、実測後に残った余白だけを最新座標で収納する", () => {
+  const { settle, state, offsets, timers, lastNativePhysicalOffsetRef } = createFooterRecovery();
+  settle(true);
+  state.ready = false;
+  timers.shift()();
+  assert.deepEqual(offsets, [1000]);
+  state.ready = true;
+  state.end = 1034;
+  timers.shift()();
+  assert.deepEqual(offsets, [1000, 1034]);
+  lastNativePhysicalOffsetRef.current = 1034;
+  timers.shift()();
+  assert.equal(timers.length, 0);
+  assert.deepEqual(offsets, [1000, 1034]);
+});
+
+test("遅れた通知はまとめて処理し、収納確認が届かなくても再試行を打ち切る", () => {
+  const { settle, timers, offsets } = createFooterRecovery();
+  settle();
+  settle();
+  assert.equal(timers.length, 1);
+  for (let i = 0; i < 5; i++) timers.shift()();
+  assert.equal(timers.length, 0);
+  assert.equal(offsets.length, 5);
+});
+
+for (const change of ["request", "touch", "moved", "appended", "seeking"]) {
+  test(`フッター収納が新しい操作や新着を巻き戻さない (${change})`, () => {
+    const { settle, state, timers, offsets, scrollGestureLifecycleRef } = createFooterRecovery();
+    settle();
+    if (change === "request") state.requestId = 7;
+    if (change === "touch")
+      scrollGestureLifecycleRef.current = { ...scrollGestureLifecycleRef.current, touchActive: true };
+    if (change === "moved") state.target = 700;
+    if (change === "appended") state.end = 1200;
+    if (change === "seeking") state.status = "seeking";
+    timers.shift()();
+    assert.deepEqual(offsets, []);
+    assert.equal(timers.length, 0);
   });
 }
 
@@ -529,4 +601,32 @@ test("末尾追従のない検索切替では、確認済みのスクロール�
   state = { ...state, status: "interrupted", nativeObservationFresh: false };
   notify(state);
   assert.equal(nativeObservationFreshRef.current, true);
+});
+
+test("取り消したタイマーが遅れて発火しても新しい収納予約は一つだけ残る", () => {
+  const { settle, cancel, offsets, timers } = createFooterRecovery();
+  settle();
+  cancel();
+  settle();
+  timers.shift()();
+  settle();
+  assert.deepEqual(offsets, []);
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  assert.deepEqual(offsets, [1000]);
+});
+
+test("再描画では余白の収納を継続し、別の一覧に切り替わったら古い予約を破棄する", () => {
+  const { settle, listRef, timers, offsets } = createFooterRecovery();
+  settle();
+  listRef.current = { ...listRef.current };
+  timers.shift()();
+  assert.deepEqual(offsets, [1000]);
+  listRef.current = { ...listRef.current, listId: Symbol() };
+  settle();
+  assert.equal(timers.length, 2);
+  timers.shift()();
+  assert.deepEqual(offsets, [1000]);
+  timers.shift()();
+  assert.deepEqual(offsets, [1000, 1000]);
 });

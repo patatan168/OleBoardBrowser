@@ -18,7 +18,7 @@ import type {
   ThreadPresentationCoreDependencies,
   ThreadPresentationRuntimeDependencies,
 } from "./threadScreenDependencies";
-import { clearTimer, SEARCH_RESTORE_COMPLETION_FALLBACK_DELAY } from "./threadScreenTiming";
+import { SEARCH_RESTORE_COMPLETION_FALLBACK_DELAY } from "./threadScreenTiming";
 
 /** 元の要求・ビューポート・一覧が揃った場合だけ、検索前のレス内位置への復帰を確定する。 */
 export function useThreadSearchRestore(
@@ -52,7 +52,7 @@ export function useThreadSearchRestore(
     listScrollActiveRef,
     scrollOffsetRef,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     refreshingRef,
     postedResponseEndSessionRef,
     genericContentEndRuntimeRef,
@@ -251,7 +251,7 @@ export function useThreadSearchRestore(
 
     const list = listRef.current;
     if (!list) return;
-    clearTimer(pullUpSettleTimerRef);
+    pullUpFooterRecovery.cancel();
     pullUpRevealDistanceRef.current = 0;
     invalidateScrollbarScroll();
     listScrollActiveRef.current = false;
@@ -275,7 +275,7 @@ export function useThreadSearchRestore(
     scrollOffsetRef,
     listScrollActiveRef,
     pullUpRevealDistanceRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     listRef.current,
   ]);
 
@@ -311,7 +311,7 @@ export function useThreadSearchRestore(
     }
     if (!list || !pendingLatestJumpRef.current) return;
 
-    clearTimer(pullUpSettleTimerRef);
+    pullUpFooterRecovery.cancel();
     pullUpRevealDistanceRef.current = 0;
     invalidateScrollbarScroll();
     listScrollActiveRef.current = false;
@@ -334,7 +334,7 @@ export function useThreadSearchRestore(
     scrollToLatestResponse,
     url,
     pendingLatestJumpRef,
-    pullUpSettleTimerRef,
+    pullUpFooterRecovery,
     listRef.current,
     searchReturnPositionRef.current,
     pendingLatestJumpOwnerRef.current,

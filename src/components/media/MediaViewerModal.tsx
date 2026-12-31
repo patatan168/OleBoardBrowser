@@ -28,14 +28,20 @@ import type { MediaLink } from "@/functions/media/mediaUrl";
 import type { MediaSwipeDirection } from "@/functions/media/mediaViewerSwipe";
 import { saveMedia } from "@/functions/media/saveMedia";
 import { temporarilyAllowViewerRotation } from "@/functions/settings/screenOrientation";
-import { DEFAULT_ADJUSTMENTS, ImageAdjustmentControls, ImagePresentation, rotateImage } from "./ImageAdjustments";
+import {
+  DEFAULT_ADJUSTMENTS,
+  getImageAdjustmentStyle,
+  ImageAdjustmentControls,
+  ImagePresentation,
+  rotateImage,
+} from "./ImageAdjustments";
 import { useViewerControls } from "./useViewerControls";
 import { VideoViewer } from "./VideoViewer";
 import { ViewerIcon } from "./ViewerIcon";
 import { ZoomableImage } from "./ZoomableImage";
 
 type Props = {
-  mediaItems: MediaLink[];
+  mediaItems: readonly MediaLink[];
   initialIndex: number;
   saveImmediately: boolean;
   saveDirectoryUri: string | null;
@@ -221,13 +227,7 @@ export function MediaViewerModal({
                 {currentIndex + 1} / {mediaItems.length}
               </Text>
             )}
-            <Text
-              adjustsFontSizeToFit
-              maxFontSizeMultiplier={1.2}
-              minimumFontScale={0.75}
-              numberOfLines={1}
-              style={styles.title}
-            >
+            <Text maxFontSizeMultiplier={1.2} numberOfLines={2} ellipsizeMode="tail" style={styles.title}>
               {media.displayName || getMediaFileName(media)}
             </Text>
             {editing ? (
@@ -320,6 +320,7 @@ export function MediaViewerModal({
                           adjustments={index === currentIndex ? adjustments : DEFAULT_ADJUSTMENTS}
                         >
                           <CachedMediaImage
+                            imageStyle={index === currentIndex ? getImageAdjustmentStyle(adjustments) : undefined}
                             url={item.previewUrl}
                             recyclingKey={item.url}
                             autoplay={index === currentIndex}
@@ -464,7 +465,16 @@ const styles = StyleSheet.create({
   },
   headerButton: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 8 },
   done: { backgroundColor: "#1e40af", paddingHorizontal: 14 },
-  title: { flex: 1, minWidth: 0, color: "#e2e8f0", fontSize: 13, textAlign: "center" },
+  // 2行目の j・p・g などが欠けないよう、行高はフォントに任せて上下にも余白を取る。
+  title: {
+    flex: 1,
+    minWidth: 0,
+    color: "#e2e8f0",
+    fontSize: 13,
+    includeFontPadding: true,
+    paddingVertical: 2,
+    textAlign: "center",
+  },
 
   saveText: { color: "#fff", fontWeight: "700" },
   disabled: { opacity: 0.55 },
