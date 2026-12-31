@@ -1,3 +1,4 @@
+/** メディアキャッシュの準備状態と自動取得保留時の保存済みURLを共有する。 */
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import {
   checkMediaPreviewCache,
@@ -49,15 +50,11 @@ export function useMediaPreviewCacheReady() {
  */
 export function useCachedMediaPreviewUrls(urls: readonly string[], enabled: boolean) {
   const ready = useMediaPreviewCacheReady();
-  const [cachedUrls, setCachedUrls] = useState<Set<string>>(() => new Set());
+  const [cachedUrls, setCachedUrls] = useState(EMPTY_CACHED_MEDIA_PREVIEW_URLS);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
-    if (!enabled) {
-      return () => {
-        active = false;
-      };
-    }
     const knownUrls = new Set(urls.filter(hasMediaPreviewCache));
     setCachedUrls((current) => (areUrlSetsEqual(current, knownUrls) ? current : knownUrls));
     if (!ready || knownUrls.size === urls.length) {

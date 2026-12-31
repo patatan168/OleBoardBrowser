@@ -1,5 +1,5 @@
 /** 本文の準備とヘッダー実測高のcommitが揃ってから、レスの表示完了を通知する。 */
-import { useCallback, useLayoutEffect, useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 
 /**
  * 本文だけ先に準備されても初回マスクを外さない。NG表示にはヘッダー実測を要求しない。
@@ -17,26 +17,34 @@ export function useResponseContentReady(
   hidden: boolean,
   onContentReady: () => void,
 ) {
-  const readiness = useMemo(
-    () => ({ headerKey, bodyIdentity, hidden, onContentReady, bodyReady: false, headerReady: false, notified: false }),
-    [headerKey, bodyIdentity, hidden, onContentReady],
-  );
-  const notify = useCallback(() => {
-    if (readiness.notified || (!hidden && (!readiness.headerReady || !readiness.bodyReady))) return;
-    readiness.notified = true;
-    onContentReady();
-  }, [hidden, onContentReady, readiness]);
+  // 同一世代の完了通知をまとめ、本文とヘッダーごとのHookと依存配列を省く。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ヘッダーまたは本文の変更時は完了状態をリセットする。
+  const readiness = useMemo(() => {
+    let bodyReady = false;
+    let headerReady = false;
+    let notified = false;
+    const notify = () => {
+      if (notified || (!hidden && (!headerReady || !bodyReady))) return;
+      notified = true;
+      onContentReady();
+    };
+    return {
+      onBodyReady() {
+        bodyReady = true;
+        notify();
+      },
+      onHeaderReady() {
+        headerReady = true;
+        notify();
+      },
+      commitHeader(measured: boolean) {
+        headerReady = measured;
+        notify();
+      },
+    };
+  }, [headerKey, bodyIdentity, hidden, onContentReady]);
   useLayoutEffect(() => {
-    readiness.headerReady = headerHeight !== undefined;
-    notify();
-  }, [headerHeight, notify, readiness]);
-  const onBodyReady = useCallback(() => {
-    readiness.bodyReady = true;
-    notify();
-  }, [notify, readiness]);
-  const onHeaderReady = useCallback(() => {
-    readiness.headerReady = true;
-    notify();
-  }, [notify, readiness]);
-  return { onBodyReady, onHeaderReady };
+    readiness.commitHeader(headerHeight !== undefined);
+  }, [headerHeight, readiness]);
+  return readiness;
 }

@@ -422,3 +422,18 @@ for (const stored of [JSON.stringify({ formatVersion: 1, heights: [42], identity
     assert.equal(layoutSnapshots.getThreadLayoutEstimateSnapshot(url, "new", 1), latest);
   });
 }
+
+test("板内検索で読み込んだ保存DATは閲覧用メモリを消費せず通常の閲覧時に保持する", async () => {
+  for (const cache of [
+    { formatVersion: 3, datText: "本文", byteLength: 4 },
+    { formatVersion: 3, storage: "file", fileName: "thread", datTextLength: 2, byteLength: 4 },
+  ]) {
+    const memory = new Map();
+    const api = fixture(cache, memory, {}, { readThreadFileCacheText: async () => "本文" });
+    assert.equal((await api.loadThreadCache("url", { remember: false })).datText, "本文");
+    assert.equal(memory.size, 0);
+    const opened = await api.loadThreadCache("url");
+    assert.equal(memory.size, 1);
+    assert.equal(await api.loadThreadCache("url", { remember: false }), opened);
+  }
+});

@@ -40,6 +40,7 @@ function fixture(props, refreshHook, requests = null) {
   const hooks = [];
   const createdGestures = [];
   let hookIndex = 0;
+  let updates = 0;
   const jsx = (type, props) => ({ type, props });
   const createGesture = (kind) => {
     createdGestures.push(kind);
@@ -69,6 +70,7 @@ function fixture(props, refreshHook, requests = null) {
       useMemo: (fn) => fn(),
       useCallback: (fn) => fn,
       useContext: (key) => {
+        if (key === "IgnoreHistorySwipeContext") return props.ignoreHistorySwipe;
         if (key === "ThreadPreviewRequestsContext") return requests;
         if (key === "priority" && props.cacheDrawing) {
           return { active: true, priorities: { navigation: false }, cacheDrawing: true };
@@ -84,6 +86,7 @@ function fixture(props, refreshHook, requests = null) {
         return [
           hooks[index],
           (value) => {
+            updates++;
             hooks[index] = typeof value === "function" ? value(hooks[index]) : value;
           },
         ];
@@ -191,6 +194,7 @@ function fixture(props, refreshHook, requests = null) {
       const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
       createdGestures.length = 0;
       const { gesture } = row.type(row.props).props;
+      if (!gesture) return { created: [...createdGestures], applied: [] };
       return { created: [...createdGestures], applied: gesture.gestures?.map((item) => item.kind) ?? [gesture.kind] };
     },
     mountedCards() {
@@ -199,11 +203,21 @@ function fixture(props, refreshHook, requests = null) {
     activePreviews() {
       return nodes.filter((node) => node.type?.name === "MediaPreview" && node.props.loadPreview);
     },
-    scrollTo(x) {
-      nodes
-        .find((node) => node.type?.name === "MediaGestureScrollView")
-        .props.onScroll({ nativeEvent: { contentOffset: { x } } });
-      render();
+    scrollTo(x, begin = false) {
+      const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
+      const before = updates;
+      const event = { nativeEvent: { contentOffset: { x } } };
+      if (begin) row.props.onScrollBeginDrag?.(event);
+      else row.props.onScroll(event);
+      if (before !== updates) render();
+      return updates - before;
+    },
+    resize(width) {
+      const row = nodes.find((node) => node.type?.name === "MediaGestureScrollView");
+      const before = updates;
+      row.props.onLayout({ nativeEvent: { layout: { width } } });
+      if (before !== updates) render();
+      return updates - before;
     },
     card(index) {
       return nodes.filter((node) => node.type === "Pressable" && node.props.delayLongPress === 450)[index].props;
@@ -263,8 +277,8 @@ test("横スクロールに合わせ、20枚のレスでは現在位置周辺だ
   const mediaLinks = Array.from({ length: 20 }, (_, index) => image(String(index)));
   const preview = fixture({ mediaLinks });
   const active = () => preview.activePreviews().map((node) => node.props.media.url);
-  assert.deepEqual(active(), ["0", "1", "2", "3"]);
-  assert.equal(preview.mountedCards(), 5);
+  assert.deepEqual(active(), ["0", "1", "2", "3", "4"]);
+  assert.equal(preview.mountedCards(), 6);
   preview.scrollTo(1_300);
   assert.deepEqual(active(), ["9", "10", "11", "12", "13", "14", "15"]);
   preview.scrollTo(0);
@@ -596,4 +610,71 @@ test("全回線の取得保留でもキャッシュを表示し、タップし�
     Array.from(f.press(1).mediaItems, ({ url }) => url),
     ["cached", "first"],
   );
+});
+
+test("横送り不要の単独画像は履歴・曲げ操作がどちらも無効ならジェスチャーを登録しない", () => {
+  const props = { mediaLinks: [image("one")], availableWidth: 320, gestureTouchHandlers: { enabled: false } };
+  const plain = fixture(props);
+  assert.deepEqual(plain.gestures(), { created: [], applied: [] });
+  assert.equal(plain.press(0).initialIndex, 0);
+  assert.deepEqual(fixture({ ...props, ignoreHistorySwipe() {} }).gestures().applied, ["native"]);
+  assert.deepEqual(fixture({ ...props, availableWidth: 80 }).gestures().applied, ["native"]);
+});
+
+test("初回から本文幅に合わせ、右端に一部見える画像の次を1枚だけ先読みする", () => {
+  const mediaLinks = Array.from({ length: 10 }, (_, index) => image(String(index)));
+  const narrow = fixture({ mediaLinks, availableWidth: 250, windowWidth: 440 });
+  assert.deepEqual(
+    narrow.activePreviews().map((node) => node.props.media.url),
+    ["0", "1", "2"],
+  );
+  assert.equal(narrow.mountedCards(), 4);
+  narrow.scrollTo(260);
+  assert.equal(narrow.activePreviews()[0].props.media.url, "1");
+  assert.equal(fixture({ mediaLinks, windowWidth: 440 }).activePreviews().length, 5);
+});
+
+test("横の先読みでも自動取得の保留・注意画像の非公開・縦の範囲外を守る", () => {
+  const mediaLinks = ["first", "second", "next", "later"].map(image);
+  const props = { mediaLinks, availableWidth: 250 };
+  assert.equal(fixture({ ...props, deferPreviews: true }).activePreviews().length, 0);
+  assert.equal(fixture({ ...props, releasePreviews: true }).activePreviews().length, 0);
+  const warned = fixture({
+    ...props,
+    settings: { mosaicEnabled: true, negativeThreshold: 1 },
+    warningCount: 1,
+    revealedWarningMediaUrls: new Set(["first", "second"]),
+  });
+  assert.deepEqual(
+    warned.activePreviews().map((node) => node.props.media.url),
+    ["first", "second"],
+  );
+});
+
+test("先読みで全画像が揃う列は横送りで更新せず、幅変更時は記録した横位置から表示し直す", () => {
+  const mediaLinks = Array.from({ length: 6 }, (_, index) => image(String(index)));
+  const row = fixture({ mediaLinks, availableWidth: 640 });
+  assert.equal(row.activePreviews().length, 6);
+  assert.equal(row.scrollTo(0, true), 0);
+  assert.equal(row.scrollTo(130), 0);
+  assert.equal(row.scrollTo(0), 0);
+  assert.equal(row.scrollTo(130), 0);
+  assert.equal(row.resize(120), 1);
+  assert.deepEqual(
+    row.activePreviews().map((node) => node.props.media.url),
+    ["0", "1", "2", "3"],
+  );
+});
+
+test("初期位置の通知だけでは先読みを広げず、ドラッグ開始と画像範囲の変化でだけ更新する", () => {
+  const mediaLinks = Array.from({ length: 9 }, (_, index) => image(String(index)));
+  const row = fixture({ mediaLinks, availableWidth: 250 });
+  assert.equal(row.scrollTo(0), 0);
+  assert.equal(row.activePreviews().length, 3);
+  assert.equal(row.scrollTo(0, true), 1);
+  assert.equal(row.activePreviews().length, 4);
+  assert.equal(row.scrollTo(90), 0);
+  assert.equal(row.scrollTo(140), 1);
+  assert.equal(row.activePreviews().length, 5);
+  assert.equal(row.resize(245), 0);
 });

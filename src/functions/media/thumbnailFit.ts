@@ -16,6 +16,11 @@ const POSSIBLE_YOUTUBE_URL_PATTERN = /youtu|ytimg|xn--|[%\t\r\n\u0080-\uFFFF]/i;
 
 export type ThumbnailDimensions = { url: string; width: number; height: number };
 
+/** デコード結果と表示枠のどちらにも有効な、正の有限寸法だけを受け付ける。 */
+function hasValidSize(width: number, height: number) {
+  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height);
+}
+
 /**
  * 同じURLの最初の有効寸法を保持し、デコード寸法と描画寸法の相互更新を防ぐ。
  * @param current 現在の画像寸法。再取得時はnullを渡して更新する。
@@ -31,7 +36,7 @@ export function getStableThumbnailDimensions(
   height: number,
 ): ThumbnailDimensions | null {
   if (current?.url === url) return current;
-  if (![width, height].every((value) => Number.isFinite(value) && value > 0)) return null;
+  if (!hasValidSize(width, height)) return null;
   return { url, width, height };
 }
 
@@ -129,8 +134,7 @@ export function getAdaptiveThumbnailScale(
   frameWidth: number,
   frameHeight: number,
 ) {
-  const dimensions = [sourceWidth, sourceHeight, frameWidth, frameHeight];
-  if (dimensions.some((dimension) => !Number.isFinite(dimension) || dimension <= 0)) return 1;
+  if (!hasValidSize(sourceWidth, sourceHeight) || !hasValidSize(frameWidth, frameHeight)) return 1;
 
   return clampAdaptiveThumbnailScale(getContainScale(sourceWidth / sourceHeight, frameWidth / frameHeight));
 }
@@ -150,8 +154,7 @@ export function getAdaptiveThumbnailZoom(
   frameWidth: number,
   frameHeight: number,
 ) {
-  const dimensions = [sourceWidth, sourceHeight, frameWidth, frameHeight];
-  if (dimensions.some((dimension) => !Number.isFinite(dimension) || dimension <= 0)) return 1;
+  if (!hasValidSize(sourceWidth, sourceHeight) || !hasValidSize(frameWidth, frameHeight)) return 1;
 
   const sourceAspectRatio = sourceWidth / sourceHeight;
   const frameAspectRatio = frameWidth / frameHeight;

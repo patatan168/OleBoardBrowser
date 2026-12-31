@@ -53,6 +53,7 @@ const ignoreRepostReady = () => {};
 
 /** URLを持たないレスや折りたたみ中のレスで共有する空のメディア一覧。 */
 const EMPTY_MEDIA_LINKS: readonly MediaLink[] = [];
+const EMPTY_REVEALED_URLS: ReadonlySet<string> = new Set();
 const EMPTY_EXPANDED_LONG_RESPONSES: ReadonlySet<string> = new Set();
 
 /**
@@ -135,16 +136,9 @@ export function useThreadPresentation(
         isDark,
         palette,
         responseSurfaceOpacity,
-        searchHighlightColor: interactionSettings.searchHighlightColor,
+        settings: interactionSettings,
       }),
-    [
-      backgroundImageVisible,
-      customColorsEnabled,
-      interactionSettings.searchHighlightColor,
-      isDark,
-      palette,
-      responseSurfaceOpacity,
-    ],
+    [backgroundImageVisible, customColorsEnabled, interactionSettings, isDark, palette, responseSurfaceOpacity],
   );
   const targetLimit = interactionSettings.anchorTargetLimitEnabled ? interactionSettings.anchorTargetLimit : 0;
   const parsedDat = useMemo(() => applyAnchorTargetLimit(storedDat, targetLimit), [storedDat, targetLimit]);
@@ -627,7 +621,10 @@ export function useThreadPresentation(
         } = getResponseRenderModel(item, responseBodyWidth);
         const responseAnchorTargets = responseAnchorTargetIndexes.get(item.index);
         // 本文が1ブロックなら範囲境界を跨いでも表示制御のpropを変えない。
-        const bodyRenderActive = bodyTokenChunks.length === 1 || contentActive;
+        const single = bodyTokenChunks.length === 1;
+        const bodyRenderActive = single || contentActive;
+        // 画像の公開や回線変更で、本文だけのレスのメモ化を壊さない。
+        const hasMedia = mediaLinks.length > 0;
         const tapTargets = responseAnchorTargets ?? (referenceCount > 0 ? item.index : null);
         return (
           <ResponseItem
@@ -641,7 +638,7 @@ export function useThreadPresentation(
             }
             onPress={handlePress}
             mediaSettings={mediaSettings}
-            deferMediaPreviews={deferMediaPreviews}
+            deferMediaPreviews={hasMedia && deferMediaPreviews}
             displayBody={displayBody}
             longResponseCollapsed={longResponseCollapsed}
             onExpandLongResponse={longResponseCollapsed ? () => expandLongResponse(item.hash) : undefined}
@@ -650,14 +647,18 @@ export function useThreadPresentation(
             bodyRenderActive={bodyRenderActive}
             bodyRenderKey={bodyRenderKey}
             estimatedBodyHeight={estimatedBodyHeight}
-            initialBodyRenderCount={getInitialResponseBodyRenderCount(
-              bodyTokenChunks.length,
-              estimatedBodyHeight,
-              initialBodyRenderHeight,
-            )}
+            initialBodyRenderCount={
+              single
+                ? 1
+                : getInitialResponseBodyRenderCount(
+                    bodyTokenChunks.length,
+                    estimatedBodyHeight,
+                    initialBodyRenderHeight,
+                  )
+            }
             mediaLinks={mediaLinks}
-            warningCount={negativeWarningCounts.get(item.index) ?? 0}
-            revealedWarningMediaUrls={revealedWarningMediaUrls}
+            warningCount={hasMedia ? (negativeWarningCounts.get(item.index) ?? 0) : 0}
+            revealedWarningMediaUrls={hasMedia ? revealedWarningMediaUrls : EMPTY_REVEALED_URLS}
             referenceCount={referenceCount}
             tapTargets={tapTargets}
             nameOccurrence={
@@ -679,7 +680,7 @@ export function useThreadPresentation(
             onUrlPress={handleUrlPress}
             onUrlLongPress={handleUrlLongPress}
             onRevealWarningMedia={handleRevealWarningMedia}
-            mediaGestureTouchHandlers={mediaGestureTouchHandlers}
+            mediaGestureTouchHandlers={hasMedia ? mediaGestureTouchHandlers : undefined}
             onLongPress={handleResponseLongPress}
             onLongPressMove={handleResponseLongPressMove}
             onLongPressEnd={handleResponseLongPressEnd}

@@ -140,3 +140,54 @@ test("番号・ID・件数の文字列は結合し、検索強調と別名の要
   assert.equal(highlighted.props.children[1], highlight);
   assert.equal(name.props.children, "名無し");
 });
+
+test("通常レスの空欄を飛ばしても名前と番号のグループ、親の操作と文字間隔を維持する", () => {
+  const onPress = () => {};
+  const onLongPress = () => {};
+  const flow = exports.ResponseHeaderFlow({
+    keepNumberWithNext: true,
+    headerFontSize: 16,
+    onPress,
+    onLongPress,
+    children: [
+      h("ConfiguredLongPressText", null, "1"),
+      null,
+      h("ConfiguredLongPressText", null, "名前"),
+      false,
+      h("Text", null, "日付"),
+    ],
+  });
+  const [group, rest] = flow.props.children.props.children;
+  assert.equal(flatten(flow.props.style).columnGap, 4);
+  assert.equal(group.props.children[1].props.children, "名前");
+  assert.equal(group.props.children[0].props.onPress, onPress);
+  assert.equal(group.props.children[1].props.onLongPress, onLongPress);
+  assert.equal(rest[0].props.children, "日付");
+});
+
+test("一覧用の項目も番号と名前をまとめ、ID独自のタップと親の長押しを維持する", () => {
+  const onPress = () => {};
+  const onLongPress = () => {};
+  const onIdentity = () => {};
+  const highlight = h("Text", { style: { backgroundColor: "yellow" } }, "ID:abc");
+  const fields = [
+    { slot: "number", accessibilityLabel: "レス 2", children: "2" },
+    { slot: "name", children: "名前" },
+    { slot: "date", children: "日時" },
+    { slot: "id", children: highlight, nestedLongPress: false, onPress: onIdentity, accessibilityRole: "button" },
+  ];
+  const props = { fields, keepNumberWithNext: true, parentHandlesLongPress: true, onLongPress };
+  const [group, rest] = exports.ResponseHeaderFlow(props).props.children.props.children;
+  const [number, name] = group.props.children;
+  assert.equal(number.type, "Text");
+  assert.equal(number.props.accessibilityLabel, "レス 2");
+  assert.equal(flatten(name.props.style).flexShrink, 1);
+  assert.equal(rest[0].type, "Text");
+  assert.equal(rest[1].props.onPress, onIdentity);
+  assert.equal(rest[1].props.onLongPress, onLongPress);
+  assert.equal(rest[1].props.children, highlight);
+  assert.equal(rest[1].props.slot, undefined);
+  const [, linked] = exports.ResponseHeaderFlow({ ...props, onPress }).props.children.props.children;
+  assert.equal(linked[0].props.onPress, onPress);
+  assert.equal(linked[1].props.onPress, onIdentity);
+});

@@ -1,18 +1,18 @@
 /** 板内のDATを走査し、検索結果に必要なレス情報を返す。 */
-import {
-  areSearchTermsUncased,
-  createSearchQueryMatcher,
-  createSearchTermsMatcher,
-  getSearchQueryTerms,
-} from "@/functions/common/searchQuery";
+import { yieldDatParseControl } from "@/functions/dat/datParseCancellation";
 import { runDatParseScheduled } from "@/functions/dat/datParseScheduler";
 import { fetchDat } from "@/functions/dat/fetchDat";
-import { type DatResponseSearchFields, type DatSearchIdentity, searchDatResponses } from "@/functions/dat/parseDat";
+import { type DatResponseSearchFields, searchDatResponses } from "@/functions/dat/parseDat";
 import type { Thread } from "@/functions/thread/fetchThreads";
 import { loadThreadCache } from "@/functions/thread/threadCache";
-import { createUncasedResponseMatcher } from "./responseSearchMatcher";
+import { type BoardResponseSearchField, prepareBoardResponseSearch } from "./boardResponseQuery";
 
-export type BoardResponseSearchField = "all" | "body" | "name" | "id" | "wacchoi";
+export {
+  type BoardResponseSearchField,
+  createBoardResponseMatcher,
+  getBoardResponseSearchHighlightQuery,
+  matchesBoardResponse,
+} from "./boardResponseQuery";
 
 export type BoardResponseSearchResult = {
   thread: Thread;
@@ -41,158 +41,39 @@ const SEARCH_CONCURRENCY = 4;
 /** 板内検索全体で表示するレス数の上限。 */
 export const MAX_BOARD_RESPONSE_SEARCH_RESULTS = 500;
 
-/** ID入力に付いた表示用の接頭辞を除去する。 */
-function normalizeIdQuery(query: string) {
-  return query.trim().replace(/^ID:/i, "").toLowerCase();
+/** 部分文字列が検索終了後も元のDAT全文を保持しないよう、結果の文字列だけを連結し直す。 */
+function copySearchText(text: string) {
+  return text.length < 2 ? text : [text[0], text.slice(1)].join("");
 }
 
-/** ワッチョイ入力を囲む括弧と表示用接頭辞を除去する。 */
-function normalizeWacchoiQuery(query: string) {
-  return query
-    .trim()
-    .replace(/^\((.*)\)$/u, "$1")
-    .replace(/^ﾜｯﾁｮｲ[:：]?\s*/iu, "")
-    .toLowerCase();
+/** 一致したレスだけをDATから切り離す。 */
+function copySearchResponse(response: DatResponseSearchFields): DatResponseSearchFields {
+  return {
+    index: response.index,
+    name: copySearchText(response.name),
+    date: copySearchText(response.date),
+    id: copySearchText(response.id),
+    secondaryId: copySearchText(response.secondaryId),
+    wacchoi: copySearchText(response.wacchoi),
+    donguri: copySearchText(response.donguri),
+    body: copySearchText(response.body),
+  };
 }
 
-/**
- * 横断検索の入力から、結果表示でマーカーを付ける文字列を作る。
- * @param query 利用者が入力した検索語。
- * @param field 検索対象の欄。
- * @returns IDやワッチョイの表示用接頭辞を除いた検索語。
- */
-export function getBoardResponseSearchHighlightQuery(
-  query: string,
-  field: BoardResponseSearchField,
-  regexMode = false,
-) {
-  if (regexMode) return query.trim();
-  const terms = getSearchQueryTerms(query);
-  if (field === "id") return terms.map(normalizeIdQuery).filter(Boolean).join(" ");
-  if (field === "wacchoi") return terms.map(normalizeWacchoiQuery).filter(Boolean).join(" ");
-  return terms.join(" ");
-}
-
-/**
- * レスが指定した検索欄と検索語に一致するか判定する。
- * @param response 判定対象の解析済みレス。
- * @param query 利用者が入力した検索語。
- * @param field 検索対象の欄。
- * @param orMode trueならOR、falseならAND条件として扱う。
- * @param regexMode trueなら入力全体を正規表現として扱う。
- * @returns 一致する場合はtrue。
- */
-export function matchesBoardResponse(
-  response: DatResponseSearchFields,
-  query: string,
-  field: BoardResponseSearchField,
-  orMode: boolean,
-  regexMode = false,
-) {
-  return createBoardResponseMatcher(query, field, orMode, regexMode)(response);
-}
-
-/** 本文検索の条件を準備し、DAT解析の途中で整形済み本文へ適用できるようにする。 */
-function createBoardBodyMatcher(query: string, orMode: boolean, regexMode: boolean) {
-  if (regexMode) return createSearchQueryMatcher(query, false, true);
-  const terms = getSearchQueryTerms(query);
-  if (terms.length === 0) return () => false;
-  const matches = createSearchTermsMatcher(terms, orMode);
-  if (areSearchTermsUncased(terms)) return matches;
-  return (body: string) => matches(body.toLowerCase());
-}
-
-/** 名前・ID・ワッチョイだけで判定を完了し、一致しないレスの本文整形を省く。 */
-function createBoardIdentityMatcher(
-  query: string,
-  field: "name" | "id" | "wacchoi",
-  orMode: boolean,
-  regexMode: boolean,
-): (identity: DatSearchIdentity) => boolean {
-  if (regexMode) {
-    const matches = createSearchQueryMatcher(query, false, true);
-    if (field === "id") return (response) => matches(response.id) || matches(response.secondaryId);
-    return (response) => matches(response[field]);
-  }
-  const terms = getSearchQueryTerms(query);
-  if (field === "id") {
-    const ids = terms.map(normalizeIdQuery).filter(Boolean);
-    if (ids.length === 0) return () => false;
-    return (response) => {
-      const primary = response.id.toLowerCase();
-      const secondary = response.secondaryId.toLowerCase();
-      const matches = (term: string) => primary === term || secondary === term;
-      return orMode ? ids.some(matches) : ids.every(matches);
-    };
-  }
-  const normalized = field === "wacchoi" ? terms.map(normalizeWacchoiQuery).filter(Boolean) : terms;
-  if (normalized.length === 0) return () => false;
-  const matches = createSearchTermsMatcher(normalized, orMode);
-  return field === "name"
-    ? (response) => matches(response.name.toLowerCase())
-    : (response) => matches(response.wacchoi.toLowerCase());
-}
-
-/**
- * 板内検索の条件を一度だけ正規化し、全レスへ再利用する判定関数を作る。
- * @param query 利用者が入力した検索語。
- * @param field 検索対象の欄。
- * @param orMode trueならOR、falseならAND条件として扱う。
- * @param regexMode trueなら入力全体を正規表現として扱う。
- * @returns 解析済みレスを受け取る判定関数。
- */
-export function createBoardResponseMatcher(
-  query: string,
-  field: BoardResponseSearchField,
-  orMode: boolean,
-  regexMode = false,
-) {
-  if (field === "body") {
-    const matchesBody = createBoardBodyMatcher(query, orMode, regexMode);
-    return (response: DatResponseSearchFields) => matchesBody(response.body);
-  }
-  if (field !== "all") return createBoardIdentityMatcher(query, field, orMode, regexMode);
-  if (regexMode) {
-    const matches = createSearchQueryMatcher(query, false, true);
-    return (response: DatResponseSearchFields) =>
-      matches(response.body) ||
-      matches(response.name) ||
-      matches(response.donguri) ||
-      matches(response.id ? `ID:${response.id}` : "") ||
-      matches(response.secondaryId ? `ID:${response.secondaryId}` : "") ||
-      matches(response.wacchoi);
-  }
-  const terms = getSearchQueryTerms(query);
-  if (terms.length === 0) return () => false;
-  const direct = createUncasedResponseMatcher(terms, orMode);
-  if (direct) return direct;
-  // IDやURLの検索では、全語に必須の「:」がない長文を小文字化せずに除外できる。
-  const requiresColon = terms.every((term) => term.includes(":"));
-  return (response: DatResponseSearchFields) => {
-    const body = requiresColon && !response.body.includes(":") ? "" : response.body.toLowerCase();
-    const name = response.name.toLowerCase();
-    const donguri = response.donguri.toLowerCase();
-    const wacchoi = response.wacchoi.toLowerCase();
-    const id = !response.id ? "" : `ID:${response.id}`.toLowerCase();
-    const secondaryId = !response.secondaryId ? "" : `ID:${response.secondaryId}`.toLowerCase();
-    for (const term of terms) {
-      const matched =
-        body.includes(term) ||
-        name.includes(term) ||
-        donguri.includes(term) ||
-        id.includes(term) ||
-        secondaryId.includes(term) ||
-        wacchoi.includes(term);
-      if (matched === orMode) return orMode;
-    }
-    return !orMode;
+/** 短い解析をまとめつつ、複数スレッドを通じて約4msごとに入力と描画へ制御を返す。 */
+function createSearchYieldControl() {
+  let lastYield = performance.now();
+  return async () => {
+    if (performance.now() - lastYield < 4) return;
+    await yieldDatParseControl();
+    lastYield = performance.now();
   };
 }
 
 /** キャッシュを優先し、未保存の場合だけスレッドのDAT全文を取得する。 */
 async function loadSearchDat(threadUrl: string, signal?: AbortSignal) {
   if (signal?.aborted) throw signal.reason ?? new Error("検索を中断しました");
-  const cache = await loadThreadCache(threadUrl).catch(() => null);
+  const cache = await loadThreadCache(threadUrl, { remember: false }).catch(() => null);
   if (signal?.aborted) throw signal.reason ?? new Error("検索を中断しました");
   return cache?.datText ?? fetchDat(threadUrl, signal);
 }
@@ -219,12 +100,8 @@ export async function searchBoardResponses({
   let completedThreadCount = 0;
   let failedThreadCount = 0;
   let truncated = false;
-  const selection =
-    field === "body"
-      ? { selectBody: createBoardBodyMatcher(query, orMode, regexMode) }
-      : field === "all"
-        ? { selectResponse: createBoardResponseMatcher(query, field, orMode, regexMode) }
-        : { selectIdentity: createBoardIdentityMatcher(query, field, orMode, regexMode) };
+  const yieldControl = createSearchYieldControl();
+  const search = prepareBoardResponseSearch(query, field, orMode, regexMode);
   const workerController = new AbortController();
   const abortWorkers = () => workerController.abort(signal?.reason);
   if (signal?.aborted) abortWorkers();
@@ -239,26 +116,36 @@ export async function searchBoardResponses({
       if (!thread) return;
       let completed = false;
       try {
+        await yieldControl();
+        if (externallyCancelled() || truncated) return;
         const datText = await loadSearchDat(thread.url, workerController.signal);
         if (externallyCancelled() || truncated) return;
+        if (!search.mayMatchDat(datText)) {
+          completed = true;
+          continue;
+        }
+        const mayMatchLine = search.lineFilter(datText);
         const responses = await runDatParseScheduled("background", workerController.signal, (parseSignal) =>
           searchDatResponses(datText, 0, {
             signal: parseSignal,
+            yieldControl,
+            mayMatchLine,
             maxResults: MAX_BOARD_RESPONSE_SEARCH_RESULTS - results.length,
-            ...selection,
+            ...search.selection,
           }),
         );
         if (externallyCancelled() || truncated) return;
+        completed = true;
+        if (!responses.length) continue;
         const threadMatches = responses
           .slice(0, MAX_BOARD_RESPONSE_SEARCH_RESULTS - results.length)
-          .map((response) => ({ thread, response }));
+          .map((response) => ({ thread, response: copySearchResponse(response) }));
         results.push(...threadMatches);
         if (results.length >= MAX_BOARD_RESPONSE_SEARCH_RESULTS) {
           truncated = true;
           workerController.abort(new Error("検索結果が上限に達しました"));
         }
-        completed = true;
-        if (!externallyCancelled() && threadMatches.length > 0) onMatches?.(threadMatches);
+        if (!externallyCancelled()) onMatches?.(threadMatches);
       } catch {
         if (!externallyCancelled() && !truncated) {
           failedThreadCount += 1;

@@ -32,13 +32,14 @@ export function getMediaPreviewWindow(
   horizontalScrollStarted = true,
 ) {
   const stride = itemWidth + gap;
-  // 一度も横へ移動していない列では、可視部分に触れるカードから先に読み込む。
-  if (!horizontalScrollStarted) return { start: 0, end: Math.min(itemCount, Math.ceil(viewportWidth / stride)) - 1 };
+  const visibleCount = Math.ceil(viewportWidth / stride);
+  // 横送り前も右端に一部見えるカードの次を1枚だけ先読みし、最初のスワイプに備える。
+  if (!horizontalScrollStarted) return { start: 0, end: Math.min(itemCount - 1, visibleCount) };
   const maximumScrollIndex = Math.max(0, Math.floor((stride * itemCount - gap - viewportWidth) / stride));
   const first = Math.max(0, Math.min(firstVisibleIndex, maximumScrollIndex));
   return {
     start: Math.max(0, first - 1),
-    end: Math.min(itemCount - 1, first + Math.ceil(viewportWidth / stride) + 1),
+    end: Math.min(itemCount - 1, first + visibleCount + 1),
   };
 }
 

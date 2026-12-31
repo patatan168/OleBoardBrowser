@@ -23,7 +23,7 @@ function setup() {
         },
       },
     },
-    { AbortController },
+    { AbortController, clearTimeout, setTimeout },
   );
   const renderSearch = (boardUrl) => useBoardResponseSearch(true, boardUrl, [{ url: `${boardUrl}/thread` }]);
   return { calls, render: (boardUrl) => fixture.render(renderSearch, boardUrl) };
@@ -80,4 +80,27 @@ test("中止は部分結果を残し、想定外の失敗後も同じ検索を�
   await retry;
   assert.equal(render("board").searched, true);
   assert.equal(render("board").resultSnapshot.items.length, 0);
+});
+
+test("検索完了を待たず今回の一致レスを開け、再検索では前回分を混ぜない", async () => {
+  const { calls, render } = setup();
+  render("board").setQuery("本文");
+  const first = render("board").startSearch();
+  const item = { thread: { url: "board/thread" }, response: { index: 4 } };
+  calls[0].onMatches([item]);
+  const running = render("board");
+  assert.equal(running.searching, true);
+  assert.equal(running.resultSnapshot.items[0], item);
+  assert.equal(running.resultSnapshot.highlightQuery, "本文");
+  assert.equal(running.showingPreviousResults, false);
+  calls[0].resolve({ results: [item] });
+  await first;
+  const next = render("board").startSearch();
+  assert.equal(render("board").showingPreviousResults, true);
+  const newer = { ...item, response: { index: 7 } };
+  calls[1].onMatches([newer]);
+  assert.equal(render("board").resultSnapshot.items[0], newer);
+  assert.equal(render("board").resultSnapshot.items.length, 1);
+  calls[1].resolve({ results: [newer] });
+  await next;
 });

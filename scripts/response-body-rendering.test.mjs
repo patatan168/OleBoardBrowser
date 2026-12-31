@@ -33,6 +33,7 @@ function createRenderer(platform = "android", scheduler = null) {
   const effects = [];
   let cursor = 0;
   let frameId = 0;
+  let progressUpdates = 0;
   let bodyElementsCreated = 0;
   let asciiArtLayoutsCalculated = 0;
   const same = (a, b) => a?.length === b.length && b.every((value, i) => Object.is(value, a[i]));
@@ -47,6 +48,7 @@ function createRenderer(platform = "android", scheduler = null) {
       return [
         slots[index].value,
         (next) => {
+          progressUpdates++;
           slots[index].value = typeof next === "function" ? next(slots[index].value) : next;
         },
       ];
@@ -128,7 +130,10 @@ function createRenderer(platform = "android", scheduler = null) {
   return {
     render(props) {
       cursor = 0;
-      const tree = exports.ResponseBodyContent(props);
+      const content = exports.ResponseBodyContent(props);
+      const tree = typeof content.type === "function" ? content.type(content.props) : content;
+      // 単一ブロックへ戻ると段階描画用の子がアンマウントされる。
+      for (const slot of slots.splice(cursor)) slot.cleanup?.();
       for (const effect of effects.splice(0)) effect();
       return { body: tree.props.children[0], collapseControl: tree.props.children[1], media: tree.props.children[2] };
     },
@@ -143,6 +148,12 @@ function createRenderer(platform = "android", scheduler = null) {
     frames,
     get asciiArtLayoutsCalculated() {
       return asciiArtLayoutsCalculated;
+    },
+    get progressStates() {
+      return slots.filter((slot) => slot.value?.chunkCount !== undefined).length;
+    },
+    get progressUpdates() {
+      return progressUpdates;
     },
     get bodyElementsCreated() {
       return bodyElementsCreated;
@@ -711,4 +722,34 @@ test("画像のない長文は最終ブロックの描画で完了し、次の�
     assert.equal(ready, n === 3 ? 1 : 0);
   }
   assert.equal(renderer.frames.size, 0);
+});
+
+test("通常の1ブロック本文は進捗更新を発行せず、長文への切替では段階描画を再開する", () => {
+  const renderer = createRenderer();
+  const short = createProps(1);
+  renderer.render(short);
+  renderer.render({ ...short, bodyRenderActive: false });
+  assert.equal(renderer.progressUpdates, 0);
+  assert.equal(renderer.progressStates, 0);
+  assert.equal(renderer.frames.size, 0);
+  const long = createProps(5);
+  assert.equal(renderer.render(long).body.props.children.length, 1);
+  renderer.frame();
+  assert.ok(renderer.render(long).body.props.children.length > 1);
+});
+
+test("長文から通常文へ戻ると進捗とフレームを破棄し、同じ長文を再表示しても先頭から始める", () => {
+  const renderer = createRenderer();
+  const long = createProps(5);
+  renderer.render(long);
+  renderer.frame();
+  assert.equal(renderer.render(long).body.props.children.length, 2);
+  assert.equal(renderer.progressStates, 1);
+  let ready = 0;
+  renderer.render({ ...createProps(1), onContentReady: () => ready++ });
+  assert.equal(ready, 1);
+  assert.equal(renderer.progressStates, 0);
+  assert.equal(renderer.frames.size, 0);
+  assert.equal(renderer.render(long).body.props.children.length, 1);
+  renderer.unmount();
 });

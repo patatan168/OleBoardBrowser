@@ -33,7 +33,7 @@ const EMPTY_RESULT_SNAPSHOT: ResultSnapshot = {
 
 type SearchFeedback =
   | { kind: "idle" }
-  | { kind: "running"; progress: BoardResponseSearchProgress; matchCount: number }
+  | { kind: "running"; progress: BoardResponseSearchProgress; preview: ResultSnapshot | null }
   | { kind: "cancelling" | "settled" | "failed"; message: string | null };
 const IDLE_FEEDBACK = { kind: "idle" } as const;
 
@@ -65,7 +65,7 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
   const [field, setField] = useState<BoardResponseSearchField>("all");
   const [searchOrMode, setSearchOrMode] = useState(false);
   const [searchRegexMode, setSearchRegexMode] = useState(false);
-  const [resultSnapshot, setResultSnapshot] = useState(EMPTY_RESULT_SNAPSHOT);
+  const [settledSnapshot, setResultSnapshot] = useState(EMPTY_RESULT_SNAPSHOT);
   const [feedback, setFeedback] = useState<SearchFeedback>(IDLE_FEEDBACK);
   const activeSearchRef = useRef<AbortController | null>(null);
   const activeBoard = visible ? boardUrl : null;
@@ -105,11 +105,26 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
     const controller = new AbortController();
     activeSearchRef.current = controller;
     const isCurrent = () => activeSearchRef.current === controller;
-    setFeedback({
-      kind: "running",
-      progress: { completedThreadCount: 0, failedThreadCount: 0, totalThreadCount: threads.length },
-      matchCount: 0,
-    });
+    const conditions = {
+      searchQuery: normalizedQuery,
+      field,
+      highlightQuery: getBoardResponseSearchHighlightQuery(normalizedQuery, field, searchRegexMode),
+      orMode: searchOrMode,
+      regexMode: searchRegexMode,
+    };
+    const items: BoardResponseSearchResult[] = [];
+    let progress = { completedThreadCount: 0, failedThreadCount: 0, totalThreadCount: threads.length };
+    let preview: ResultSnapshot | null = null;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    /** 最初の一致は即時に表示し、後続の進捗と一覧更新はまとめる。 */
+    function publish() {
+      clearTimeout(pending);
+      pending = undefined;
+      if (!isCurrent() || controller.signal.aborted) return;
+      if (items.length > (preview?.items.length ?? 0)) preview = { ...conditions, items: items.slice() };
+      setFeedback({ kind: "running", progress, preview });
+    }
+    publish();
     try {
       const result = await searchBoardResponses({
         threads,
@@ -119,31 +134,25 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
         regexMode: searchRegexMode,
         signal: controller.signal,
         onMatches: (matches) => {
-          if (!isCurrent()) return;
-          setFeedback((current) =>
-            current.kind === "running" ? { ...current, matchCount: current.matchCount + matches.length } : current,
-          );
+          if (!isCurrent() || controller.signal.aborted) return;
+          items.push(...matches);
+          if (!preview) publish();
         },
-        onProgress: (progress) => {
-          if (!isCurrent()) return;
-          setFeedback((current) => (current.kind === "running" ? { ...current, progress } : current));
+        onProgress: (nextProgress) => {
+          if (!isCurrent() || controller.signal.aborted) return;
+          progress = nextProgress;
+          pending ??= setTimeout(publish, 100);
         },
       });
       if (!isCurrent()) return;
-      setResultSnapshot({
-        searchQuery: normalizedQuery,
-        field,
-        highlightQuery: getBoardResponseSearchHighlightQuery(normalizedQuery, field, searchRegexMode),
-        orMode: searchOrMode,
-        regexMode: searchRegexMode,
-        items: result.results,
-      });
+      setResultSnapshot({ ...conditions, items: result.results });
       setFeedback({ kind: "settled", message: formatSearchFeedback(result) });
     } catch {
       if (!isCurrent()) return;
       invalidateSearch();
       setFeedback({ kind: "failed", message: "板内レス検索を完了できませんでした" });
     } finally {
+      clearTimeout(pending);
       if (isCurrent()) activeSearchRef.current = null;
     }
   }
@@ -152,6 +161,7 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
   function cancelSearch() {
     const controller = activeSearchRef.current;
     if (!controller || controller.signal.aborted) return;
+    if (feedback.kind === "running" && feedback.preview) setResultSnapshot(feedback.preview);
     setFeedback({ kind: "cancelling", message: "検索を中止しています…" });
     controller.abort();
   }
@@ -178,9 +188,11 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
   }
 
   const searching = feedback.kind === "running";
+  const preview = searching ? feedback.preview : null;
+  const resultSnapshot = preview ?? settledSnapshot;
   const showingPreviousResults =
     resultSnapshot.searchQuery.length > 0 &&
-    (searching ||
+    ((searching && !preview) ||
       resultSnapshot.searchQuery !== normalizedQuery ||
       resultSnapshot.field !== field ||
       resultSnapshot.orMode !== searchOrMode ||
@@ -200,7 +212,7 @@ export function useBoardResponseSearch(visible: boolean, boardUrl: string, threa
     searching,
     searched: feedback.kind === "settled",
     progress: searching ? feedback.progress : null,
-    runMatchCount: searching ? feedback.matchCount : 0,
+    runMatchCount: preview?.items.length ?? 0,
     message: "message" in feedback ? feedback.message : null,
     startSearch,
     cancelSearch,

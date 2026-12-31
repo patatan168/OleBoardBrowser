@@ -16,15 +16,14 @@ import type { ResponseBodyToken } from "@/functions/thread/responseBodyTokens";
 import type { ResponseBodyLayout } from "@/functions/thread/responseBodyVisibility";
 import type { ResponseIdentityKind, ResponseIdentityOccurrence } from "@/functions/thread/responseIdentity";
 import type { BulletinBoardDestination } from "@/functions/thread/responseUrl";
-import { traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
-import { ConfiguredLongPressText } from "./ConfiguredLongPressText";
+import { isThreadLayoutTraceEnabled, traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { ResponseBodyContent } from "./ResponseBodyContent";
 import { CellBottomSeparator } from "./ResponseCellSeparator";
 import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
-import { ResponseHeaderFlow } from "./ResponseHeaderFlow";
+import { type ResponseHeaderField, ResponseHeaderFlow } from "./ResponseHeaderFlow";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
 import { ResponseTreeIndent } from "./ResponseTreeIndent";
-import { getResponseHeaderInsets, getResponseTreeIndent } from "./responseCellLayout";
+import { getResponseTreeIndent } from "./responseCellLayout";
 import type { ResponseRenderTheme } from "./responseRenderTheme";
 import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
@@ -32,8 +31,7 @@ import { useResponseContentReady } from "./useResponseContentReady";
 import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
 
 type ResponseHeaderLayoutProps = {
-  horizontalPadding: number;
-  topPadding: number;
+  insets: ResponseRenderTheme["insets"];
   onLongPressStart: (event: ResponseActionFlickPointerInput) => void;
   onLongPressMove: (event: ResponseActionFlickPointerInput) => void;
   onLongPressEnd: (event: ResponseActionFlickPointerInput) => void;
@@ -49,8 +47,7 @@ type ResponseHeaderLayoutProps = {
  * @param props 背景・ヘッダー内容と、確定済みの場合に固定する文字領域の高さ。
  */
 function ResponseHeaderLayout({
-  horizontalPadding,
-  topPadding,
+  insets: { row, highlight },
   onLongPressStart,
   onLongPressMove,
   onLongPressEnd,
@@ -60,7 +57,6 @@ function ResponseHeaderLayout({
   children,
   fixedTextHeight,
 }: ResponseHeaderLayoutProps) {
-  const { row, highlight } = getResponseHeaderInsets(horizontalPadding, topPadding);
   const content = (
     <>
       {backgroundColor !== undefined && (
@@ -286,6 +282,7 @@ export const ResponseItem = memo(function ResponseItem({
     onResponderTerminationRequest: flick.allowTermination,
   } as unknown as TextProps;
   useEffect(() => {
+    if (!isThreadLayoutTraceEnabled()) return;
     traceThreadLayout("response-mount", {
       bodyChunkCount: bodyTokenChunks.length,
       identity: item.hash,
@@ -321,17 +318,7 @@ export const ResponseItem = memo(function ResponseItem({
     },
     [displayBody, item.index, onBodyLayout, responseBodyWidth],
   );
-  const shellStyle = [
-    styles.responseShell,
-    renderTheme.isDark && styles.responseShellDark,
-    renderTheme.responseSurfaceStyle,
-    treeIndent > 0 && styles.treeResponseShell,
-    renderTheme.isDark && treeIndent > 0 && styles.treeResponseShellDark,
-    isReplyToOwnPost && styles.replyToOwnResponseShell,
-    renderTheme.isDark && isReplyToOwnPost && styles.replyToOwnResponseShellDark,
-    isOwnPost && styles.ownResponseShell,
-    renderTheme.isDark && isOwnPost && styles.ownResponseShellDark,
-  ];
+  const shellKind = isOwnPost ? "own" : isReplyToOwnPost ? "reply" : treeIndent > 0 ? "tree" : "normal";
   /** NGの折りたたみ中も同じレスの余白として扱い、短いタップでは開かない。 */
   function withIndent(row: ReactNode) {
     if (!treeIndent) return row;
@@ -361,7 +348,7 @@ export const ResponseItem = memo(function ResponseItem({
         onLongPressResponderTerminationRequest={flick.allowTermination}
         onPress={() => onRevealNg(item.index)}
         pressedStyle={styles.responsePressed}
-        style={shellStyle}
+        style={renderTheme.shells.placeholder[shellKind]}
       >
         <View
           onLayout={(event) => {
@@ -399,10 +386,102 @@ export const ResponseItem = memo(function ResponseItem({
   }
   /** シンプル表示ではヘッダーの生成と計測を省く。 */
   const renderHeader = () => {
+    const header = renderTheme.header;
+    const fields: ResponseHeaderField[] = [
+      {
+        slot: "number",
+        nestedLongPress: false,
+        accessibilityLabel: `${quoted ? "引用元 " : ""}${isOwnPost ? "自分のレス" : "レス"} ${item.index}${referenceCount > 0 ? `、安価${referenceCount}件` : ""}`,
+        style: header.number,
+        children: `${quoted ? "❝ " : ""}${item.index}${referenceCount > 0 ? `(${referenceCount})` : ""}`,
+      },
+    ];
+    if (item.treeParent != null)
+      fields.push({
+        slot: "parent",
+        accessibilityLabel: `返信先 レス ${item.treeParent}`,
+        style: header.reply,
+        children: `↳ ${item.treeParent}`,
+      });
+    /** 強調が不要な識別子は件数も含めて一つの文字列で渡す。 */
+    const addIdentity = (kind: ResponseIdentityKind, value: string, occurrence?: ResponseIdentityOccurrence) => {
+      const repeated = occurrence && occurrence.total > 1;
+      const name = kind === "name";
+      const wacchoi = kind === "wacchoi";
+      let prefix = "";
+      let suffix = "";
+      let style: ResponseHeaderField["style"] = header.name;
+      if (wacchoi) {
+        prefix = "(";
+        suffix = `) ${occurrence?.ordinal ?? 1}/${occurrence?.total ?? 1}`;
+        style = repeated ? header.repeatedWacchoi : header.wacchoi;
+      } else if (!name) {
+        prefix = "ID:";
+        if (occurrence) suffix = ` ${occurrence.ordinal}/${occurrence.total}`;
+        style = repeated ? header.repeatedId : header.meta;
+      }
+      const text = searchQuery
+        ? renderSearchHighlightedText({
+            text: value,
+            query: searchQuery,
+            backgroundColor: renderTheme.searchHighlightColor,
+            orMode: searchOrMode,
+            regexMode: searchRegexMode,
+          })
+        : value;
+      fields.push({
+        slot: kind,
+        nestedLongPress: false,
+        accessibilityRole: Platform.OS !== "web" && repeated ? "button" : undefined,
+        onPress: repeated
+          ? (event) => {
+              event.stopPropagation();
+              onIdentityPress(kind, occurrence.key, name ? item.name || "名無しさん" : value, item.index);
+            }
+          : undefined,
+        style,
+        children:
+          name && displayAlias ? (
+            <>
+              <ResponseAliasMarker name={displayAlias} />
+              {text}
+            </>
+          ) : typeof text === "string" ? (
+            prefix + text + suffix
+          ) : (
+            <>
+              {prefix}
+              {text}
+              {suffix}
+            </>
+          ),
+      });
+    };
+    if (displayName || displayAlias) addIdentity("name", displayName, nameOccurrence);
+    if (item.donguri)
+      fields.push({
+        slot: "donguri",
+        handlesOwnLongPress: true,
+        children: (
+          <DonguriBadge
+            value={item.donguri}
+            isDark={renderTheme.isDark}
+            fontSize={Math.max(8, interactionSettings.responseHeaderFontSize - 1)}
+            query={searchQuery}
+            backgroundColor={renderTheme.searchHighlightColor}
+            orMode={searchOrMode}
+            regexMode={searchRegexMode}
+          />
+        ),
+      });
+    if (item.wacchoi) addIdentity("wacchoi", item.wacchoi, wacchoiOccurrence);
+    if (item.secondaryId) addIdentity("secondaryId", item.secondaryId, secondaryIdOccurrence);
+    fields.push({ slot: "date", style: header.meta, children: item.date });
+    if (item.id) addIdentity("id", item.id, idOccurrence);
+
     return (
       <ResponseHeaderLayout
-        horizontalPadding={interactionSettings.responseHorizontalPadding}
-        topPadding={interactionSettings.responseSeparatorBottomPadding}
+        insets={renderTheme.insets}
         onLongPressStart={beginLongPressFlick}
         onLongPressMove={flick.move}
         onLongPressEnd={flick.finish}
@@ -416,6 +495,7 @@ export const ResponseItem = memo(function ResponseItem({
         <ResponseHeaderFlow
           parentHandlesLongPress={Platform.OS === "android"}
           keepNumberWithNext
+          headerFontSize={interactionSettings.responseHeaderFontSize}
           onLongPress={(event) => {
             event.stopPropagation();
             beginLongPressFlick(event);
@@ -480,231 +560,9 @@ export const ResponseItem = memo(function ResponseItem({
               ? { position: "absolute", top: 0, left: 0, right: 0 }
               : undefined
           }
-          textStyle={[
-            styles.responseHeaderText,
-            quoted && styles.quotedResponseText,
-            {
-              fontSize: interactionSettings.responseHeaderFontSize,
-              lineHeight: interactionSettings.responseHeaderLineHeight,
-            },
-            renderTheme.isDark && styles.secondaryTextDark,
-            renderTheme.secondaryTextStyle,
-          ]}
-        >
-          <ConfiguredLongPressText
-            nestedLongPress={false}
-            accessibilityLabel={`${quoted ? "引用元 " : ""}${isOwnPost ? "自分のレス" : "レス"} ${item.index}${
-              referenceCount > 0 ? `、安価${referenceCount}件` : ""
-            }`}
-            onLongPress={(event) => {
-              event.stopPropagation();
-              beginLongPressFlick(event);
-            }}
-            {...longPressResponderProps}
-            onPress={
-              !openTapTargets
-                ? undefined
-                : (event) => {
-                    event.stopPropagation();
-                    openTapTargets();
-                  }
-            }
-            style={[
-              styles.responseNumber,
-              { fontSize: interactionSettings.responseHeaderFontSize },
-              renderTheme.isDark && styles.responseNumberDark,
-              renderTheme.primaryTextStyle,
-            ]}
-          >
-            {quoted ? "❝ " : ""}
-            {item.index}
-            {referenceCount > 0 ? `(${referenceCount})` : ""}
-          </ConfiguredLongPressText>
-          {item.treeParent !== null && item.treeParent !== undefined ? (
-            <Text
-              accessibilityLabel={`返信先 レス ${item.treeParent}`}
-              style={[
-                styles.replyTo,
-                { fontSize: interactionSettings.responseHeaderFontSize },
-                renderTheme.isDark && styles.linkDark,
-                renderTheme.linkTextStyle,
-              ]}
-            >
-              ↳ {item.treeParent}
-            </Text>
-          ) : null}
-          {displayName || displayAlias ? (
-            <ConfiguredLongPressText
-              nestedLongPress={false}
-              accessibilityRole={Platform.OS !== "web" && (nameOccurrence?.total ?? 0) > 1 ? "button" : undefined}
-              onLongPress={(event) => {
-                event.stopPropagation();
-                beginLongPressFlick(event);
-              }}
-              {...longPressResponderProps}
-              onPress={
-                (nameOccurrence?.total ?? 0) > 1
-                  ? (event) => {
-                      event.stopPropagation();
-                      onIdentityPress("name", nameOccurrence?.key ?? "", item.name || "名無しさん", item.index);
-                    }
-                  : undefined
-              }
-              style={[
-                styles.responseName,
-                { fontSize: interactionSettings.responseHeaderFontSize + 2 },
-                renderTheme.isDark && styles.primaryTextDark,
-                renderTheme.primaryTextStyle,
-              ]}
-            >
-              {displayAlias ? <ResponseAliasMarker name={displayAlias} /> : null}
-              {renderSearchHighlightedText({
-                text: displayName,
-                query: searchQuery,
-                backgroundColor: renderTheme.searchHighlightColor,
-                orMode: searchOrMode,
-                regexMode: searchRegexMode,
-              })}
-            </ConfiguredLongPressText>
-          ) : null}
-          {item.donguri ? (
-            <DonguriBadge
-              value={item.donguri}
-              isDark={renderTheme.isDark}
-              fontSize={Math.max(8, interactionSettings.responseHeaderFontSize - 1)}
-              query={searchQuery}
-              backgroundColor={renderTheme.searchHighlightColor}
-              orMode={searchOrMode}
-              regexMode={searchRegexMode}
-            />
-          ) : null}
-          {item.wacchoi ? (
-            <ConfiguredLongPressText
-              nestedLongPress={false}
-              accessibilityRole={Platform.OS !== "web" && (wacchoiOccurrence?.total ?? 0) > 1 ? "button" : undefined}
-              onLongPress={(event) => {
-                event.stopPropagation();
-                beginLongPressFlick(event);
-              }}
-              {...longPressResponderProps}
-              onPress={
-                (wacchoiOccurrence?.total ?? 0) > 1
-                  ? (event) => {
-                      event.stopPropagation();
-                      onIdentityPress("wacchoi", wacchoiOccurrence?.key ?? "", item.wacchoi, item.index);
-                    }
-                  : undefined
-              }
-              style={[
-                styles.wacchoi,
-                { fontSize: interactionSettings.responseHeaderFontSize },
-                renderTheme.isDark && styles.secondaryTextDark,
-                renderTheme.secondaryTextStyle,
-                (wacchoiOccurrence?.total ?? 0) > 1 && styles.repeatedIdentity,
-                renderTheme.isDark && (wacchoiOccurrence?.total ?? 0) > 1 && styles.repeatedIdentityDark,
-                (wacchoiOccurrence?.total ?? 0) > 1 && renderTheme.linkTextStyle,
-              ]}
-            >
-              (
-              {renderSearchHighlightedText({
-                text: item.wacchoi,
-                query: searchQuery,
-                backgroundColor: renderTheme.searchHighlightColor,
-                orMode: searchOrMode,
-                regexMode: searchRegexMode,
-              })}
-              ) {wacchoiOccurrence?.ordinal ?? 1}/{wacchoiOccurrence?.total ?? 1}
-            </ConfiguredLongPressText>
-          ) : null}
-          {item.secondaryId ? (
-            <ConfiguredLongPressText
-              nestedLongPress={false}
-              accessibilityRole={
-                Platform.OS !== "web" && (secondaryIdOccurrence?.total ?? 0) > 1 ? "button" : undefined
-              }
-              onLongPress={(event) => {
-                event.stopPropagation();
-                beginLongPressFlick(event);
-              }}
-              {...longPressResponderProps}
-              onPress={
-                (secondaryIdOccurrence?.total ?? 0) > 1
-                  ? (event) => {
-                      event.stopPropagation();
-                      onIdentityPress("secondaryId", secondaryIdOccurrence?.key ?? "", item.secondaryId, item.index);
-                    }
-                  : undefined
-              }
-              style={[
-                styles.responseMeta,
-                { fontSize: Math.max(8, interactionSettings.responseHeaderFontSize - 1) },
-                renderTheme.isDark && styles.secondaryTextDark,
-                renderTheme.secondaryTextStyle,
-                (secondaryIdOccurrence?.total ?? 0) > 1 && styles.repeatedIdentity,
-                renderTheme.isDark && (secondaryIdOccurrence?.total ?? 0) > 1 && styles.repeatedIdentityDark,
-                (secondaryIdOccurrence?.total ?? 0) > 1 && renderTheme.linkTextStyle,
-              ]}
-            >
-              ID:
-              {renderSearchHighlightedText({
-                text: item.secondaryId,
-                query: searchQuery,
-                backgroundColor: renderTheme.searchHighlightColor,
-                orMode: searchOrMode,
-                regexMode: searchRegexMode,
-              })}
-              {secondaryIdOccurrence ? ` ${secondaryIdOccurrence.ordinal}/${secondaryIdOccurrence.total}` : ""}
-            </ConfiguredLongPressText>
-          ) : null}
-          <Text
-            style={[
-              styles.responseMeta,
-              { fontSize: Math.max(8, interactionSettings.responseHeaderFontSize - 1) },
-              renderTheme.isDark && styles.secondaryTextDark,
-              renderTheme.secondaryTextStyle,
-            ]}
-          >
-            {item.date}
-          </Text>
-          {item.id ? (
-            <ConfiguredLongPressText
-              nestedLongPress={false}
-              accessibilityRole={Platform.OS !== "web" && (idOccurrence?.total ?? 0) > 1 ? "button" : undefined}
-              onLongPress={(event) => {
-                event.stopPropagation();
-                beginLongPressFlick(event);
-              }}
-              {...longPressResponderProps}
-              onPress={
-                (idOccurrence?.total ?? 0) > 1
-                  ? (event) => {
-                      event.stopPropagation();
-                      onIdentityPress("id", idOccurrence?.key ?? "", item.id, item.index);
-                    }
-                  : undefined
-              }
-              style={[
-                styles.responseMeta,
-                { fontSize: Math.max(8, interactionSettings.responseHeaderFontSize - 1) },
-                renderTheme.isDark && styles.secondaryTextDark,
-                renderTheme.secondaryTextStyle,
-                (idOccurrence?.total ?? 0) > 1 && styles.repeatedIdentity,
-                renderTheme.isDark && (idOccurrence?.total ?? 0) > 1 && styles.repeatedIdentityDark,
-                (idOccurrence?.total ?? 0) > 1 && renderTheme.linkTextStyle,
-              ]}
-            >
-              ID:
-              {renderSearchHighlightedText({
-                text: item.id,
-                query: searchQuery,
-                backgroundColor: renderTheme.searchHighlightColor,
-                orMode: searchOrMode,
-                regexMode: searchRegexMode,
-              })}
-              {idOccurrence ? ` ${idOccurrence.ordinal}/${idOccurrence.total}` : ""}
-            </ConfiguredLongPressText>
-          ) : null}
-        </ResponseHeaderFlow>
+          textStyle={quoted ? header.quoted : header.base}
+          fields={fields}
+        />
       </ResponseHeaderLayout>
     );
   };
@@ -770,17 +628,7 @@ export const ResponseItem = memo(function ResponseItem({
     <View
       nativeID={inheritListBackground ? "ole-response-shared-surface" : undefined}
       {...flick.responderProps}
-      style={[
-        styles.response,
-        shellStyle,
-        inheritListBackground && styles.responseWithoutBackground,
-        {
-          paddingHorizontal: interactionSettings.responseHorizontalPadding,
-          // 線の下側は次のレスの上余白、上側はこのレスの下余白。
-          paddingTop: interactionSettings.responseSeparatorBottomPadding,
-          paddingBottom: interactionSettings.responseSeparatorTopPadding,
-        },
-      ]}
+      style={(inheritListBackground ? renderTheme.shells.shared : renderTheme.shells.row)[shellKind]}
     >
       {content}
       <CellBottomSeparator isDark={renderTheme.isDark} spanResponseShell />

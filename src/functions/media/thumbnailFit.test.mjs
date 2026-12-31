@@ -242,3 +242,15 @@ test("YouTubeは縦横が収まる最小候補を選び、最大を超えても�
   const x = "https://pbs.twimg.com/media/Example?format=jpg&name=large";
   assert.equal(getYouTubePosterUrl(x, 525, 342), x);
 });
+
+test("画像寸法と枠寸法が不正なら倍率を補正せず、デコード結果にも保存しない", () => {
+  for (const invalid of [0, -1, Number.NaN, Infinity, -Infinity]) {
+    for (let index = 0; index < 4; index++) {
+      const dimensions = [100, 800, 200, 130];
+      dimensions[index] = invalid;
+      assert.equal(getAdaptiveThumbnailScale(...dimensions), 1);
+      assert.equal(getAdaptiveThumbnailZoom(...dimensions), 1);
+      if (index < 2) assert.equal(getStableThumbnailDimensions(null, "image", ...dimensions.slice(0, 2)), null);
+    }
+  }
+});

@@ -33,18 +33,21 @@ export function ConfiguredLongPressText({
 }: Props) {
   const delayMs = useThreadActionLongPressDelay();
   const cancelAncestorLongPress = useContext(CancelAncestorLongPressContext);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pressGenerationRef = useRef(0);
-  const webPressOrigin = useRef<{ x: number; y: number } | null>(null);
-  const longPressRecognizedRef = useRef(false);
+  // 未操作の文字は待機情報を持たない。押下ごとのオブジェクトを古いタイマーの識別にも使う。
+  type PendingPress = {
+    timer?: ReturnType<typeof setTimeout>;
+    origin?: { x: number; y: number };
+    recognized: boolean;
+  };
+  const press = useRef<PendingPress | null>(null);
   const { beginPreemption, cancelPreemption, commitPreemption } = useLongPressGesturePreemption();
 
   /** 長押し待機中のタイマーと、すでに実行キューへ入った旧コールバックを無効化する。 */
   const clearTimer = useCallback(() => {
-    pressGenerationRef.current += 1;
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = null;
-    webPressOrigin.current = null;
+    const current = press.current;
+    if (current?.timer !== undefined) clearTimeout(current.timer);
+    // 長押し直後のonPressを抑止するため、成立済みの印だけは次の接触まで残す。
+    if (!current?.recognized) press.current = null;
     cancelPreemption();
   }, [cancelPreemption]);
 
@@ -53,23 +56,25 @@ export function ConfiguredLongPressText({
   const handlePressIn = (event: GestureResponderEvent) => {
     cancelAncestorLongPress?.();
     clearTimer();
-    longPressRecognizedRef.current = false;
+    press.current = null;
     event.persist();
     onPressIn?.(event);
     if (!onLongPress) return;
     beginPreemption(event);
-    const pressGeneration = pressGenerationRef.current;
-    timerRef.current = setTimeout(() => {
-      if (pressGeneration !== pressGenerationRef.current) return;
-      timerRef.current = null;
+    const current: PendingPress = { recognized: false };
+    press.current = current;
+    current.timer = setTimeout(() => {
+      if (press.current !== current) return;
+      current.timer = undefined;
       commitPreemption();
-      longPressRecognizedRef.current = true;
+      current.recognized = true;
+      current.origin = undefined;
       onLongPress(event);
     }, delayMs);
   };
 
   const handlePress = (event: GestureResponderEvent) => {
-    if (longPressRecognizedRef.current) {
+    if (press.current?.recognized) {
       event.stopPropagation();
       return;
     }
@@ -96,11 +101,11 @@ export function ConfiguredLongPressText({
             if (event.button !== undefined && event.button !== 0) return;
             event.stopPropagation();
             handlePressIn(event);
-            webPressOrigin.current = { x: event.clientX, y: event.clientY };
+            if (press.current) press.current.origin = { x: event.clientX, y: event.clientY };
           },
           onPointerMove: (event: WebPointerEvent) => {
-            const origin = webPressOrigin.current;
-            if (!timerRef.current || !origin) return;
+            const origin = press.current?.origin;
+            if (!origin) return;
             // WebのTextは移動中もタイマーを維持するため、スワイプが始まったら長押し待ちを解除する。
             if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= WEB_LONG_PRESS_MOVE_TOLERANCE) {
               clearTimer();

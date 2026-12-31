@@ -60,16 +60,9 @@ export function ResponseDisplayPreview({ settings }: { settings: InteractionSett
         isDark,
         palette,
         responseSurfaceOpacity,
-        searchHighlightColor: settings.searchHighlightColor,
+        settings,
       }),
-    [
-      backgroundImageVisible,
-      customColorsEnabled,
-      isDark,
-      palette,
-      responseSurfaceOpacity,
-      settings.searchHighlightColor,
-    ],
+    [backgroundImageVisible, customColorsEnabled, isDark, palette, responseSurfaceOpacity, settings],
   );
 
   return (

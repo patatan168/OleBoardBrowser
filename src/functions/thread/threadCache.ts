@@ -172,15 +172,21 @@ export function setThreadHistoryEndStates(states: readonly { url: string; ended:
 /**
  * スレッドのDATキャッシュを読み込む。
  * @param threadUrl 読み込むスレッドURL。
+ * @param options 板内検索など一度だけ読む場合はrememberをfalseにする。
  * @returns 有効なキャッシュ。未保存・破損時はnull。
  */
-export async function loadThreadCache(threadUrl: string): Promise<ThreadDatCache | null> {
+export async function loadThreadCache(
+  threadUrl: string,
+  options?: { remember?: boolean },
+): Promise<ThreadDatCache | null> {
   const memoryCache = getThreadDatMemoryValue(threadUrl);
   if (memoryCache) return memoryCache;
   await enqueueHistoryOperation.waitForPending();
   return (
     getThreadDatMemoryValue(threadUrl) ??
-    datReads.read(threadUrl, (canRemember) => loadThreadCacheFromStorage(threadUrl, canRemember))
+    datReads.read(threadUrl, (canRemember) =>
+      loadThreadCacheFromStorage(threadUrl, () => options?.remember !== false && canRemember()),
+    )
   );
 }
 

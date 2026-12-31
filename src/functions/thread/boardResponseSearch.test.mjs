@@ -148,3 +148,109 @@ test("全欄検索のIDは接頭辞を含めて小文字化し、文脈で変わ
   assert.equal(matches({ ...response, id: "Σ" }), true);
   assert.equal(matches({ ...response, secondaryId: "Σ" }), true);
 });
+
+test("行の事前判定でレス番号、タグをまたぐ語、数値参照、混在ORと正規表現を保つ", async () => {
+  const source = `${dat("なし")}\r\n${dat("検<b>索</b>")}${dat("&amp;#x691c;索")}${dat("ABC")}`;
+  const { searchBoardResponses } = fixture(async () => source);
+  for (const [query, field, orMode, regexMode, expected] of [
+    ["検索", "body", false, false, [2, 3]],
+    ["検索 検証名", "all", false, false, [2, 3]],
+    ["検索 abc", "body", true, false, [2, 3, 4]],
+    ["検索 なし", "body", true, false, [1, 2, 3]],
+    ["検索|ABC", "body", false, true, [2, 3, 4]],
+  ]) {
+    const result = await searchBoardResponses({ threads: threads.slice(0, 1), query, field, orMode, regexMode });
+    assert.deepEqual(
+      Array.from(result.results, (item) => item.response.index),
+      expected,
+    );
+  }
+});
+
+test("DAT単位の除外でも大小文字、数値参照、ID接頭辞とORの一致を保つ", async () => {
+  const source = "名前<><>2026/01/01(木) 12:34:56.11 ID:XYZ<> Ａ K İ A<b>B</b>C &#x691c;索 😀 <>題\n";
+  const { searchBoardResponses } = fixture(async () => source);
+  for (const [query, field, orMode] of [
+    ["xyz", "id", false],
+    ["ID:xyz", "all", false],
+    ["abc", "body", false],
+    ["k", "body", false],
+    ["i", "body", false],
+    ["検索", "all", false],
+    ["存在しない 😀", "all", true],
+  ]) {
+    const result = await searchBoardResponses({ ...options, threads: threads.slice(0, 1), query, field, orMode });
+    assert.equal(result.results.length, 1, query);
+    assert.equal(result.results[0].response.date, "2026/01/01(木) 12:34:56.11");
+    assert.equal(result.results[0].response.body, "Ａ K İ ABC 検索 😀");
+  }
+});
+
+test("通常ID検索では構成文字が全行にあっても並びが異なるDATを解析前に除外する", async () => {
+  let parses = 0;
+  const { searchBoardResponses } = loadProjectModule(new URL("./boardResponseSearch.ts", import.meta.url), {
+    "@/functions/dat/fetchDat": { fetchDat: async () => dat().repeat(1000) },
+    "@/functions/thread/threadCache": { loadThreadCache: async () => null },
+    "@/functions/dat/datParseScheduler": {
+      runDatParseScheduled: async (_, signal, parse) => {
+        parses++;
+        return parse(signal);
+      },
+    },
+  });
+  const result = await searchBoardResponses({ ...options, field: "id", query: "ID:cBa" });
+  assert.equal(result.completedThreadCount, threads.length);
+  assert.equal(result.failedThreadCount, 0);
+  assert.equal(result.results.length, 0);
+  assert.equal(parses, 0);
+});
+
+test("IDの事前判定は追加ID、したらば、まちBBS、大小文字と完全一致を維持する", async () => {
+  const source = [
+    "名</b> (ﾜｯﾁｮｲ abcd-1234)<b></b> (abC1234)<b><><>日 ID:ABC<>本文<>題",
+    "名<><>日 ID:XCBA<>CBA<>題",
+    "17<>名<><>日<>本文<>題<>cBa",
+    "21<>名<><>2026/01/01 ID:K9+/<>本文<>題",
+    "名<><>日 ID:a.b<>本文<>題",
+  ].join("\n");
+  const { searchBoardResponses } = fixture(async () => source);
+  for (const [query, orMode, expected] of [
+    ["ID:CBA", false, [17]],
+    ["abc ABC1234", false, [1]],
+    ["abc1234", false, [1]],
+    ["id:abc1234 id:cba", true, [1, 17]],
+    ["k9+/", false, [21]],
+    ["a.b", false, [5]],
+  ]) {
+    const result = await searchBoardResponses({ ...options, threads: threads.slice(0, 1), field: "id", query, orMode });
+    assert.deepEqual(
+      Array.from(result.results, (item) => item.response.index),
+      expected,
+      query,
+    );
+  }
+});
+
+test("欄別の検索語を強調表示・解析済みレス・DAT検索で同じように扱う", async () => {
+  const source = "名</b> (ﾜｯﾁｮｲ abcd-1234)<b></b> (abC1234)<b><><>日 ID:ABC<>Foo Bar<>題";
+  const api = fixture(async () => source);
+  for (const [field, query, highlight, regexMode = false] of [
+    ["id", "ID:ABC id:abc1234", "abc abc1234"],
+    ["wacchoi", "(ﾜｯﾁｮｲ：abcd-1234)", "abcd-1234"],
+    ["body", '"Foo Bar"', "foo bar"],
+    ["name", "名", "名"],
+    ["all", "ID:abc Bar", "id:abc bar"],
+    ["id", "^ABC$", "^ABC$", true],
+  ]) {
+    assert.equal(api.getBoardResponseSearchHighlightQuery(query, field, regexMode), highlight);
+    const result = await api.searchBoardResponses({
+      ...options,
+      threads: threads.slice(0, 1),
+      field,
+      query,
+      regexMode,
+    });
+    assert.equal(result.results.length, 1, query);
+    assert.equal(api.matchesBoardResponse(result.results[0].response, query, field, false, regexMode), true);
+  }
+});

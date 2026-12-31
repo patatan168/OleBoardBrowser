@@ -5,10 +5,21 @@ import { getResponseHeaderBlockGap } from "@/functions/thread/responseHeaderFlow
 import { ConfiguredLongPressText } from "./ConfiguredLongPressText";
 import { useViewHeightMeasurement } from "./useViewHeightMeasurement";
 
+type HeaderTextProps = Parameters<typeof ConfiguredLongPressText>[0];
+
+/** 一覧からは中間のText要素を作らず、表示する文字と操作を直接受け取る。 */
+export type ResponseHeaderField = Pick<
+  HeaderTextProps,
+  "style" | "accessibilityRole" | "accessibilityLabel" | "onPress" | "nestedLongPress" | "children"
+> & { slot: string; handlesOwnLongPress?: boolean };
+
 type Props = Omit<Parameters<typeof ConfiguredLongPressText>[0], "style" | "onLayout"> & {
   /** Androidの親が長押しを受ける行では、短押しのない文字を通常のTextにする。 */
   parentHandlesLongPress?: boolean;
+  fields?: readonly ResponseHeaderField[];
   keepNumberWithNext?: boolean;
+  /** 一覧では確定済みの文字サイズを使い、各レスのスタイル展開を省く。 */
+  headerFontSize?: number;
   onHeightChange?: (height: number) => void;
   textStyle?: TextProps["style"];
   style?: StyleProp<ViewStyle>;
@@ -57,51 +68,63 @@ function collectBlocks(children: ReactNode): { key: string; node: ReactNode }[] 
  */
 export function ResponseHeaderFlow({
   children,
+  fields,
   keepNumberWithNext,
+  headerFontSize,
   parentHandlesLongPress,
   onHeightChange,
   style,
   textStyle,
   ...textProps
 }: Props) {
-  const fontSize = StyleSheet.flatten(textStyle)?.fontSize ?? 12;
+  const fontSize = headerFontSize ?? StyleSheet.flatten(textStyle)?.fontSize ?? 12;
   const measurement = useViewHeightMeasurement(onHeightChange);
   const gap = getResponseHeaderBlockGap(fontSize);
-  const blocks = collectBlocks(children).map((block, index) => {
-    const blockStyle = keepNumberWithNext && index === 1 ? styles.followingNumber : styles.block;
-    if (
-      isValidElement<TextProps>(block.node) &&
-      (block.node.type === Text || block.node.type === ConfiguredLongPressText)
-    ) {
-      const content = compactHeaderText(block.node.props.children);
-      const onPress = block.node.props.onPress ?? textProps.onPress;
-      const style = [textStyle, block.node.props.style, blockStyle];
-      if (parentHandlesLongPress && !onPress) {
-        return (
-          <Text key={block.key} accessibilityLabel={block.node.props.accessibilityLabel} style={style}>
-            {content}
-          </Text>
-        );
-      }
-      return (
+  const blocks: ReactNode[] = [];
+  const addText = (key: string, props: HeaderTextProps, handlesOwnLongPress = false) => {
+    const blockStyle = keepNumberWithNext && blocks.length === 1 ? styles.followingNumber : styles.block;
+    const content = compactHeaderText(props.children);
+    const onPress = props.onPress ?? textProps.onPress;
+    const style = [textStyle, props.style, blockStyle];
+    if (parentHandlesLongPress && !onPress && !handlesOwnLongPress) {
+      blocks.push(
+        <Text key={key} accessibilityLabel={props.accessibilityLabel} style={style}>
+          {content}
+        </Text>,
+      );
+    } else {
+      const childProps = fields
+        ? {
+            accessibilityRole: props.accessibilityRole,
+            accessibilityLabel: props.accessibilityLabel,
+            nestedLongPress: props.nestedLongPress,
+          }
+        : props;
+      blocks.push(
         <ConfiguredLongPressText
           {...textProps}
-          {...block.node.props}
-          key={block.key}
+          {...childProps}
+          key={key}
           onPress={onPress}
-          onLongPress={block.node.props.onLongPress ?? textProps.onLongPress}
+          onLongPress={props.onLongPress ?? textProps.onLongPress}
           style={style}
         >
           {content}
-        </ConfiguredLongPressText>
+        </ConfiguredLongPressText>,
       );
     }
-    return (
-      <ConfiguredLongPressText {...textProps} key={block.key} style={[textStyle, blockStyle]}>
-        {block.node}
-      </ConfiguredLongPressText>
-    );
-  });
+  };
+  if (fields) {
+    for (const field of fields) addText(field.slot, field, field.handlesOwnLongPress);
+  } else {
+    for (const { node, key } of collectBlocks(children)) {
+      if (isValidElement<HeaderTextProps>(node) && (node.type === Text || node.type === ConfiguredLongPressText)) {
+        addText(key, node.props);
+      } else {
+        addText(key, { children: node }, true);
+      }
+    }
+  }
   return (
     <View style={[styles.flow, { columnGap: gap }, style]} {...measurement}>
       {keepNumberWithNext && blocks.length >= 2 ? (

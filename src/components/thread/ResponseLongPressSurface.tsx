@@ -1,3 +1,4 @@
+/** レスの余白で長押しとフリックを受け付ける。 */
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import {
@@ -54,7 +55,10 @@ function isNestedInteractiveTarget(event: WebPointerEvent) {
  * ラベルが省略された余白は画面読み上げの対象から外す。
  * Webでは無効なbuttonの入れ子を避けるため、非インタラクティブなView上で長押しを検出する。
  */
-export function ResponseLongPressSurface({
+export const ResponseLongPressSurface = Platform.OS === "web" ? WebLongPressSurface : NativeLongPressSurface;
+
+/** ネイティブではPressableの長押しを利用し、Web用タイマーと解除処理を持たない。 */
+function NativeLongPressSurface({
   children,
   accessibilityLabel,
   onLongPress,
@@ -68,10 +72,50 @@ export function ResponseLongPressSurface({
   pressedStyle,
 }: Props) {
   const longPressDelay = useThreadActionLongPressDelay();
-  const webLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLongPressAtRef = useRef(0);
   const { beginPreemption, cancelPreemption, commitPreemption } = useLongPressGesturePreemption();
 
+  return (
+    <Pressable
+      accessible={accessibilityLabel !== undefined}
+      accessibilityRole={accessibilityLabel === undefined ? undefined : "button"}
+      accessibilityLabel={accessibilityLabel}
+      focusable={accessibilityLabel !== undefined}
+      delayLongPress={longPressDelay}
+      onPressIn={beginPreemption}
+      onPressOut={cancelPreemption}
+      onLayout={onLayout}
+      onLongPress={(event) => {
+        event.stopPropagation();
+        commitPreemption();
+        lastLongPressAtRef.current = Date.now();
+        onLongPress(event);
+      }}
+      onMoveShouldSetResponderCapture={() => onLongPressResponderTerminationRequest?.() === false}
+      onResponderMove={onLongPressMove}
+      onResponderRelease={onLongPressEnd}
+      onResponderTerminate={onLongPressCancel}
+      onResponderTerminationRequest={onLongPressResponderTerminationRequest}
+      onTouchCancel={onLongPressCancel}
+      onTouchEnd={onLongPressEnd}
+      onTouchMove={onLongPressMove}
+      onPress={(event) => {
+        if (accessibilityLabel === undefined) event.stopPropagation();
+        if (Date.now() - lastLongPressAtRef.current < LONG_PRESS_CLICK_GUARD) return;
+        onPress?.();
+      }}
+      style={pressedStyle ? ({ pressed }) => [style, pressed && pressedStyle] : style}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+/** Webでは要素内のリンクと競合しないようポインターで長押しを追跡する。 */
+function WebLongPressSurface({ children, accessibilityLabel, onLongPress, onLayout, onPress, style }: Props) {
+  const longPressDelay = useThreadActionLongPressDelay();
+  const lastLongPressAtRef = useRef(0);
+  const webLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Webの長押し待機タイマーを停止する。 */
   const clearWebLongPressTimer = () => {
     if (webLongPressTimerRef.current) clearTimeout(webLongPressTimerRef.current);
@@ -84,43 +128,6 @@ export function ResponseLongPressSurface({
     },
     [],
   );
-
-  if (Platform.OS !== "web") {
-    return (
-      <Pressable
-        accessible={accessibilityLabel !== undefined}
-        accessibilityRole={accessibilityLabel === undefined ? undefined : "button"}
-        accessibilityLabel={accessibilityLabel}
-        focusable={accessibilityLabel !== undefined}
-        delayLongPress={longPressDelay}
-        onPressIn={beginPreemption}
-        onPressOut={cancelPreemption}
-        onLayout={onLayout}
-        onLongPress={(event) => {
-          event.stopPropagation();
-          commitPreemption();
-          lastLongPressAtRef.current = Date.now();
-          onLongPress(event);
-        }}
-        onMoveShouldSetResponderCapture={() => onLongPressResponderTerminationRequest?.() === false}
-        onResponderMove={onLongPressMove}
-        onResponderRelease={onLongPressEnd}
-        onResponderTerminate={onLongPressCancel}
-        onResponderTerminationRequest={onLongPressResponderTerminationRequest}
-        onTouchCancel={onLongPressCancel}
-        onTouchEnd={onLongPressEnd}
-        onTouchMove={onLongPressMove}
-        onPress={(event) => {
-          if (accessibilityLabel === undefined) event.stopPropagation();
-          if (Date.now() - lastLongPressAtRef.current < LONG_PRESS_CLICK_GUARD) return;
-          onPress?.();
-        }}
-        style={({ pressed }) => [style, pressed && pressedStyle]}
-      >
-        {children}
-      </Pressable>
-    );
-  }
 
   const webEventProps = {
     onPointerDown: (event: WebPointerEvent) => {

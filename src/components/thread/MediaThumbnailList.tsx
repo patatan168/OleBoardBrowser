@@ -117,10 +117,13 @@ function MediaGestureScrollView({
 }: MediaGestureScrollViewProps) {
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ignoreHistorySwipe = useContext(IgnoreHistorySwipeContext);
+  // 本文幅に収まる1枚だけなら、履歴・曲げ操作を監視する場合に限ってDetectorが必要。
+  const needsGesture = !fitsSingleCard || !!ignoreHistorySwipe || !!gestureTouchHandlers?.enabled;
   const nativeScrollGesture = useMemo(() => {
+    if (!needsGesture) return null;
     const scrollGesture = Gesture.Native();
     return ignoreHistorySwipe ? scrollGesture.onTouchesDown(ignoreHistorySwipe) : scrollGesture;
-  }, [ignoreHistorySwipe]);
+  }, [ignoreHistorySwipe, needsGesture]);
   const horizontalOwnershipGesture = useMemo(() => {
     if (Platform.OS !== "android" || !horizontalSwipeEnabled) return null;
     return Gesture.Pan()
@@ -133,6 +136,7 @@ function MediaGestureScrollView({
       .onStart(() => disallowAndroidAncestorTouchInterception(scrollViewRef.current));
   }, [horizontalSwipeEnabled]);
   const composedGesture = useMemo(() => {
+    if (!nativeScrollGesture) return null;
     const gestures: GestureType[] = [nativeScrollGesture];
     if (horizontalOwnershipGesture) gestures.push(horizontalOwnershipGesture);
     if (gestureTouchHandlers?.enabled) {
@@ -160,6 +164,7 @@ function MediaGestureScrollView({
     return gestures.length === 1 ? nativeScrollGesture : Gesture.Simultaneous(...gestures);
   }, [gestureTouchHandlers, horizontalOwnershipGesture, nativeScrollGesture]);
 
+  if (!composedGesture) return <View style={scrollViewProps.style}>{scrollViewProps.children}</View>;
   return (
     <GestureDetector gesture={composedGesture}>
       {fitsSingleCard ? (
@@ -176,12 +181,19 @@ const THUMBNAIL_GAP = 10;
 // RGBA換算で単独画像は1MiB、横並びの表示領域は2MiBまで。
 const MAX_CARD_TEXTURE_PIXELS = 256 * 1024;
 const MAX_ROW_TEXTURE_PIXELS = 2 * MAX_CARD_TEXTURE_PIXELS;
+const EMPTY_REVEALED_URLS: ReadonlySet<string> = new Set();
 const EMPTY_CACHE_CHECK_URLS: readonly string[] = [];
 
 /** 設定からサムネイル帯の確定寸法を返し、測定セルと通常セルの高さを一致させる。 */
-function getThumbnailDimensions(thumbnailSize: MediaDisplaySettings["thumbnailSize"]) {
-  const width = getThumbnailWidth(thumbnailSize);
-  return { width, height: Math.round(width * 0.65) };
+function createThumbnailLayout(width: number) {
+  const height = Math.round(width * 0.65);
+  return {
+    width,
+    height,
+    card: { ...styles.card, width, height },
+    container: { ...styles.mediaScrollerContainer, height },
+    scroller: { ...styles.scroller, height },
+  };
 }
 
 /**
@@ -215,13 +227,21 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
 }: Props & { cacheDrawing?: boolean }) {
   const { isDark } = useAppTheme();
   const { width: windowWidth, scale } = useWindowDimensions();
-  const imageMediaLinks = useMemo(() => mediaLinks.filter((media) => media.type === "image"), [mediaLinks]);
-  const [locallyRevealedUrls, setLocallyRevealedUrls] = useState<Set<string>>(() => new Set());
+  const imageMediaLinks = useMemo(
+    () =>
+      mediaLinks.every((media) => media.type === "image")
+        ? mediaLinks
+        : mediaLinks.filter((media) => media.type === "image"),
+    [mediaLinks],
+  );
+  const [locallyRevealedUrls, setLocallyRevealedUrls] = useState(EMPTY_REVEALED_URLS);
   const previewRequests = useContext(ThreadPreviewRequestsContext);
-  const viewer = useMediaViewerSelection(mediaLinks, getThumbnailWidth(settings.thumbnailSize));
+  const layout = getThumbnailLayout(settings.thumbnailSize);
+  const { width, height } = layout;
+  const viewer = useMediaViewerSelection(mediaLinks, width);
   const viewerVisible = viewer.selection !== null;
   const anyViewerVisible = useMediaViewerActive();
-  const readyPreviewUrlsRef = useRef(new Set<string>());
+  const readyPreviewUrlsRef = useRef<Set<string> | null>(null);
   const observesReadyPreviews =
     deferPreviews || viewerVisible || anyViewerVisible || (preserveReadyPreviewsWhenSuspended && suspendPreviews);
   const [readyRevision, setReadyRevision] = useState(0);
@@ -229,9 +249,8 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     void readyRevision;
     return observesReadyPreviews ? new Set(readyPreviewUrlsRef.current) : null;
   }, [observesReadyPreviews, readyRevision]);
-  const localStateIdentityRef = useRef({ mediaLinks, width: getThumbnailWidth(settings.thumbnailSize) });
+  const localStateIdentityRef = useRef({ mediaLinks, width });
   const lastLongPressRef = useRef<{ url: string; at: number } | null>(null);
-  const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
   // 画像はビューアー・保存と同じURLを使い、YouTubeの動画ポスターだけ配信サイズを選ぶ。
   const previewUrls = useMemo(() => {
     if (Platform.OS !== "android") return undefined;
@@ -265,11 +284,16 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     invalidateLoadedImageDimensions,
     previewRequests,
   );
-  const previewViewportWidthRef = useRef(windowWidth);
+  // ツリーの字下げや余白で隠れる画像の取得を始めないよう、初回も本文の幅で見積もる。
+  const previewViewportWidthRef = useRef(
+    availableWidth !== undefined && Number.isFinite(availableWidth) && availableWidth > 0
+      ? Math.round(availableWidth)
+      : windowWidth,
+  );
   const [, setPreviewViewportRevision] = useState(0);
-  const [firstVisiblePreviewIndex, setFirstVisiblePreviewIndex] = useState(0);
+  const stride = width + THUMBNAIL_GAP;
   const previewScrollOffsetRef = useRef(0);
-  const [horizontalScrollStarted, setHorizontalScrollStarted] = useState(Platform.OS !== "android");
+  const horizontalScrollStarted = useRef(Platform.OS !== "android");
   const previewViewportWidth = previewViewportWidthRef.current;
   // 1枚なら余白の開始位置が確定しているため、実測幅による再描画を省く。
   const singleAndroidCard = Platform.OS === "android" && mediaLinks.length === 1;
@@ -284,18 +308,19 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     Math.ceil(windowWidth * scale) * Math.ceil(height * scale) <= MAX_ROW_TEXTURE_PIXELS;
   const mediaBlankTargetWidth = getMediaBlankTargetWidth(previewViewportWidth, mediaLinks.length, width, THUMBNAIL_GAP);
   const mediaPreviewWindow = getMediaPreviewWindow(
-    firstVisiblePreviewIndex,
+    Math.floor(previewScrollOffsetRef.current / stride),
     previewViewportWidth,
     mediaLinks.length,
     width,
     THUMBNAIL_GAP,
-    horizontalScrollStarted,
+    horizontalScrollStarted.current,
   );
   // 横送りで次にフォーカスできるカードを両端に残し、離れた画像は幅だけ確保する。
   const cardStart = Platform.OS === "android" ? Math.max(0, mediaPreviewWindow.start - 1) : 0;
   const cardEnd =
     Platform.OS === "android" ? Math.min(mediaLinks.length - 1, mediaPreviewWindow.end + 1) : mediaLinks.length - 1;
-  const stride = width + THUMBNAIL_GAP;
+  const cards =
+    cardStart === 0 && cardEnd === mediaLinks.length - 1 ? mediaLinks : mediaLinks.slice(cardStart, cardEnd + 1);
   const shouldHide = settings.mosaicEnabled && warningCount >= settings.negativeThreshold;
   const shouldSuppressGesturePress = gestureTouchHandlers?.shouldSuppressPress;
   const hasActiveMediaAction = viewerVisible || batchSelectionVisible || batchBusy;
@@ -319,8 +344,8 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
 
   /** 画面外へ解放したプレビューを、再表示時の保持対象から外す。 */
   const clearReadyPreviews = useCallback(() => {
-    if (readyPreviewUrlsRef.current.size === 0) return;
-    readyPreviewUrlsRef.current.clear();
+    if (!readyPreviewUrlsRef.current) return;
+    readyPreviewUrlsRef.current = null;
     setReadyRevision((revision) => revision + 1);
   }, []);
   useEffect(() => {
@@ -331,13 +356,14 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
     const previousIdentity = localStateIdentityRef.current;
     localStateIdentityRef.current = { mediaLinks, width };
     if (previousIdentity.mediaLinks === mediaLinks && previousIdentity.width === width) return;
-    setLocallyRevealedUrls(new Set());
+    setLocallyRevealedUrls(EMPTY_REVEALED_URLS);
     clearReadyPreviews();
   }, [clearReadyPreviews, mediaLinks, width]);
 
   /** ビューアー表示中も保持できるよう、描画まで完了したサムネイルだけを記録する。 */
   const markPreviewReady = useCallback(
     (url: string) => {
+      readyPreviewUrlsRef.current ??= new Set();
       if (readyPreviewUrlsRef.current.has(url)) return;
       readyPreviewUrlsRef.current.add(url);
       if (observesReadyPreviews) setReadyRevision((revision) => revision + 1);
@@ -362,31 +388,37 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
           mediaLinks.length,
           width,
           THUMBNAIL_GAP,
-          horizontalScrollStarted,
+          horizontalScrollStarted.current,
         )
       ) {
         setPreviewViewportRevision((revision) => revision + 1);
       }
     },
-    [horizontalScrollStarted, mediaLinks.length, width],
+    [mediaLinks.length, width],
   );
 
-  /** カードの境界を越えたときだけ、横方向の画像Viewの範囲を更新する。 */
+  /** 横位置は保持し、先読みも含めた画像範囲が変わるときだけ列を更新する。 */
   const handlePreviewScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const previousOffset = previewScrollOffsetRef.current;
+    (event: NativeSyntheticEvent<NativeScrollEvent>, dragging = false) => {
       const nextOffset = Math.max(0, event.nativeEvent.contentOffset.x);
-      previewScrollOffsetRef.current = nextOffset;
-      if (nextOffset > 0 && !horizontalScrollStarted) setHorizontalScrollStarted(true);
-      const stride = width + THUMBNAIL_GAP;
+      const previousIndex = Math.floor(previewScrollOffsetRef.current / stride);
       const nextIndex = Math.floor(nextOffset / stride);
-      if (nextIndex !== Math.floor(previousOffset / stride)) setFirstVisiblePreviewIndex(nextIndex);
+      const started = horizontalScrollStarted.current;
+      previewScrollOffsetRef.current = nextOffset;
+      if (started ? previousIndex === nextIndex : !dragging && nextOffset === 0) return;
+      horizontalScrollStarted.current = true;
+      const viewport = previewViewportWidthRef.current;
+      const count = mediaLinks.length;
+      // 先読み済みの短い列は、横送りしても全カードが範囲内に残る。
+      if (count <= Math.ceil(viewport / stride) + 1) return;
+      const before = getMediaPreviewWindow(previousIndex, viewport, count, width, THUMBNAIL_GAP, started);
+      const after = getMediaPreviewWindow(nextIndex, viewport, count, width, THUMBNAIL_GAP);
+      if (before.start !== after.start || before.end !== after.end) {
+        setPreviewViewportRevision((revision) => revision + 1);
+      }
     },
-    [horizontalScrollStarted, width],
+    [mediaLinks.length, stride, width],
   );
-  useLayoutEffect(() => {
-    setFirstVisiblePreviewIndex(Math.floor(previewScrollOffsetRef.current / (width + THUMBNAIL_GAP)));
-  }, [width]);
 
   /** サムネイルとビューアーで、注意画像の公開状態と自動取得の保留を共有する。 */
   const getPreviewVisibility = (media: MediaLink, index: number) => {
@@ -445,7 +477,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
 
   return (
     <>
-      <View style={[styles.mediaScrollerContainer, { height }]}>
+      <View style={layout.container}>
         <MediaGestureScrollView
           gestureTouchHandlers={gestureTouchHandlers}
           horizontalSwipeEnabled={mediaLinks.length > 1}
@@ -455,15 +487,19 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
           nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
           onLayout={singleAndroidCard ? undefined : handlePreviewViewportLayout}
-          onScrollBeginDrag={horizontalScrollStarted ? undefined : () => setHorizontalScrollStarted(true)}
+          onScrollBeginDrag={
+            horizontalScrollStarted.current || singleAndroidCard
+              ? undefined
+              : (event) => handlePreviewScroll(event, true)
+          }
           onScroll={mediaLinks.length > 1 ? handlePreviewScroll : undefined}
           scrollEventThrottle={16}
           renderToHardwareTextureAndroid={cachePreviewRow}
-          style={[styles.scroller, { height }]}
+          style={layout.scroller}
           contentContainerStyle={styles.content}
         >
           {cardStart > 0 ? <View style={{ width: cardStart * stride - THUMBNAIL_GAP }} /> : null}
-          {mediaLinks.slice(cardStart, cardEnd + 1).map((media, offset) => {
+          {cards.map((media, offset) => {
             const mediaIndex = cardStart + offset;
             const { hidden, previewDeferred, sizedUrl, onlyCached } = getPreviewVisibility(media, mediaIndex);
             // 失敗表示は通信なしで復元し、明示操作までビューアーの先読みからも除外する。
@@ -552,7 +588,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                   !suspendPreviews &&
                   width * height * scale * scale <= MAX_CARD_TEXTURE_PIXELS
                 }
-                style={[styles.card, { width, height }]}
+                style={layout.card}
               >
                 {failedWhileDeferred ? (
                   <FailedMediaPreview media={media} width={width} height={height} dark={isDark} />
@@ -713,7 +749,7 @@ function ScrollingThumbnails({ mediaLinks, settings }: Props) {
   const { isDark } = useAppTheme();
   const { width: viewport } = useWindowDimensions();
   const viewerActive = useMediaViewerActive();
-  const { width, height } = getThumbnailDimensions(settings.thumbnailSize);
+  const { width, height, card } = getThumbnailLayout(settings.thumbnailSize);
   const count = Math.ceil(viewport / (width + THUMBNAIL_GAP));
   const imageSizePolicy = getMediaImageSizePolicy(settings);
   return (
@@ -721,7 +757,7 @@ function ScrollingThumbnails({ mediaLinks, settings }: Props) {
       {!viewerActive &&
         mediaLinks.slice(0, count).map((media, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: 同一URLの重複を本文中の位置で区別する。
-          <View key={`${media.url}:${index}`} style={[styles.card, { width, height }]}>
+          <View key={`${media.url}:${index}`} style={card}>
             <MediaPreview
               media={media}
               width={width}
@@ -879,3 +915,16 @@ const styles = StyleSheet.create({
   mosaicText: { color: "#fff", fontSize: 13, fontWeight: "700" },
   mosaicHint: { marginTop: 3, color: "#e2e8f0", fontSize: 11 },
 });
+
+const thumbnailLayouts = new Map<number, ReturnType<typeof createThumbnailLayout>>();
+
+/** 小・中・大の3種類の枠とスクロール領域を全レスで共有する。 */
+function getThumbnailLayout(size: MediaDisplaySettings["thumbnailSize"]) {
+  const width = getThumbnailWidth(size);
+  let layout = thumbnailLayouts.get(width);
+  if (!layout) {
+    layout = createThumbnailLayout(width);
+    thumbnailLayouts.set(width, layout);
+  }
+  return layout;
+}

@@ -79,6 +79,8 @@ export type ParseDatOptions = DatParseControl & {
 type DatSearchOptions = DatParseControl & {
   /** 一致レスの収集上限。到達後の行は解析しない。 */
   maxResults: number;
+  /** 整形後にも一致し得ない行だけを、レス番号に数えた上で除外する。 */
+  mayMatchLine?: (line: string) => boolean;
   /** 本文検索では名前と識別子を読む前に呼ぶ。 */
   selectBody?: (body: string) => boolean;
   /** 名前・識別子だけの条件を、本文の整形前に評価する。 */
@@ -289,8 +291,14 @@ async function collectDatResponses(
 
   throwIfDatParseAborted(signal);
   if (search && search.maxResults <= 0) return posts;
+  let nextYield = yieldEveryResponses;
   let lineStart = 0;
   while (lineStart < datText.length) {
+    if (signal && processedResponses === nextYield) {
+      nextYield += yieldEveryResponses;
+      await (options.yieldControl ?? yieldDatParseControl)();
+      throwIfDatParseAborted(signal);
+    }
     const newlineIndex = datText.indexOf("\n", lineStart);
     const lineEnd = newlineIndex < 0 ? datText.length : newlineIndex;
     const line = datText.slice(lineStart, lineEnd);
@@ -298,6 +306,8 @@ async function collectDatResponses(
     if (line.length === 0 || line === "\r") continue;
     const firstSeparator = line.indexOf("<>");
     if (firstSeparator < 0 && line.trim().length === 0) continue;
+    processedResponses += 1;
+    if (search?.mayMatchLine && !search.mayMatchLine(line)) continue;
     const firstCode = line.charCodeAt(0);
     const hasNumberedFirstField =
       firstCode >= 0x30 &&
@@ -310,7 +320,6 @@ async function collectDatResponses(
 
     const rawBody = numberedResponse?.body ?? standardFields?.body ?? "";
     const searchedBody = selectBody ? formatDatBody(rawBody) : undefined;
-    processedResponses += 1;
     const responseIndex = numberedResponse?.index ?? startingIndex + processedResponses;
     if (searchedBody === undefined || selectBody?.(searchedBody)) {
       // 同じ名無しや投稿者が続く場合は識別子の分離と文字参照の復元を共有する。
@@ -384,10 +393,6 @@ async function collectDatResponses(
         }
         posts.push(includeExpensiveMetadata ? initializeDatPostMetadata(post) : post);
       }
-    }
-    if (signal && processedResponses % yieldEveryResponses === 0 && lineStart < datText.length) {
-      await (options.yieldControl ?? yieldDatParseControl)();
-      throwIfDatParseAborted(signal);
     }
   }
   throwIfDatParseAborted(signal);

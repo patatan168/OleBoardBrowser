@@ -364,7 +364,7 @@ export function BoardResponseSearchModal({
             <View pointerEvents="none" style={[styles.previousResultsBadge, isDark && styles.previousResultsBadgeDark]}>
               <Text style={[styles.previousResultsText, isDark && styles.textDark]}>
                 {searching
-                  ? "前回の検索結果（検索完了まで操作できません）"
+                  ? "前回の検索結果（最初の一致を待っています）"
                   : "前回の検索結果（現在の条件で検索してください）"}
               </Text>
             </View>

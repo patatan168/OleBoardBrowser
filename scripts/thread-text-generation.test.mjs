@@ -127,3 +127,28 @@ test("検索なしは文字列を直接返し、検索ありは全条件を既�
   assert.equal(result.type, "highlight");
   assert.deepEqual({ ...result.props }, searching);
 });
+
+test("次の接触中に前回のタイマーが届いても、現在の長押しと次の短押しを取り違えない", async () => {
+  const { Text, timers } = await loadLongPressText();
+  const calls = [];
+  const text = Text({
+    nestedLongPress: false,
+    onLongPress: (event) => calls.push(event.id),
+    onPress: () => calls.push("tap"),
+  });
+  const event = { persist() {}, stopPropagation() {} };
+  text.props.onPressIn({ ...event, id: 1 });
+  const stale = [...timers.values()][0];
+  text.props.onPressOut(event);
+  text.props.onPressIn({ ...event, id: 2 });
+  stale();
+  assert.deepEqual(calls, []);
+  [...timers.values()][0]();
+  text.props.onPressOut(event);
+  text.props.onPress(event);
+  assert.deepEqual(calls, [2]);
+  text.props.onPressIn({ ...event, id: 3 });
+  text.props.onPressOut(event);
+  text.props.onPress(event);
+  assert.deepEqual(calls, [2, "tap"]);
+});

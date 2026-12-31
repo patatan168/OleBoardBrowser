@@ -103,22 +103,19 @@ export function useProgressiveBodyRender(
   );
   const mediaReady =
     !progressive || (progress.identity === identity && progress.chunkCount === chunkCount && progress.mediaReady);
-  progressRef.current = { chunkCount, identity, mediaReady, renderedCount };
+  const progressMatches =
+    progress.identity === identity &&
+    progress.chunkCount === chunkCount &&
+    progress.renderedCount === renderedCount &&
+    progress.mediaReady === mediaReady;
+  progressRef.current = progressMatches ? progress : { chunkCount, identity, mediaReady, renderedCount };
+  const needsCompletion = !progressive && !progressMatches;
 
   useEffect(() => {
     traceThreadLayout("body-progress-start", { chunkCount, identity, responseNumber });
     if (!progressive) {
-      setProgress((current) => {
-        if (
-          current.identity === identity &&
-          current.chunkCount === chunkCount &&
-          current.mediaReady &&
-          current.renderedCount === chunkCount
-        ) {
-          return current;
-        }
-        return { chunkCount, identity, mediaReady: true, renderedCount: chunkCount };
-      });
+      // 通常の1ブロック本文は初期状態で完了している。長文の切替時だけ状態を同期する。
+      if (needsCompletion) setProgress({ chunkCount, identity, mediaReady: true, renderedCount: chunkCount });
       return;
     }
     if (!active) return;
@@ -167,67 +164,57 @@ export function useProgressiveBodyRender(
       cancelPending?.();
       traceThreadLayout("body-progress-cleanup", { chunkCount, identity, renderedCount: nextCount, responseNumber });
     };
-  }, [active, chunkCount, identity, initialCount, progressive, responseNumber, renderKey, scheduler, hasMedia]);
+  }, [
+    active,
+    chunkCount,
+    identity,
+    initialCount,
+    progressive,
+    needsCompletion,
+    responseNumber,
+    renderKey,
+    scheduler,
+    hasMedia,
+  ]);
 
   return { mediaReady, renderedCount: Math.min(chunkCount, renderedCount) };
 }
 
 /** 親のレイアウト補正を維持し、本文完了後にだけメディアをマウントする。 */
-export const ResponseBodyContent = memo(function ResponseBodyContent({
-  item,
-  referenceCount,
-  isOwnPost,
-  quoted,
-  renderTheme,
-  displayBody,
-  longResponseCollapsed,
-  onExpandLongResponse,
-  bodyTokenChunks,
-  bodyRenderActive,
-  bodyRenderKey,
-  initialBodyRenderCount = 1,
-  responseBodyWidth,
-  estimatedBodyHeight,
-  asciiArtEnabled,
-  interactionSettings,
-  mediaSettings,
-  mediaLinks,
-  onPress,
-  onUrlPress,
-  onUrlLongPress,
-  onIdentityPress,
-  searchQuery,
-  searchOrMode,
-  searchRegexMode,
-  beginLongPressFlick,
-  allowLongPressResponderTermination,
-  openTapTargets,
-  onLayout,
-  onContentReady,
-  media,
-}: Props) {
+export const ResponseBodyContent = memo(function ResponseBodyContent(props: Props) {
+  const {
+    item,
+    referenceCount,
+    isOwnPost,
+    quoted,
+    renderTheme,
+    displayBody,
+    longResponseCollapsed,
+    onExpandLongResponse,
+    bodyTokenChunks,
+    responseBodyWidth,
+    asciiArtEnabled,
+    interactionSettings,
+    onPress,
+    onUrlPress,
+    onUrlLongPress,
+    onIdentityPress,
+    searchQuery,
+    searchOrMode,
+    searchRegexMode,
+    beginLongPressFlick,
+    allowLongPressResponderTermination,
+    openTapTargets,
+    onLayout,
+    onContentReady,
+    media,
+  } = props;
   const markers = use(BoardWordMarkerContext);
   const androidPixelRatio = Platform.OS === "android" ? PixelRatio.get() : 0;
-  const { mediaReady: bodyMediaReady, renderedCount: renderedBodyChunkCount } = useProgressiveBodyRender(
-    item.hash,
-    bodyTokenChunks.length,
-    item.index,
-    bodyRenderActive,
-    bodyRenderKey,
-    initialBodyRenderCount,
-    mediaLinks.length > 0,
-  );
-  const bodyChunksPending = renderedBodyChunkCount < bodyTokenChunks.length;
+  const single = bodyTokenChunks.length === 1;
   useEffect(() => {
-    if (bodyMediaReady) onContentReady();
-  }, [bodyMediaReady, onContentReady]);
-  const deferredMediaMountHeight =
-    !bodyMediaReady && mediaLinks.length > 0
-      ? getDeferredMediaMountHeight(
-          getThumbnailWidth(mediaSettings.thumbnailSize),
-          mediaLinks.some((media) => media.type === "image"),
-        )
-      : 0;
+    if (single) onContentReady();
+  }, [single, onContentReady]);
   const bodyTopMargin = getThreadBodyTopMargin(interactionSettings);
   const preparedAsciiArtLayout = useMemo(
     () =>
@@ -253,8 +240,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     interactionSettings.simpleResponseDisplay && referenceCount > 0
       ? renderTheme.responseHighlightBackgroundColors
       : undefined;
-  const getBodyChunks = useMemo(() => {
-    const chunks: ReactElement[] = [];
+  const bodyContent = useMemo(() => {
     const layoutWidth = androidPixelRatio > 0 ? getResponseBodyLayoutWidth(responseBodyWidth, androidPixelRatio) : 0;
     const widthStyle = layoutWidth > 0 ? { width: layoutWidth } : undefined;
     const bodyStyle = createResponseBodyStyle(
@@ -279,12 +265,16 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
       const plainText = getPlainResponseBodyText(chunkTokens, searchQuery);
       const body =
         plainText !== null ? (
-          renderSearchHighlightedText({
-            text: plainText,
-            query: searchQuery,
-            backgroundColor: renderTheme.searchHighlightColor,
-            markers,
-          })
+          markers ? (
+            renderSearchHighlightedText({
+              text: plainText,
+              query: searchQuery,
+              backgroundColor: renderTheme.searchHighlightColor,
+              markers,
+            })
+          ) : (
+            plainText
+          )
         ) : (
           <ResponseBody
             tokens={chunkTokens}
@@ -301,6 +291,7 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
           />
         );
       const textProps: ComponentProps<typeof ConfiguredLongPressText> = {
+        nestedLongPress: plainText === null || interactionSettings.simpleResponseDisplay,
         onLayout: bodyTokenChunks.length === 1 ? onLayout : undefined,
         onLongPress: (event) => {
           event.stopPropagation();
@@ -315,7 +306,10 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
             },
         // URLを含む通常文はAndroidで行単位に折り返し、段落全体の改行候補探索を省く。
         textBreakStrategy:
-          Platform.OS === "android" && !asciiArtEnabled && chunkTokens.some((token) => token.type === "url")
+          Platform.OS === "android" &&
+          plainText === null &&
+          !asciiArtEnabled &&
+          chunkTokens.some((token) => token.type === "url")
             ? "simple"
             : undefined,
         selectable: Platform.OS !== "android",
@@ -377,6 +371,8 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
         </AsciiArtText>
       );
     };
+    if (bodyTokenChunks.length === 1) return createChunk(bodyTokenChunks[0], 0);
+    const chunks: ReactElement[] = [];
     // 未表示ブロックは要素も生成せず、同じ描画条件の既存要素だけを再利用する。
     return (count: number) => {
       for (let index = chunks.length; index < count; index += 1) {
@@ -419,11 +415,76 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
     searchRegexMode,
     markers,
   ]);
-  const bodyChunks = getBodyChunks(renderedBodyChunkCount);
-  const body =
-    bodyTokenChunks.length === 1 ? (
-      bodyChunks[0]
-    ) : (
+  const collapseControl =
+    longResponseCollapsed && onExpandLongResponse ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`省略されたレス${item.index}の全文を表示`}
+        onPress={onExpandLongResponse}
+        style={[collapseStyles.button, renderTheme.isDark && collapseStyles.buttonDark]}
+      >
+        <Text style={[collapseStyles.label, renderTheme.isDark && collapseStyles.labelDark]}>
+          ▼ 続きを省略中 · 全文を表示
+        </Text>
+      </Pressable>
+    ) : null;
+  if (typeof bodyContent !== "function") {
+    return (
+      <>
+        {bodyContent}
+        {collapseControl}
+        {media}
+      </>
+    );
+  }
+  return <ProgressiveBody source={props} collapseControl={collapseControl} renderChunks={bodyContent} />;
+});
+
+/** 複数ブロックの本文だけがフレーム予約・進捗・メディア待機領域を保持する。 */
+function ProgressiveBody({
+  source,
+  collapseControl,
+  renderChunks,
+}: {
+  source: Props;
+  collapseControl: ReactNode;
+  renderChunks: (count: number) => ReactElement[];
+}) {
+  const {
+    item,
+    bodyTokenChunks,
+    bodyRenderActive,
+    bodyRenderKey,
+    initialBodyRenderCount,
+    estimatedBodyHeight,
+    mediaLinks,
+    mediaSettings,
+    onLayout,
+    onContentReady,
+    media,
+  } = source;
+  const { mediaReady: bodyMediaReady, renderedCount: renderedBodyChunkCount } = useProgressiveBodyRender(
+    item.hash,
+    bodyTokenChunks.length,
+    item.index,
+    bodyRenderActive,
+    bodyRenderKey,
+    initialBodyRenderCount,
+    mediaLinks.length > 0,
+  );
+  const bodyChunksPending = renderedBodyChunkCount < bodyTokenChunks.length;
+  useEffect(() => {
+    if (bodyMediaReady) onContentReady();
+  }, [bodyMediaReady, onContentReady]);
+  const deferredMediaMountHeight =
+    !bodyMediaReady && mediaLinks.length > 0
+      ? getDeferredMediaMountHeight(
+          getThumbnailWidth(mediaSettings.thumbnailSize),
+          mediaLinks.some((media) => media.type === "image"),
+        )
+      : 0;
+  return (
+    <>
       <View
         nativeID={
           bodyChunksPending && supportsNativeResponseMountedCellCoverage ? "ole-response-body-pending" : undefined
@@ -431,28 +492,13 @@ export const ResponseBodyContent = memo(function ResponseBodyContent({
         onLayout={onLayout}
         style={bodyChunksPending ? { minHeight: estimatedBodyHeight } : undefined}
       >
-        {bodyChunks.slice(0, renderedBodyChunkCount)}
+        {renderChunks(renderedBodyChunkCount).slice(0, renderedBodyChunkCount)}
       </View>
-    );
-  return (
-    <>
-      {body}
-      {longResponseCollapsed && onExpandLongResponse ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`省略されたレス${item.index}の全文を表示`}
-          onPress={onExpandLongResponse}
-          style={[collapseStyles.button, renderTheme.isDark && collapseStyles.buttonDark]}
-        >
-          <Text style={[collapseStyles.label, renderTheme.isDark && collapseStyles.labelDark]}>
-            ▼ 続きを省略中 · 全文を表示
-          </Text>
-        </Pressable>
-      ) : null}
+      {collapseControl}
       {mediaLinks.length > 0 && !bodyMediaReady ? <View style={{ height: deferredMediaMountHeight }} /> : media}
     </>
   );
-});
+}
 
 const collapseStyles = StyleSheet.create({
   button: {
