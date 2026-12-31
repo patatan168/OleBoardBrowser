@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { componentFixture } from "../../../scripts/helpers/componentFixture.mjs";
 import { loadProjectModule } from "../../../scripts/helpers/loadProjectModule.mjs";
-import { createResponseIdentityIndex } from "../../functions/thread/responseIdentity.ts";
+import { createResponseIdentityIndex, getResponseIdentityKey } from "../../functions/thread/responseIdentity.ts";
 import { createResponseBodyStyle } from "./responseBodyStyle.ts";
 
 for (const name of ["Popup", "IdentityPostsPopup"]) {
   for (const isDark of [false, true]) {
-    test(`${name}は本文スタイルを渡し、タップ元を共通の暖色で強調する（dark=${isDark}）`, () => {
+    test(`${name}は本文スタイルとタップ元の強調を保ち、ヘッダー余白とIDの長押しを同じレスに渡す（dark=${isDark}）`, () => {
       const f = componentFixture();
       const actions = [];
       const flick = {
@@ -30,6 +30,7 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
           ["./DonguriBadge", "DonguriBadge"],
           ["./ResponseAliasMarker", "ResponseAliasMarker"],
           ["./AsciiArtText", "AsciiArtText"],
+          ["./ResponseLongPressSurface", "ResponseLongPressSurface"],
           ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
           ["./PopupResponseMedia", "PopupResponseMedia"],
           ["./PopupResponseSeparator", "PopupResponseSeparator"],
@@ -221,6 +222,26 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       assert.equal(media.props.mediaLinks[0].url, "https://media.example.invalid/1.png");
       const row = nodes.find((node) => node.props.onResponderMove === flick.responderProps.onResponderMove);
       const event = { stopPropagation: () => actions.push(["stopPropagation"]) };
+      const popupHeader = nodes.find((node) => node.type?.name === "PopupResponseHeader");
+      const parts = f.nodes(
+        f.render(popupHeader.type, {
+          ...popupHeader.props,
+          identityIndex: createResponseIdentityIndex([item, { ...item, index: 2 }]),
+        }),
+      );
+      const surface = parts.find((node) => node.type?.name === "ResponseHeaderSurface");
+      const headerSurface = f.render(surface.type, surface.props);
+      assert.equal(headerSurface.type, "ResponseLongPressSurface");
+      const flows = parts.filter((node) => node.type === "ResponseHeaderFlow");
+      assert.deepEqual(
+        flows.map((node) => node.props.parentHandlesLongPress),
+        [true, true],
+      );
+      headerSurface.props.onLongPress(event);
+      row.props.onResponderMove(event);
+      const id = f.nodes(flows[1]).find((node) => node.type === "ConfiguredLongPressText");
+      id.props.onLongPress(event);
+      id.props.onPress(event);
       text.props.onPress(event);
       media.props.onBackgroundPress();
       text.props.onLongPress(event);
@@ -228,6 +249,12 @@ for (const name of ["Popup", "IdentityPostsPopup"]) {
       body.props.onPress([3, 4]);
       body.props.onIdentityPress("name", "検証名");
       assert.deepEqual(actions, [
+        ["longPress", 1, event],
+        ["move", event],
+        ["stopPropagation"],
+        ["longPress", 1, event],
+        ["stopPropagation"],
+        ["identity", "id", getResponseIdentityKey("id", item), "TEST", 1],
         ["stopPropagation"],
         ["anchor", [1], 1],
         ["anchor", [1], 1],

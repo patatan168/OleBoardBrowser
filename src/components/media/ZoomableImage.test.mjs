@@ -5,7 +5,7 @@ import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptMod
 import * as mediaUrl from "../../functions/media/mediaUrl.ts";
 
 /** 描画先と非同期の判定結果を観測できるよう、Reactと端末の境界を置き換える。 */
-function createViewer(detect, os = "android") {
+function createViewer(detect, os = "android", blocked = false) {
   const states = [];
   const effects = [];
   let stateIndex = 0;
@@ -36,10 +36,11 @@ function createViewer(detect, os = "android") {
       useAnimatedStyle: () => ({}),
       useSharedValue: (value) => ({ value }),
     },
-    "@/functions/media/mediaPreviewFailureMemory": { isMediaAutoRetryBlocked: () => false },
+    "@/functions/media/mediaPreviewFailureMemory": { isMediaAutoRetryBlocked: () => blocked },
     "@/functions/media/animatedImageFormat": { detectAnimatedImageFormat: detect },
     "@/functions/media/mediaUrl": mediaUrl,
     "@/functions/media/mediaViewerSwipe": {},
+    "./ImageAdjustments": { ImagePresentation: "ImagePresentation" },
     "./AndroidAnimatedImage": { AndroidAnimatedImage: "AndroidAnimatedImage" },
     "./CachedMediaImage": { CachedMediaImage: "CachedMediaImage" },
   });
@@ -47,7 +48,8 @@ function createViewer(detect, os = "android") {
   return (url) => {
     stateIndex = 0;
     effectIndex = 0;
-    return ZoomableImage({ item: { url, previewUrl: url } }).props.children.props.children;
+    return ZoomableImage({ adjustments: { rotation: 0 }, item: { url, previewUrl: url } }).props.children.props.children
+      .props.children;
   };
 }
 
@@ -99,4 +101,11 @@ test("GIF判定中は最初の描画から読込中を保ち、古い判定で�
   assert.equal(render(still).props.awaitingAnimation, false);
   assert.equal(render("https://example.test/image.png").props.awaitingAnimation, false);
   assert.equal(createViewer(async () => null, "ios")(still).props.awaitingAnimation, false);
+});
+
+test("再取得を停止したGIFでは形式判定と読み込み表示を同時に止める", () => {
+  const render = createViewer(assert.fail, "android", true);
+  const image = render("https://example.invalid/blocked.gif");
+  assert.equal(image.type, "CachedMediaImage");
+  assert.equal(image.props.awaitingAnimation, false);
 });

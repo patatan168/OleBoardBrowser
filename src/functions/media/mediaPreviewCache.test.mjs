@@ -61,6 +61,7 @@ function fixture({
       },
     },
     "@/functions/media/downloadMediaFile": {},
+    "@/functions/media/animatedImageFormatCache": { invalidateAnimatedImageFormats: () => calls.push("clear-formats") },
     "@/functions/media/mediaPreviewFailureMemory": { clearMediaPreviewFailures: () => {} },
     "@/functions/media/mediaRequestUrl": {},
     "@/functions/media/videoThumbnailDiskCache": {
@@ -110,7 +111,7 @@ test("保存済みの個別容量を動画・iOS画像に適用し、補助容�
 test("一括削除は動画本体・画像・アニメ原本・動画サムネイルをすべて削除する", async () => {
   const api = fixture();
   await api.clearMediaPreviewCache();
-  for (const call of ["clear-videos", "clear-images", "clear-animated", "clear-thumbnails"])
+  for (const call of ["clear-formats", "clear-videos", "clear-images", "clear-animated", "clear-thumbnails"])
     assert.ok(api.calls.includes(call));
   assert.ok(api.calls.indexOf("clear-videos") < api.calls.indexOf("clear-images"));
 });

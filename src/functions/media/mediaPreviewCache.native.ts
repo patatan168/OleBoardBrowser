@@ -7,6 +7,7 @@ import { clearVideoCacheAsync, setVideoCacheSizeAsync } from "expo-video";
 import { Platform } from "react-native";
 import { createSerialTaskQueue } from "@/functions/common/serialTaskQueue";
 import { createSharedInitialization } from "@/functions/common/sharedInitialization";
+import { invalidateAnimatedImageFormats } from "@/functions/media/animatedImageFormatCache";
 import { clearAnimatedImageOriginalDiskCache } from "@/functions/media/animatedImageOriginalDiskCache";
 import { downloadMediaFile } from "@/functions/media/downloadMediaFile";
 import { runCacheClearOperations } from "@/functions/media/mediaCacheOperations";
@@ -147,7 +148,7 @@ export function rememberMediaPreviewCache(url: string) {
 /** 表示に失敗した未確定の修復キーを破棄し、直前の参照先へ戻す。 */
 export function rejectMediaPreviewCache(url: string) {
   const { cacheKey: baseKey } = getBaseImageSource(url);
-  cacheState.rejectImage(baseKey);
+  if (cacheState.rejectImage(baseKey)) invalidateAnimatedImageFormats(url);
 }
 
 /** ネイティブキャッシュの上限情報を返す。使用量と件数は公開APIで取得できない。 */
@@ -184,7 +185,9 @@ export async function repairMediaPreviewCache(url: string, policy?: MediaImageSi
     await Image.writeToCacheAsync(downloadedFile.uri, repairedKey);
     if (!cacheState.isRepairCurrent(ticket)) return false;
     await Image.clearMemoryCache().catch(() => false);
-    return cacheState.stageRepair(ticket, repairedKey);
+    const staged = cacheState.stageRepair(ticket, repairedKey);
+    if (staged) invalidateAnimatedImageFormats(url);
+    return staged;
   } finally {
     cacheState.finishRepair(ticket);
     try {
@@ -211,6 +214,7 @@ export async function clearMediaPreviewCache() {
   await configureMediaPreviewCache();
   await clearVideoCacheAsync();
   cacheState.clear();
+  invalidateAnimatedImageFormats();
   clearMediaPreviewFailures();
   clearVideoThumbnailMemoryCache();
   pendingCacheChecks.clear();

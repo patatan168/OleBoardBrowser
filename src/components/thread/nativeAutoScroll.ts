@@ -1,7 +1,10 @@
+import { NATIVE_AUTO_SCROLL_LOOKAHEAD_MS } from "@/functions/thread/virtualizedRenderRange";
+
 type Drive = (tag: number, speed: number, end: number) => void;
-const LOOKAHEAD_SECONDS = 0.24;
-const MIN_LOOKAHEAD_SECONDS = 0.12;
-const RENEW_SECONDS = 0.06;
+// 開始・速度変更時は短く、実際に進んだら配置済みの区間だけを最大1.2秒まで使う。
+const INITIAL_SECONDS = [0.48, 0.24, 0.12] as const;
+const RUNNING_SECONDS = [NATIVE_AUTO_SCROLL_LOOKAHEAD_MS / 1000, 1.05, 0.8, ...INITIAL_SECONDS] as const;
+const RENEW_SECONDS = 0.1;
 const RESEND_MS = 80;
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 8000;
@@ -12,6 +15,8 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
   let tag: number | null = null;
   let lastOffset = 0;
   let lastProgress = 0;
+  let lastCheck = 0;
+  let moving = false;
   let lastSpeed = 0;
   let limit = 0;
   let renewAt = 0;
@@ -23,6 +28,7 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
   function stop() {
     if (tag !== null) drive?.(tag, 0, 0);
     tag = null;
+    moving = false;
   }
 
   return {
@@ -42,20 +48,34 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
       canAdvance: (offset: number) => boolean,
     ) {
       if (!drive || time < retryAt) return false;
+      const delayedCheck = moving && time - lastCheck >= STALL_MS;
+      lastCheck = time;
       const physical = offset - debt;
-      let distance = speed * LOOKAHEAD_SECONDS;
-      if (offset + distance >= endOffset || !canAdvance(offset + distance)) {
-        // 未配置のレスや末尾が近いときは従来の短い区間まで縮める。
-        distance = speed * MIN_LOOKAHEAD_SECONDS;
-        if (offset + distance >= endOffset || !canAdvance(offset + distance)) {
-          stop();
-          return false;
+      const continuing = tag !== null && speed === lastSpeed && (moving || physical > lastOffset);
+      let distance = 0;
+      for (const seconds of continuing ? RUNNING_SECONDS : INITIAL_SECONDS) {
+        const candidate = speed * seconds;
+        if (offset + candidate < endOffset && canAdvance(offset + candidate)) {
+          distance = candidate;
+          break;
         }
       }
+      if (distance === 0) {
+        stop();
+        return false;
+      }
       if (tag === null || physical !== lastOffset) {
-        if (tag !== null && physical > lastOffset) retryDelay = INITIAL_RETRY_MS;
+        if (tag !== null && physical > lastOffset) {
+          moving = true;
+          retryDelay = INITIAL_RETRY_MS;
+        }
         lastOffset = physical;
         lastProgress = time;
+      } else if (delayedCheck && speed === lastSpeed && physical + distance >= limit) {
+        // JS復帰直後のRAFが位置通知より先に来た場合、古い座標で自走を止めず次の通知を待つ。
+        // 実際に停止した場合の待機延長は一度だけ。許可範囲の縮小と速度変更は遅らせない。
+        moving = false;
+        return true;
       } else if (time - lastProgress >= STALL_MS) {
         stop();
         // 通知が途絶えた間はJSで進める。失敗が続く端末では再試行による停止を減らす。
@@ -70,7 +90,8 @@ export function createNativeAutoScroll(drive: Drive | undefined, getTag: () => n
         tag ??= getTag();
         if (tag === null) return false;
         limit = physical + distance;
-        renewAt = physical + speed * RENEW_SECONDS;
+        // 最短区間でも許可距離の半分を残して更新する。
+        renewAt = physical + Math.min(speed * RENEW_SECONDS, distance / 2);
         lastSpeed = speed;
         lastCommand = time;
         drive(tag, speed, limit);

@@ -1,10 +1,11 @@
 /** アンカーと識別子のポップアップでレスヘッダーを共有する。 */
-import { type GestureResponderEvent, Platform, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { SearchHighlightedText } from "@/components/common/SearchHighlightedText";
 import { LIGHT_MODE_CONTRAST_COLORS } from "@/constants/contrastColors";
 import { IDENTITY_LINK_COLORS } from "@/constants/theme";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import type { TreeResponse } from "@/functions/thread/createResponseTree";
+import type { ResponseActionFlickPointerInput } from "@/functions/thread/responseActionFlick";
 import {
   getResponseIdentityOccurrence,
   type ResponseIdentityIndex,
@@ -13,8 +14,8 @@ import {
 import { ConfiguredLongPressText } from "./ConfiguredLongPressText";
 import { DonguriBadge } from "./DonguriBadge";
 import { ResponseAliasMarker } from "./ResponseAliasMarker";
-import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
 import { ResponseHeaderFlow } from "./ResponseHeaderFlow";
+import { HEADER_HANDLES_LONG_PRESS, ResponseHeaderSurface } from "./ResponseHeaderSurface";
 import { RESPONSE_JUMP_BUTTON_WIDTH, ResponseJumpButton } from "./ResponseJumpButton";
 import { threadScreenStyles } from "./ThreadScreen.styles";
 import type { useResponseLongPressFlick } from "./useResponseLongPressFlick";
@@ -64,7 +65,7 @@ export function PopupResponseHeader({
       : "#64748b";
   const referenceSuffix = referenceCount > 0 ? `(${referenceCount})` : "";
   const treeParent = variant === "anchor" ? item.treeParent : undefined;
-  const beginFlick = (event: GestureResponderEvent) => flick.begin(item, event);
+  const beginFlick = (event: ResponseActionFlickPointerInput) => flick.begin(item, event);
 
   /** 識別子1件を折り返しブロックにし、重複時だけ同じ識別子の一覧を開く。 */
   const renderIdentity = (kind: ResponseIdentityKind, value: string, label = value) => {
@@ -109,16 +110,11 @@ export function PopupResponseHeader({
   };
 
   return (
-    <View>
-      <ResponseHeaderFlickBackground
-        onLongPressStart={(event) => flick.begin(item, event)}
-        onLongPressMove={flick.move}
-        onLongPressEnd={flick.finish}
-        onLongPressCancel={flick.cancel}
-      />
+    <ResponseHeaderSurface flick={flick} onLongPressStart={beginFlick}>
       <View pointerEvents="box-none" style={styles.headingRow}>
         <ResponseHeaderFlow
           keepNumberWithNext
+          parentHandlesLongPress={HEADER_HANDLES_LONG_PRESS}
           onLongPress={beginFlick}
           onPress={tapTargets === null ? undefined : () => onAnchorPress(tapTargets, item.index)}
           style={styles.headingFlow}
@@ -146,12 +142,16 @@ export function PopupResponseHeader({
         </ResponseHeaderFlow>
         <ResponseJumpButton isDark={isDark} responseNumber={item.index} onPress={() => onJumpToResponse(item.index)} />
       </View>
-      <ResponseHeaderFlow onLongPress={beginFlick} textStyle={[styles.meta, { color: secondaryColor }]}>
+      <ResponseHeaderFlow
+        parentHandlesLongPress={HEADER_HANDLES_LONG_PRESS}
+        onLongPress={beginFlick}
+        textStyle={[styles.meta, { color: secondaryColor }]}
+      >
         {item.secondaryId ? renderIdentity("secondaryId", item.secondaryId) : null}
         {item.date}
         {item.id ? renderIdentity("id", item.id) : null}
       </ResponseHeaderFlow>
-    </View>
+    </ResponseHeaderSurface>
   );
 }
 

@@ -10,11 +10,15 @@ import { getMediaSwipeDirection, type MediaSwipeDirection } from "@/functions/me
 import { createDirectVideoSource } from "@/functions/media/videoSource";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
 
+// Androidでは別Activityへのプレイヤー移動を避け、親モーダルが同じVideoViewを拡大する。
+const FULLSCREEN_OPTIONS = { enable: Platform.OS !== "android" };
 const VIDEO_SWIPE_ACTIVATION_DISTANCE = 18;
 const VIDEO_SWIPE_VERTICAL_TOLERANCE = 14;
 const VIDEO_CONTROL_GESTURE_EXCLUSION_HEIGHT = 96;
 
 type VideoViewerProps = {
+  fullscreen?: boolean;
+  onFullscreenPress?: () => void;
   height: number;
   onSwipe?: (direction: MediaSwipeDirection) => void;
   url: string;
@@ -36,8 +40,13 @@ export function VideoViewer(props: VideoViewerProps) {
  * @param props 動画のURL、操作領域算出に使う高さ、横スワイプの通知先。
  * @returns プレイヤーと、再生に失敗した際の操作パネル。
  */
-function ReadyVideoViewer({ height, onSwipe, url }: VideoViewerProps) {
-  const source = createDirectVideoSource(url);
+function ReadyVideoViewer({ fullscreen, onFullscreenPress, height, onSwipe, url }: VideoViewerProps) {
+  // prebuildで追加したMedia3のボタンだけを使用し、別Activityは起動しない。
+  const viewerControls =
+    Platform.OS === "android" && onFullscreenPress
+      ? { viewerFullscreen: fullscreen, onViewerFullscreenPress: onFullscreenPress }
+      : {};
+  const source = useMemo(() => createDirectVideoSource(url), [url]);
   const player = useVideoPlayer(source);
   const statusEvent = useEvent(player, "statusChange", {
     status: player.status,
@@ -72,7 +81,14 @@ function ReadyVideoViewer({ height, onSwipe, url }: VideoViewerProps) {
     <GestureDetector gesture={swipeGesture}>
       <View style={styles.media}>
         <GestureDetector gesture={nativeControlsGesture}>
-          <VideoView player={player} nativeControls contentFit="contain" style={styles.media} />
+          <VideoView
+            {...viewerControls}
+            player={player}
+            fullscreenOptions={FULLSCREEN_OPTIONS}
+            nativeControls
+            contentFit="contain"
+            style={styles.media}
+          />
         </GestureDetector>
         {status === "error" && (
           <View style={styles.videoError}>

@@ -89,10 +89,11 @@ export function createMediaPreviewCacheState({
     /** 表示に失敗した候補だけを捨て、確定済みキーをそのまま利用する。 */
     rejectImage(baseKey: string) {
       const candidate = pending.get(baseKey);
-      if (!candidate) return;
+      if (!candidate) return false;
       known.delete(candidate.key);
       pending.delete(baseKey);
       finishRepair(candidate.ticket);
+      return true;
     },
     /** 世代を進め、進行中要求とすべてのキャッシュ状態を無効化する。 */
     clear() {

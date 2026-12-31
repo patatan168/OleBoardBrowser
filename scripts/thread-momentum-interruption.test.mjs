@@ -295,7 +295,19 @@ test("自走では実測済みかつ配置済みの可視帯だけを直接送�
   pendingLayoutStartRef.current = 13;
   assert.equal(send(408), false, "描画待ちでも画面より下だけなら進める");
   revision.current--;
+  // 高さ800の画面をまたいでも、移動途中を含む4〜20番の全セルが配置済みなら連続移動できる。
+  pendingLayoutStartRef.current = Infinity;
+  coverage.current.getLaidOutRange = ({ start, end }) => (start === 4 && end === 20 ? { start, end } : null);
+  assert.equal(canAdvanceAutoScroll(1200), false, "JSの一括移動は引き続き1画面未満");
+  assert.equal(canAdvanceAutoScroll(1200, true), true);
+  assert.equal(canAdvanceAutoScroll(1300, true), false, "着地点が未配置");
+  revision.current++;
+  pendingLayoutStartRef.current = 14;
+  assert.equal(canAdvanceAutoScroll(1200, true), false, "途中に配置待ちのセルがある");
+  revision.current--;
   model.isRangeMeasured = () => false;
+  assert.equal(canAdvanceAutoScroll(1200, true), false);
+  coverage.current.getLaidOutRange = ({ start, end }) => ({ start, end });
   assert.equal(send(408), true, "推定高だけでは直接移動しない");
 });
 

@@ -430,12 +430,16 @@ const ThreadVirtualizedListInner = <T,>(
    * native通知と連続する命令座標を同じ時系列へ記録し、先読み方向と距離を更新する。
    * @param nextOffset スクロール位置または連続命令の移動先。
    * @param nextTime 位置を取得した時刻。ミリ秒単位。
+   * @param autoSpeed 自走中の設定速度。通知の遅延や合流をフリックと誤認しないように使う。
    */
   const observeScrollMotion = useCallback(
-    (nextOffset: number, nextTime: number) => {
+    (nextOffset: number, nextTime: number, autoSpeed?: number) => {
       const previousMotion = scrollMotionRef.current;
       const continuous = Boolean(continuousProgrammaticScrollRef.current);
-      const velocity = getVirtualizedScrollVelocity(previousMotion, nextOffset, nextTime, continuous);
+      const velocity =
+        autoSpeed === undefined
+          ? getVirtualizedScrollVelocity(previousMotion, nextOffset, nextTime, continuous)
+          : autoSpeed / 1000;
       scrollMotionRef.current = { offset: nextOffset, time: nextTime, velocity };
       const previousFastDirection =
         Math.abs(previousMotion.velocity) >= FAST_BODY_PREPARATION_VELOCITY ? Math.sign(previousMotion.velocity) : 0;
@@ -499,7 +503,14 @@ const ThreadVirtualizedListInner = <T,>(
       maxRenderedItems: MAX_RENDERED_ITEMS,
       viewportHeight,
     });
-    const minimumReserve = getThreadVirtualizedWindowMinimumReserve(drawDistance, viewportHeight, adaptiveDistance);
+    const minimumReserve = getThreadVirtualizedWindowMinimumReserve(
+      drawDistance,
+      viewportHeight,
+      adaptiveDistance,
+      Platform.OS === "android" && continuousProgrammaticScrollRef.current === "autoScroll"
+        ? scrollMotionRef.current.velocity
+        : 0,
+    );
     const nextRange = resolveVirtualizedWindowRange({
       currentRange: visibleRangeRef.current,
       direction: adaptiveDistance.direction,
@@ -796,7 +807,7 @@ const ThreadVirtualizedListInner = <T,>(
   );
 
   /** 自走先までのセルが現在の高さで配置済みなら、移動だけのために一覧を再描画しない。 */
-  const canAdvanceAutoScroll = useCallback((offset: number) => {
+  const canAdvanceAutoScroll = useCallback((offset: number, nativeRun = false) => {
     const current = modelRef.current;
     const measurement = committedMeasurementRef.current;
     const height = viewportHeightRef.current;
@@ -807,7 +818,8 @@ const ThreadVirtualizedListInner = <T,>(
       anchorRequestRef.current ||
       height <= 0 ||
       offset < observed ||
-      offset - observed >= height ||
+      // JSから一度に送る座標は1画面未満。Androidの連続移動は途中の全セルも下で確認する。
+      (!nativeRun && offset - observed >= height) ||
       measurement?.model !== current
     )
       return false;
@@ -824,6 +836,11 @@ const ThreadVirtualizedListInner = <T,>(
       laidOutCoverageRef.current?.getLaidOutRange({ start, end }, getThreadLayoutAuditModelId(current)) != null
     );
   }, []);
+
+  const canAdvanceNativeRun = useCallback(
+    (offset: number) => canAdvanceAutoScroll(offset, true),
+    [canAdvanceAutoScroll],
+  );
 
   /**
    * 希望座標の観測とは別に、明示移動を移動先セルと同じnative配置へ渡せるようにする。
@@ -1397,7 +1414,7 @@ const ThreadVirtualizedListInner = <T,>(
           nativeAutoScroll.stop();
           return false;
         }
-        if (!nativeAutoScroll.advance(speed, time, offset, endOffset, correctionDebtRef.current, canAdvanceAutoScroll))
+        if (!nativeAutoScroll.advance(speed, time, offset, endOffset, correctionDebtRef.current, canAdvanceNativeRun))
           return false;
         if (continuousProgrammaticScrollRef.current !== "autoScroll") {
           prioritizeJumpMountRef.current = false;
@@ -1405,7 +1422,7 @@ const ThreadVirtualizedListInner = <T,>(
           cancelEndpointJumpRender();
           continuousProgrammaticScrollRef.current = "autoScroll";
         }
-        observeScrollMotion(offset, performance.now());
+        observeScrollMotion(offset, performance.now(), speed);
         return true;
       },
       getAutoScrollPosition() {
@@ -1536,7 +1553,7 @@ const ThreadVirtualizedListInner = <T,>(
     [
       beginEndpointJumpRender,
       nativeAutoScroll,
-      canAdvanceAutoScroll,
+      canAdvanceNativeRun,
       getPreparedItemHeight,
       prepareItemHeight,
       initialScrollAlignment,
@@ -2552,6 +2569,7 @@ const ThreadVirtualizedListInner = <T,>(
           drawDistance,
           viewportHeightRef.current,
           adaptiveRenderDistance,
+          Platform.OS === "android" && autoScrolling ? bodyVelocity : 0,
         ),
         minimumOppositeReserve: viewportHeight,
         itemCount: model.length,

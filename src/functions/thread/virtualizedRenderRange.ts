@@ -505,19 +505,27 @@ export function resolveVirtualizedTransitionRenderRanges(
   };
 }
 
+/** レス一覧で配置を先行させ、Androidへ一度に許可する自走時間の上限。 */
+export const NATIVE_AUTO_SCROLL_LOOKAHEAD_MS = 1200;
+
 /**
  * レス一覧で次の配置を要求するために確保すべき、進行方向の余白を返す。
  * @param drawDistance 通常の先読み距離。
  * @param viewportHeight 表示領域の高さ。
  * @param adaptiveDistance 現在の速度で補正した前後の先読み距離と進行方向。
+ * @param autoScrollVelocity 自走中の速度（dp/ms）。手動操作時は0。
  */
 export function getThreadVirtualizedWindowMinimumReserve(
   drawDistance: number,
   viewportHeight: number,
   adaptiveDistance: ReturnType<typeof getAdaptiveVirtualizedDrawDistance>,
+  autoScrollVelocity = 0,
 ) {
   const directionalDistance = adaptiveDistance.direction < 0 ? adaptiveDistance.before : adaptiveDistance.after;
-  return Math.max(Math.min(drawDistance * 0.5, viewportHeight * 0.5), directionalDistance * 0.5);
+  const minimum = Math.max(Math.min(drawDistance * 0.5, viewportHeight * 0.5), directionalDistance * 0.5);
+  if (adaptiveDistance.direction !== 1 || !(autoScrollVelocity > 0)) return minimum;
+  // Androidの最大自走区間1.2秒に配置待ち150msを足し、先読み距離の範囲内で補充を早める。
+  return Math.max(minimum, Math.min(directionalDistance, autoScrollVelocity * (NATIVE_AUTO_SCROLL_LOOKAHEAD_MS + 150)));
 }
 
 /**

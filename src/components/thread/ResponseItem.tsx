@@ -19,8 +19,8 @@ import type { BulletinBoardDestination } from "@/functions/thread/responseUrl";
 import { isThreadLayoutTraceEnabled, traceThreadLayout } from "@/functions/thread/threadLayoutTrace";
 import { ResponseBodyContent } from "./ResponseBodyContent";
 import { CellBottomSeparator } from "./ResponseCellSeparator";
-import { ResponseHeaderFlickBackground } from "./ResponseFlickGestureSurface";
 import { type ResponseHeaderField, ResponseHeaderFlow } from "./ResponseHeaderFlow";
+import { HEADER_HANDLES_LONG_PRESS, ResponseHeaderSurface } from "./ResponseHeaderSurface";
 import { ResponseLongPressSurface } from "./ResponseLongPressSurface";
 import { ResponseTreeIndent } from "./ResponseTreeIndent";
 import { getResponseTreeIndent } from "./responseCellLayout";
@@ -29,76 +29,6 @@ import { threadScreenStyles as styles } from "./ThreadScreen.styles";
 import type { CommitResponseLayout } from "./ThreadVirtualizedList.types";
 import { useResponseContentReady } from "./useResponseContentReady";
 import { useResponseLongPressFlick } from "./useResponseLongPressFlick";
-
-type ResponseHeaderLayoutProps = {
-  insets: ResponseRenderTheme["insets"];
-  onLongPressStart: (event: ResponseActionFlickPointerInput) => void;
-  onLongPressMove: (event: ResponseActionFlickPointerInput) => void;
-  onLongPressEnd: (event: ResponseActionFlickPointerInput) => void;
-  onLongPressCancel: () => void;
-  onLongPressResponderTerminationRequest: () => boolean;
-  backgroundColor?: string;
-  children: ReactNode;
-  fixedTextHeight?: number;
-};
-
-/**
- * 長押し領域を文字の実測領域の外側まで広げ、計測前後の折り返し幅を揃える。
- * @param props 背景・ヘッダー内容と、確定済みの場合に固定する文字領域の高さ。
- */
-function ResponseHeaderLayout({
-  insets: { row, highlight },
-  onLongPressStart,
-  onLongPressMove,
-  onLongPressEnd,
-  onLongPressCancel,
-  onLongPressResponderTerminationRequest,
-  backgroundColor,
-  children,
-  fixedTextHeight,
-}: ResponseHeaderLayoutProps) {
-  const content = (
-    <>
-      {backgroundColor !== undefined && (
-        <View pointerEvents="none" style={[styles.responseHeaderHighlight, highlight, { backgroundColor }]} />
-      )}
-      <View
-        pointerEvents="box-none"
-        style={fixedTextHeight !== undefined ? { height: fixedTextHeight, overflow: "hidden" } : undefined}
-      >
-        {children}
-      </View>
-    </>
-  );
-  // Androidは高さ確定後の文字コンテナが余白に重なっても、子が処理しない入力を親で受ける。
-  if (Platform.OS === "android") {
-    return (
-      <ResponseLongPressSurface
-        style={row}
-        onLongPress={(event) => {
-          if (event) onLongPressStart(event);
-        }}
-        onLongPressMove={onLongPressMove}
-        onLongPressEnd={onLongPressEnd}
-        onLongPressCancel={onLongPressCancel}
-        onLongPressResponderTerminationRequest={onLongPressResponderTerminationRequest}
-      >
-        {content}
-      </ResponseLongPressSurface>
-    );
-  }
-  return (
-    <View style={row}>
-      <ResponseHeaderFlickBackground
-        onLongPressStart={onLongPressStart}
-        onLongPressMove={onLongPressMove}
-        onLongPressEnd={onLongPressEnd}
-        onLongPressCancel={onLongPressCancel}
-      />
-      {content}
-    </View>
-  );
-}
 
 export type ResponseItemProps = {
   quoted?: boolean;
@@ -245,9 +175,11 @@ export const ResponseItem = memo(function ResponseItem({
     headerTextLayoutRef.current = null;
     pendingHeaderTextLayoutRef.current = null;
   }
+  const fixedTextHeight =
+    headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined;
   const { onBodyReady: handleBodyContentReady, onHeaderReady: handleHeaderContentReady } = useResponseContentReady(
     headerLayoutKey,
-    simple ? 0 : headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined,
+    simple ? 0 : fixedTextHeight,
     bodyTokenChunks,
     !!ngMatch,
     onContentReady,
@@ -479,91 +411,89 @@ export const ResponseItem = memo(function ResponseItem({
     fields.push({ slot: "date", style: header.meta, children: item.date });
     if (item.id) addIdentity("id", item.id, idOccurrence);
 
+    const { row, highlight } = renderTheme.insets;
     return (
-      <ResponseHeaderLayout
-        insets={renderTheme.insets}
-        onLongPressStart={beginLongPressFlick}
-        onLongPressMove={flick.move}
-        onLongPressEnd={flick.finish}
-        onLongPressCancel={flick.cancel}
-        onLongPressResponderTerminationRequest={flick.allowTermination}
-        backgroundColor={highlightBackgroundColor}
-        fixedTextHeight={
-          headerTextLayoutRef.current?.key === headerLayoutKey ? headerTextLayoutRef.current.height : undefined
-        }
-      >
-        <ResponseHeaderFlow
-          parentHandlesLongPress={Platform.OS === "android"}
-          keepNumberWithNext
-          headerFontSize={interactionSettings.responseHeaderFontSize}
-          onLongPress={(event) => {
-            event.stopPropagation();
-            beginLongPressFlick(event);
-          }}
-          onHeightChange={(rawHeight) => {
-            // 長いスレッドの大きな座標で生じる小数誤差を、実際の表示ピクセル単位へ揃える。
-            const height = Platform.OS === "android" ? PixelRatio.roundToNearestPixel(rawHeight) : rawHeight;
-            if (!Number.isFinite(height) || height <= 0) return;
-            if (committedHeaderMeasurementKeyRef.current !== headerMeasurementKey) return;
-            const pendingHeader = pendingHeaderTextLayoutRef.current;
-            const previousHeader = headerTextLayoutRef.current;
-            if (!previousHeader || previousHeader.key !== headerLayoutKey) {
-              headerTextLayoutRef.current = { key: headerLayoutKey, height };
-              // 初回は自然高が既にnativeへ反映済み。固定高への切替だけの再描画を全セルへ追加しない。
-              handleHeaderContentReady();
-              return;
+      <ResponseHeaderSurface style={row} onLongPressStart={beginLongPressFlick} flick={flick}>
+        {highlightBackgroundColor !== undefined && (
+          <View
+            pointerEvents="none"
+            style={[styles.responseHeaderHighlight, highlight, { backgroundColor: highlightBackgroundColor }]}
+          />
+        )}
+        <View
+          pointerEvents="box-none"
+          style={fixedTextHeight !== undefined ? { height: fixedTextHeight, overflow: "hidden" } : undefined}
+        >
+          <ResponseHeaderFlow
+            parentHandlesLongPress={HEADER_HANDLES_LONG_PRESS}
+            keepNumberWithNext
+            headerFontSize={interactionSettings.responseHeaderFontSize}
+            onLongPress={(event) => {
+              event.stopPropagation();
+              beginLongPressFlick(event);
+            }}
+            onHeightChange={(rawHeight) => {
+              // 長いスレッドの大きな座標で生じる小数誤差を、実際の表示ピクセル単位へ揃える。
+              const height = Platform.OS === "android" ? PixelRatio.roundToNearestPixel(rawHeight) : rawHeight;
+              if (!Number.isFinite(height) || height <= 0) return;
+              if (committedHeaderMeasurementKeyRef.current !== headerMeasurementKey) return;
+              const pendingHeader = pendingHeaderTextLayoutRef.current;
+              const previousHeader = headerTextLayoutRef.current;
+              if (!previousHeader || previousHeader.key !== headerLayoutKey) {
+                headerTextLayoutRef.current = { key: headerLayoutKey, height };
+                // 初回は自然高が既にnativeへ反映済み。固定高への切替だけの再描画を全セルへ追加しない。
+                handleHeaderContentReady();
+                return;
+              }
+              if ((pendingHeader?.key === headerLayoutKey ? pendingHeader.height : previousHeader.height) === height)
+                return;
+              const previousBody = previousBodyLayoutRef.current;
+              const sameBody =
+                previousBody?.body === displayBody &&
+                previousBody.responseNumber === item.index &&
+                previousBody.width === responseBodyWidth;
+              const nextBodyLayout = sameBody
+                ? { ...previousBody.layout, y: previousBody.layout.y + height - previousHeader.height }
+                : undefined;
+              const pendingLayout = { key: headerLayoutKey, height };
+              pendingHeaderTextLayoutRef.current = pendingLayout;
+              /** 仮想リストの補正と同時に、同じヘッダーの高さ・本文位置を反映する。 */
+              const applyLayout: CommitResponseLayout = () => {
+                if (
+                  committedHeaderMeasurementKeyRef.current !== headerMeasurementKey ||
+                  pendingHeaderTextLayoutRef.current !== pendingLayout
+                )
+                  return false;
+                headerTextLayoutRef.current = pendingLayout;
+                pendingHeaderTextLayoutRef.current = null;
+                const currentBody = previousBodyLayoutRef.current;
+                if (currentBody && nextBodyLayout && currentBody.layout.y === previousBody?.layout.y)
+                  previousBodyLayoutRef.current = {
+                    ...currentBody,
+                    layout: { ...currentBody.layout, y: nextBodyLayout.y },
+                  };
+                setHeaderLayoutRevision((revision) => revision + 1);
+                return true;
+              };
+              if (sameBody && nextBodyLayout)
+                onBodyLayout(item.index, nextBodyLayout, previousBody.layout, applyLayout);
+              else applyLayout();
+            }}
+            {...longPressResponderProps}
+            onPress={
+              openTapTargets
+                ? (event) => {
+                    event.stopPropagation();
+                    openTapTargets();
+                  }
+                : undefined
             }
-            if ((pendingHeader?.key === headerLayoutKey ? pendingHeader.height : previousHeader.height) === height)
-              return;
-            const previousBody = previousBodyLayoutRef.current;
-            const sameBody =
-              previousBody?.body === displayBody &&
-              previousBody.responseNumber === item.index &&
-              previousBody.width === responseBodyWidth;
-            const nextBodyLayout = sameBody
-              ? { ...previousBody.layout, y: previousBody.layout.y + height - previousHeader.height }
-              : undefined;
-            const pendingLayout = { key: headerLayoutKey, height };
-            pendingHeaderTextLayoutRef.current = pendingLayout;
-            /** 仮想リストの補正と同時に、同じヘッダーの高さ・本文位置を反映する。 */
-            const applyLayout: CommitResponseLayout = () => {
-              if (
-                committedHeaderMeasurementKeyRef.current !== headerMeasurementKey ||
-                pendingHeaderTextLayoutRef.current !== pendingLayout
-              )
-                return false;
-              headerTextLayoutRef.current = pendingLayout;
-              pendingHeaderTextLayoutRef.current = null;
-              const currentBody = previousBodyLayoutRef.current;
-              if (currentBody && nextBodyLayout && currentBody.layout.y === previousBody?.layout.y)
-                previousBodyLayoutRef.current = {
-                  ...currentBody,
-                  layout: { ...currentBody.layout, y: nextBodyLayout.y },
-                };
-              setHeaderLayoutRevision((revision) => revision + 1);
-              return true;
-            };
-            if (sameBody && nextBodyLayout) onBodyLayout(item.index, nextBodyLayout, previousBody.layout, applyLayout);
-            else applyLayout();
-          }}
-          {...longPressResponderProps}
-          onPress={
-            openTapTargets
-              ? (event) => {
-                  event.stopPropagation();
-                  openTapTargets();
-                }
-              : undefined
-          }
-          style={
-            headerTextLayoutRef.current?.key === headerLayoutKey
-              ? { position: "absolute", top: 0, left: 0, right: 0 }
-              : undefined
-          }
-          textStyle={quoted ? header.quoted : header.base}
-          fields={fields}
-        />
-      </ResponseHeaderLayout>
+            style={fixedTextHeight !== undefined ? { position: "absolute", top: 0, left: 0, right: 0 } : undefined}
+            textStyle={quoted ? header.quoted : header.base}
+            fields={fields}
+          />
+        </View>
+      </ResponseHeaderSurface>
     );
   };
   const content = (

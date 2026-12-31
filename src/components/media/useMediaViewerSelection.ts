@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { MediaLink } from "@/functions/media/mediaUrl";
 import { type MediaViewerSelection, resolveMediaViewerItems } from "@/functions/media/mediaViewerItems";
 
-/** 入力一覧やサムネイル寸法が変わった場合は、取得途中を含むビューアー選択を破棄する。 */
+/** レスの差し替えでは閉じ、回転による寸法変更では開いているビューアーを維持する。 */
 export function useMediaViewerSelection(mediaLinks: readonly MediaLink[], thumbnailWidth: number) {
   const [selection, setSelection] = useState<MediaViewerSelection | null>(null);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
@@ -22,7 +22,11 @@ export function useMediaViewerSelection(mediaLinks: readonly MediaLink[], thumbn
   useLayoutEffect(() => {
     const previous = identityRef.current;
     identityRef.current = { mediaLinks, thumbnailWidth };
-    if (previous.mediaLinks !== mediaLinks || previous.thumbnailWidth !== thumbnailWidth) close();
+    if (previous.mediaLinks !== mediaLinks) close();
+    else if (previous.thumbnailWidth !== thumbnailWidth) {
+      setOpeningUrl(null);
+      setError(null);
+    }
     return () => {
       requestRef.current += 1;
     };

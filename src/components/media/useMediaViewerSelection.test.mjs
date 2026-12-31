@@ -115,3 +115,16 @@ test("取得例外を表示して待機状態を解除し、再タップで開�
   assert.equal(f.render().error, null);
   assert.equal(f.render().selection.initialIndex, 0);
 });
+
+test("開いたビューアーは回転による幅変更で保持し、レスの差し替えでは閉じる", async () => {
+  const f = fixture();
+  const pending = f.render().open(f.links, 1);
+  f.requests[0].resolve();
+  await pending;
+  const opened = f.render().selection;
+  assert.equal(opened.initialIndex, 1);
+  f.render(f.links, 180);
+  assert.equal(f.render().selection, opened);
+  f.render([{ url: "new" }]);
+  assert.equal(f.render().selection, null);
+});

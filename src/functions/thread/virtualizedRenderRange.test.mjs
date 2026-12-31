@@ -15,6 +15,7 @@ import {
   getMountLayoutMinimumHeight,
   getPopupMountRange,
   getRemountLayoutMinimumHeight,
+  getThreadVirtualizedWindowMinimumReserve,
   getVirtualizedScrollVelocity,
   hasFixedHeightAdjustmentChanged,
   mergeVirtualizedRenderRanges,
@@ -476,4 +477,20 @@ test("巨大なAAの途中でも前後のレスを確保し、初期配置・末
     { start: 50, end: 50 },
   );
   assert.equal(lookups, 2, "可視範囲を再検索しない");
+});
+
+test("自走の補充は高速時だけ早め、元の先読み距離と手動・逆方向の予算を守る", () => {
+  const reserve = (speed, draw = 1000) => {
+    const distance = getAdaptiveVirtualizedDrawDistance(draw, 560, speed);
+    return [
+      getThreadVirtualizedWindowMinimumReserve(draw, 560, distance),
+      getThreadVirtualizedWindowMinimumReserve(draw, 560, distance, speed),
+    ];
+  };
+  assert.deepEqual(reserve(0.6), [596, 810]);
+  assert.deepEqual(reserve(0.6, 400), [296, 592]);
+  for (const speed of [0, 0.12, 0.36, -0.6]) {
+    const [manual, auto] = reserve(speed);
+    assert.equal(auto, manual);
+  }
 });

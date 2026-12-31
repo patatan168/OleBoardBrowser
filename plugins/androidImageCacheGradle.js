@@ -66,7 +66,7 @@ function configureAndroidImageCacheGradle(source) {
     task: "Video",
     directory: "ole-video",
     target: "video/utils",
-    excludes: ["utils/DataSourceUtils"],
+    excludes: ["utils/DataSourceUtils", "VideoView", "VideoModule"],
   });
   return mergeContents({
     src: removeLegacyGlideConfiguration(source),

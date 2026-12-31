@@ -54,3 +54,56 @@ test("WebではOSの向きを変更しない", async () => {
   });
   await api.applyScreenOrientation("landscape");
 });
+
+test("ビューアーはテーマの固定を一時解除し、最後の閉じる操作で最新の設定に戻す", async () => {
+  const locks = [];
+  const api = createApi(
+    "android",
+    async () => true,
+    async (lock) => locks.push(lock),
+  );
+  await api.applyScreenOrientation("portrait");
+  const closeImage = api.temporarilyAllowViewerRotation();
+  const closeVideo = api.temporarilyAllowViewerRotation();
+  await api.applyScreenOrientation("landscape");
+  closeImage();
+  closeImage();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(locks, [1, 3]);
+  closeVideo();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(locks, [1, 3, 2]);
+});
+
+test("OS適用に失敗したテーマの向きを、すぐ後に閉じたビューアーが再適用しない", async () => {
+  const locks = [];
+  const api = createApi(
+    "android",
+    async () => true,
+    async (lock) => {
+      locks.push(lock);
+      if (lock === 2) throw Error("OS error");
+    },
+  );
+  await api.applyScreenOrientation("portrait");
+  const failure = assert.rejects(api.applyScreenOrientation("landscape"), /OS error/);
+  api.temporarilyAllowViewerRotation()();
+  await failure;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(locks, [1, 2, 3, 1]);
+});
+
+test("自動回転中も未対応の固定向きを保存候補にしない", async () => {
+  const locks = [];
+  const api = createApi(
+    "android",
+    async (lock) => lock !== 2,
+    async (lock) => locks.push(lock),
+  );
+  await api.applyScreenOrientation("portrait");
+  const release = api.temporarilyAllowViewerRotation();
+  await assert.rejects(api.applyScreenOrientation("landscape"), /利用できません/);
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(locks, [1, 3, 1]);
+});

@@ -43,6 +43,7 @@ for (const initialScrollToEnd of [false, true]) {
           ["./DonguriBadge", "DonguriBadge"],
           ["./ResponseAliasMarker", "ResponseAliasMarker"],
           ["./AsciiArtText", "AsciiArtText"],
+          ["./ResponseLongPressSurface", "ResponseLongPressSurface"],
           ["./ConfiguredLongPressText", "ConfiguredLongPressText"],
           ["./PopupResponseMedia", "PopupResponseMedia"],
           ["./PopupResponseSeparator", "PopupResponseSeparator"],

@@ -5,9 +5,9 @@ import test from "node:test";
 import { loadTypeScriptModule } from "../../../scripts/helpers/loadTypeScriptModule.mjs";
 import { isPuniBoardUrl } from "../board/puniThreadDefaultName.ts";
 import * as boardEncoding from "../common/boardEncoding.ts";
+import { createCacheReadTracker } from "../common/cacheReadTracker.ts";
 import { parseStoredSettingsJson } from "../common/parseStoredSettingsJson.ts";
 import { createSerialTaskQueue } from "../common/serialTaskQueue.ts";
-import { createThreadCacheReadTracker } from "./threadCacheReadTracker.ts";
 import * as threadHistoryIndex from "./threadHistoryIndex.ts";
 import * as layoutSnapshots from "./threadLayoutEstimateSnapshot.ts";
 import * as memoryBudget from "./threadMemoryCacheBudget.ts";
@@ -21,7 +21,7 @@ function fixture(cache, memoryByUrl = new Map(), storage = {}, files) {
     "@/functions/common/parseStoredSettingsJson": { parseStoredSettingsJson },
     "@/functions/common/serialTaskQueue": { createSerialTaskQueue },
     "@/functions/common/responseTextMetrics": {},
-    "@/functions/thread/threadCacheReadTracker": { createThreadCacheReadTracker },
+    "@/functions/common/cacheReadTracker": { createCacheReadTracker },
     "@/functions/thread/responseLayoutCacheKey": { clearResponseLayoutCacheKeys() {} },
     "@/functions/thread/threadHistoryIndex": threadHistoryIndex,
     "@/functions/thread/threadDatMemoryCache": {

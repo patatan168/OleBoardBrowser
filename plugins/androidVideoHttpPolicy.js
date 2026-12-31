@@ -1,6 +1,7 @@
 /** expo-videoの再生・キャッシュ再生で同じHTTP失敗判定を使う。 */
 const { copyFile, readFile, writeFile, mkdir } = require("node:fs/promises");
 const path = require("node:path");
+const { prepareVideoControls } = require("./androidVideoControls");
 
 /** SDK側の通信障害時のトラック切り替えは維持し、メディア共通の通信設定を適用する。 */
 async function prepareAndroidVideoHttpPolicy(projectRoot, androidRoot) {
@@ -13,6 +14,7 @@ async function prepareAndroidVideoHttpPolicy(projectRoot, androidRoot) {
   const output = path.join(androidRoot, "ole-video");
   await mkdir(output, { recursive: true });
   await Promise.all([
+    prepareVideoControls(sdk, output),
     writeFile(path.join(output, "DataSourceUtils.kt"), configured),
     copyFile(path.join(__dirname, "MediaHttpPolicy.kt"), path.join(output, "MediaHttpPolicy.kt")),
   ]);

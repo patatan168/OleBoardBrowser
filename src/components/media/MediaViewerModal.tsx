@@ -1,4 +1,5 @@
 /** 画像・動画一覧の拡大表示、前後移動、保存を共通のモーダルで提供する。 */
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -26,7 +27,11 @@ import { getMediaRequestUrl } from "@/functions/media/mediaRequestUrl";
 import type { MediaLink } from "@/functions/media/mediaUrl";
 import type { MediaSwipeDirection } from "@/functions/media/mediaViewerSwipe";
 import { saveMedia } from "@/functions/media/saveMedia";
+import { temporarilyAllowViewerRotation } from "@/functions/settings/screenOrientation";
+import { DEFAULT_ADJUSTMENTS, ImageAdjustmentControls, ImagePresentation, rotateImage } from "./ImageAdjustments";
+import { useViewerControls } from "./useViewerControls";
 import { VideoViewer } from "./VideoViewer";
+import { ViewerIcon } from "./ViewerIcon";
 import { ZoomableImage } from "./ZoomableImage";
 
 type Props = {
@@ -44,8 +49,6 @@ type ViewerLayout = {
 };
 
 const COMPACT_VIEWER_MAX_WIDTH = 767;
-const MOVE_CONTROLS_VISIBLE_DURATION_MS = 1_200;
-const MOVE_CONTROLS_FADE_DURATION_MS = 180;
 /**
  * ビューアー寸法の確定前から、黒画面ではなく明示的な読込状態を表示する。
  * @returns 画像取得中を示す画面。
@@ -80,62 +83,28 @@ export function MediaViewerModal({
   const [currentIndex, setCurrentIndex] = useState(startingIndex);
   const [viewerLayout, setViewerLayout] = useState<ViewerLayout | null>(null);
   const [saving, setSaving] = useState(false);
+  const messageRevision = useRef(0);
   const [message, setMessage] = useState<string | null>(null);
   const listRef = useRef<FlatList<MediaLink>>(null);
-  const moveControlsOpacity = useRef(new NativeAnimated.Value(1)).current;
-  const moveControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const moveControlsVisibleRef = useRef(true);
-  const [moveControlsInteractive, setMoveControlsInteractive] = useState(true);
   const media = mediaItems[currentIndex] ?? mediaItems[0];
+  const [mode, setMode] = useState<"view" | "menu" | "edit" | "fullscreen">("view");
+  const fullscreen = mode === "fullscreen";
+  const menuOpen = mode === "menu";
+  const editing = mode === "edit";
+  const { moveControlsOpacity, moveControlsInteractive, showMoveControls, toggleMoveControls } = useViewerControls(
+    !fullscreen && compactMoveControls && mediaItems.length > 1,
+  );
+  const [adjustments, setAdjustments] = useState(DEFAULT_ADJUSTMENTS);
+  useEffect(temporarilyAllowViewerRotation, []);
 
-  /** スマホの移動ボタンを、ネイティブプレイヤー風の短いフェードで隠す。 */
-  const hideMoveControls = useCallback(() => {
-    if (!compactMoveControls || mediaItems.length <= 1) return;
-    moveControlsVisibleRef.current = false;
-    if (moveControlsTimerRef.current) {
-      clearTimeout(moveControlsTimerRef.current);
-      moveControlsTimerRef.current = null;
-    }
-    moveControlsOpacity.stopAnimation();
-    NativeAnimated.timing(moveControlsOpacity, {
-      toValue: 0,
-      duration: MOVE_CONTROLS_FADE_DURATION_MS,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished) setMoveControlsInteractive(false);
-    });
-  }, [compactMoveControls, mediaItems.length, moveControlsOpacity]);
-
-  /** スマホの移動ボタンを一時表示し、一定時間後に操作領域ごと隠す。 */
-  const showMoveControls = useCallback(() => {
-    if (!compactMoveControls || mediaItems.length <= 1) return;
-    moveControlsVisibleRef.current = true;
-    if (moveControlsTimerRef.current) clearTimeout(moveControlsTimerRef.current);
-    moveControlsOpacity.stopAnimation();
-    setMoveControlsInteractive(true);
-    NativeAnimated.timing(moveControlsOpacity, {
-      toValue: 1,
-      duration: 100,
-      useNativeDriver: true,
-    }).start();
-    moveControlsTimerRef.current = setTimeout(() => {
-      hideMoveControls();
-    }, MOVE_CONTROLS_VISIBLE_DURATION_MS);
-  }, [compactMoveControls, hideMoveControls, mediaItems.length, moveControlsOpacity]);
-
-  useEffect(() => {
-    if (compactMoveControls) {
-      showMoveControls();
-    } else {
-      moveControlsVisibleRef.current = true;
-      moveControlsOpacity.setValue(1);
-      setMoveControlsInteractive(true);
-    }
-    return () => {
-      if (moveControlsTimerRef.current) clearTimeout(moveControlsTimerRef.current);
-      moveControlsOpacity.stopAnimation();
-    };
-  }, [compactMoveControls, moveControlsOpacity, showMoveControls]);
+  /** メディア間で画像補正や全画面表示を引き継がない。 */
+  const selectMedia = useCallback((index: number) => {
+    messageRevision.current++;
+    setCurrentIndex(index);
+    setAdjustments(DEFAULT_ADJUSTMENTS);
+    setMode("view");
+    setMessage(null);
+  }, []);
 
   /**
    * ビューアーの実寸を各カルーセルページへ反映する。
@@ -157,13 +126,12 @@ export function MediaViewerModal({
    */
   const moveTo = useCallback(
     (index: number) => {
-      if (saving || index < 0 || index >= mediaItems.length) return;
+      if (saving || fullscreen || index < 0 || index >= mediaItems.length) return;
       showMoveControls();
-      setCurrentIndex(index);
-      setMessage(null);
+      selectMedia(index);
       if (Platform.OS === "web") listRef.current?.scrollToIndex({ index, animated: true });
     },
-    [mediaItems.length, saving, showMoveControls],
+    [fullscreen, mediaItems.length, saving, selectMedia, showMoveControls],
   );
 
   /**
@@ -175,37 +143,30 @@ export function MediaViewerModal({
     [currentIndex, moveTo],
   );
 
-  /** 画像・動画への短いタップで、スマホの移動ボタン表示を切り替える。 */
-  const toggleMoveControls = useCallback(() => {
-    if (moveControlsVisibleRef.current) {
-      hideMoveControls();
-    } else {
-      showMoveControls();
-    }
-  }, [hideMoveControls, showMoveControls]);
-
   /**
    * 横スワイプ終了時の表示位置を現在のメディアへ反映する。
    * @param event カルーセルの最終スクロール位置。
    */
   const handleSwipeEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const index = Math.round(event.nativeEvent.contentOffset.x / Math.max(viewerLayout?.width ?? 1, 1));
-    setCurrentIndex(Math.min(Math.max(index, 0), mediaItems.length - 1));
-    setMessage(null);
+    if (index !== currentIndex) selectMedia(Math.min(Math.max(index, 0), mediaItems.length - 1));
     showMoveControls();
   };
 
   /** 表示中のメディアを端末へ保存し、結果を画面へ表示する。 */
   const handleSave = async () => {
     if (!media) return;
+    const revision = ++messageRevision.current;
     setSaving(true);
     setMessage(null);
     try {
       const result = await saveMedia(media, { saveImmediately, directoryUri: saveDirectoryUri });
+      if (revision !== messageRevision.current) return;
       setMessage(
         result === "saved" ? "保存しました" : result === "opened" ? "保存できる画面をブラウザで開きました" : null,
       );
     } catch (reason) {
+      if (revision !== messageRevision.current) return;
       setMessage(reason instanceof Error ? reason.message : "保存できませんでした");
     } finally {
       setSaving(false);
@@ -217,39 +178,49 @@ export function MediaViewerModal({
    * @param targetUrl 外部アプリへ渡すHTTP(S) URL。
    */
   const handleOpenExternal = async (targetUrl: string) => {
+    const revision = ++messageRevision.current;
     setMessage(null);
     try {
       await openExternalUrl(targetUrl);
     } catch (reason) {
+      if (revision !== messageRevision.current) return;
       setMessage(reason instanceof Error ? reason.message : "元URLを外部で開けませんでした");
     }
   };
 
   if (!media) return null;
+  /** 戻る操作では重なっている操作欄から順に閉じる。 */
+  const handleBack = () => {
+    if (mode === "view") onClose();
+    else setMode("view");
+  };
 
   return (
-    <Modal visible animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible
+      animationType="fade"
+      hardwareAccelerated
+      supportedOrientations={["portrait", "portrait-upside-down", "landscape"]}
+      onRequestClose={handleBack}
+    >
       <GestureHandlerRootView style={styles.container}>
-        <StatusBar style="light" />
-        <SafeAreaView style={styles.container}>
-          <View style={styles.header}>
+        <StatusBar style="light" hidden={fullscreen ? true : undefined} />
+        {fullscreen && <NavigationBar hidden />}
+        <SafeAreaView edges={fullscreen ? [] : undefined} style={styles.container}>
+          <View style={[styles.header, fullscreen && styles.hidden]}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="メディアビューアーを閉じる"
-              hitSlop={12}
               onPress={onClose}
-              style={[styles.headerButton, styles.closeButton]}
+              style={styles.headerButton}
             >
-              <Text
-                adjustsFontSizeToFit
-                maxFontSizeMultiplier={1.2}
-                minimumFontScale={0.8}
-                numberOfLines={1}
-                style={styles.headerButtonText}
-              >
-                × 閉じる
-              </Text>
+              <ViewerIcon name="close" />
             </Pressable>
+            {mediaItems.length > 1 && (
+              <Text style={styles.counterText}>
+                {currentIndex + 1} / {mediaItems.length}
+              </Text>
+            )}
             <Text
               adjustsFontSizeToFit
               maxFontSizeMultiplier={1.2}
@@ -259,23 +230,56 @@ export function MediaViewerModal({
             >
               {media.displayName || getMediaFileName(media)}
             </Text>
-            <Pressable
-              accessibilityRole="button"
-              disabled={saving}
-              onPress={() => void handleSave()}
-              style={[styles.headerButton, styles.saveButton, saving && styles.disabled]}
-            >
-              {saving ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={styles.saveText}>
-                  保存
-                </Text>
-              )}
-            </Pressable>
+            {editing ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setMode("view")}
+                style={[styles.headerButton, styles.done]}
+              >
+                <Text style={styles.saveText}>完了</Text>
+              </Pressable>
+            ) : (
+              <>
+                {media.type !== "video" && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="右に90度回転"
+                    onPress={() => {
+                      setMode("view");
+                      setAdjustments((current) => rotateImage(current, "right"));
+                    }}
+                    style={styles.headerButton}
+                  >
+                    <ViewerIcon name="rotate" />
+                  </Pressable>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="保存"
+                  disabled={saving}
+                  onPress={() => void handleSave()}
+                  style={[styles.headerButton, saving && styles.disabled]}
+                >
+                  {saving ? <ActivityIndicator color="#fff" size="small" /> : <ViewerIcon name="save" />}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="その他の操作"
+                  accessibilityState={{ expanded: menuOpen }}
+                  onPress={() => setMode(menuOpen ? "view" : "menu")}
+                  style={styles.headerButton}
+                >
+                  <ViewerIcon name="menu" />
+                </Pressable>
+              </>
+            )}
           </View>
 
-          <View onLayout={handleViewerLayout} onTouchStart={toggleMoveControls} style={styles.viewer}>
+          <View
+            onLayout={handleViewerLayout}
+            onTouchStart={fullscreen ? undefined : toggleMoveControls}
+            style={styles.viewer}
+          >
             {viewerLayout ? (
               Platform.OS === "web" ? (
                 <FlatList
@@ -310,16 +314,22 @@ export function MediaViewerModal({
                           <Text style={styles.inactiveVideoIcon}>▶</Text>
                         </View>
                       ) : Math.abs(index - currentIndex) <= 1 ? (
-                        <CachedMediaImage
-                          url={item.previewUrl}
-                          recyclingKey={item.url}
-                          autoplay={index === currentIndex}
-                          contentFit="contain"
-                          imageSizePolicy={imageSizePolicy}
-                          priority={index === currentIndex ? "high" : "low"}
-                          statusVariant="dark"
-                          style={styles.media}
-                        />
+                        <ImagePresentation
+                          width={viewerLayout.width}
+                          height={viewerLayout.height}
+                          adjustments={index === currentIndex ? adjustments : DEFAULT_ADJUSTMENTS}
+                        >
+                          <CachedMediaImage
+                            url={item.previewUrl}
+                            recyclingKey={item.url}
+                            autoplay={index === currentIndex}
+                            contentFit="contain"
+                            imageSizePolicy={imageSizePolicy}
+                            priority={index === currentIndex ? "high" : "low"}
+                            statusVariant="dark"
+                            style={styles.media}
+                          />
+                        </ImagePresentation>
                       ) : (
                         <View style={styles.inactiveImage} />
                       )}
@@ -329,11 +339,14 @@ export function MediaViewerModal({
               ) : media.type === "video" ? (
                 <VideoViewer
                   height={viewerLayout.height}
-                  onSwipe={handleMediaSwipe}
+                  fullscreen={fullscreen}
+                  onFullscreenPress={() => setMode(fullscreen ? "view" : "fullscreen")}
+                  onSwipe={fullscreen ? undefined : handleMediaSwipe}
                   url={getMediaRequestUrl(media.previewUrl)}
                 />
               ) : (
                 <ZoomableImage
+                  adjustments={adjustments}
                   height={viewerLayout.height}
                   item={media}
                   imageSizePolicy={imageSizePolicy}
@@ -344,7 +357,7 @@ export function MediaViewerModal({
             ) : (
               <ViewerLoadingState />
             )}
-            {mediaItems.length > 1 && (
+            {!fullscreen && mediaItems.length > 1 && (
               <NativeAnimated.View
                 accessibilityElementsHidden={compactMoveControls && !moveControlsInteractive}
                 importantForAccessibility={
@@ -389,27 +402,49 @@ export function MediaViewerModal({
                 </Pressable>
               </NativeAnimated.View>
             )}
+            {menuOpen && (
+              <View style={StyleSheet.absoluteFill}>
+                <Pressable
+                  style={StyleSheet.absoluteFill}
+                  accessibilityRole="button"
+                  accessibilityLabel="メニューを閉じる"
+                  onPress={() => setMode("view")}
+                />
+                <View style={styles.menu}>
+                  {media.type !== "video" && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setMode("edit");
+                      }}
+                      style={styles.menuItem}
+                    >
+                      <ViewerIcon name="adjust" size={20} />
+                      <Text style={styles.menuText}>画像調整</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    accessibilityRole="link"
+                    onPress={() => {
+                      setMode("view");
+                      void handleOpenExternal(media.sourceUrl ?? media.url);
+                    }}
+                    style={styles.menuItem}
+                  >
+                    <ViewerIcon name="external" size={20} />
+                    <Text style={styles.menuText}>元URLを外部で開く</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
           </View>
 
-          <View style={styles.footer}>
-            {message && <Text style={styles.message}>{message}</Text>}
-            <View style={styles.footerActions}>
-              {mediaItems.length > 1 && (
-                <View style={[styles.counter, styles.noPointerEvents]}>
-                  <Text style={styles.counterText}>
-                    {currentIndex + 1} / {mediaItems.length}
-                  </Text>
-                </View>
-              )}
-              <Pressable
-                accessibilityRole="link"
-                onPress={() => void handleOpenExternal(media.sourceUrl ?? media.url)}
-                style={styles.external}
-              >
-                <Text style={styles.externalText}>元URLを外部で開く</Text>
-              </Pressable>
+          {!fullscreen && (editing || message) && (
+            <View style={styles.footer}>
+              {editing && <ImageAdjustmentControls value={adjustments} onChange={setAdjustments} />}
+              {message && <Text style={styles.message}>{message}</Text>}
             </View>
-          </View>
+          )}
         </SafeAreaView>
       </GestureHandlerRootView>
     </Modal>
@@ -417,22 +452,20 @@ export function MediaViewerModal({
 }
 
 const styles = StyleSheet.create({
-  noPointerEvents: { pointerEvents: "none" },
   container: { flex: 1, backgroundColor: "#020617" },
   header: {
-    minHeight: 60,
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
+    gap: 4,
+    paddingHorizontal: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: "#334155",
   },
-  headerButton: { minWidth: 72, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 8 },
-  closeButton: { minWidth: 88, backgroundColor: "#172033" },
-  headerButtonText: { color: "#93c5fd", fontWeight: "700" },
+  headerButton: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  done: { backgroundColor: "#1e40af", paddingHorizontal: 14 },
   title: { flex: 1, minWidth: 0, color: "#e2e8f0", fontSize: 13, textAlign: "center" },
-  saveButton: { backgroundColor: "#2563eb" },
+
   saveText: { color: "#fff", fontWeight: "700" },
   disabled: { opacity: 0.55 },
   viewer: { position: "relative", flex: 1, backgroundColor: "#000" },
@@ -477,16 +510,21 @@ const styles = StyleSheet.create({
   hiddenButton: { opacity: 0 },
   moveButtonText: { color: "#fff", fontSize: 42, lineHeight: 44 },
   compactMoveButtonText: { fontSize: 32, lineHeight: 34, opacity: 0.78 },
-  footer: { minHeight: 66, alignItems: "center", justifyContent: "center", gap: 5, padding: 8 },
-  footerActions: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  counter: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+  footer: { alignItems: "center", justifyContent: "center", gap: 5, padding: 8 },
+  hidden: { display: "none" },
+  menu: {
+    position: "absolute",
+    top: 4,
+    right: 8,
+    padding: 5,
+    backgroundColor: "#182234",
+    borderWidth: 1,
+    borderColor: "#334155",
     borderRadius: 14,
-    backgroundColor: "#172033",
+    elevation: 6,
   },
-  counterText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  menuItem: { flexDirection: "row", gap: 12, paddingHorizontal: 14, minHeight: 48, alignItems: "center" },
+  menuText: { color: "#f1f5f9", fontSize: 15 },
+  counterText: { color: "#cbd5e1", fontSize: 12, fontVariant: ["tabular-nums"] },
   message: { color: "#e2e8f0", fontSize: 12 },
-  external: { paddingHorizontal: 14, paddingVertical: 7 },
-  externalText: { color: "#93c5fd", fontSize: 12, textDecorationLine: "underline" },
 });

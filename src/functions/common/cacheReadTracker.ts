@@ -1,7 +1,7 @@
-/** 同じURLへの永続キャッシュ読込を共有し、更新後の古い読込結果を破棄する。 */
+/** 同じURLへのキャッシュ読込を共有し、更新後の古い読込結果を破棄する。 */
 
 /** 進行中の読込だけを追跡する。メモリ解放後は結果を呼出元へ返しても再保持しない。 */
-export function createThreadCacheReadTracker<T>() {
+export function createCacheReadTracker<T>() {
   const pending = new Map<string, { result: Promise<T | null>; canRemember: boolean }>();
 
   return {

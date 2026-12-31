@@ -15,11 +15,13 @@ import {
 import { getMediaSwipeDirection, type MediaSwipeDirection } from "@/functions/media/mediaViewerSwipe";
 import { AndroidAnimatedImage } from "./AndroidAnimatedImage";
 import { CachedMediaImage } from "./CachedMediaImage";
+import { type ImageAdjustments, ImagePresentation } from "./ImageAdjustments";
 
 const MAX_IMAGE_SCALE = 5;
 const RESET_IMAGE_SCALE_THRESHOLD = 1.03;
 
 type ZoomableImageProps = {
+  adjustments: ImageAdjustments;
   height: number;
   item: MediaLink;
   onSwipe: (direction: MediaSwipeDirection) => void;
@@ -53,7 +55,7 @@ function clamp(value: number, minimum: number, maximum: number) {
  * @param props 画像、表示寸法、取得サイズ設定、前後移動の通知先。
  * @returns アニメーション画像にも対応するジェスチャー付きの画像。
  */
-export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }: ZoomableImageProps) {
+export function ZoomableImage({ adjustments, height, imageSizePolicy, item, onSwipe, width }: ZoomableImageProps) {
   const scale = useSharedValue(1);
   const startScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -64,7 +66,7 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   const pinchOriginY = useSharedValue(0);
   const panStartX = useSharedValue(0);
   const panStartY = useSharedValue(0);
-  const previousItemUrlRef = useRef(item.url);
+
   const [nativeAnimatedFailureUrl, setNativeAnimatedFailureUrl] = useState<string | null>(null);
   const [detectedAnimation, setDetectedAnimation] = useState<{
     format: AnimatedImageFormat | null;
@@ -74,17 +76,14 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   const explicitFormat = Platform.OS === "android" ? getExplicitAnimatedImageFormat(url) : null;
   const detected = detectedAnimation?.url === url ? detectedAnimation : null;
   const format = explicitFormat ?? detected?.format;
-  const awaitingAnimation = Platform.OS === "android" && !detected && isGifImageUrl(url);
+  const blocked = isMediaAutoRetryBlocked(url);
+  const shouldDetect =
+    Platform.OS === "android" && explicitFormat === null && !blocked && isAnimatedImageCandidateUrl(url);
+  const awaitingAnimation = shouldDetect && !detected && isGifImageUrl(url);
 
   useEffect(() => {
     setDetectedAnimation(null);
-    if (
-      Platform.OS !== "android" ||
-      explicitFormat !== null ||
-      isMediaAutoRetryBlocked(url) ||
-      !isAnimatedImageCandidateUrl(url)
-    )
-      return;
+    if (!shouldDetect) return;
 
     let cancelled = false;
     void detectAnimatedImageFormat(url).then((format) => {
@@ -93,15 +92,23 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
     return () => {
       cancelled = true;
     };
-  }, [explicitFormat, url]);
+  }, [shouldDetect, url]);
 
+  const previousFrame = useRef({ url: item.url, rotation: adjustments.rotation, width, height });
   useLayoutEffect(() => {
-    if (previousItemUrlRef.current === item.url) return;
-    previousItemUrlRef.current = item.url;
+    const frame = previousFrame.current;
+    if (
+      frame.url === item.url &&
+      frame.rotation === adjustments.rotation &&
+      frame.width === width &&
+      frame.height === height
+    )
+      return;
+    previousFrame.current = { url: item.url, rotation: adjustments.rotation, width, height };
     scale.value = 1;
     translateX.value = 0;
     translateY.value = 0;
-  }, [item.url, scale, translateX, translateY]);
+  }, [item.url, adjustments.rotation, height, width, scale, translateX, translateY]);
 
   const pinchGesture = Gesture.Pinch()
     .onBegin((event) => {
@@ -182,28 +189,30 @@ export function ZoomableImage({ height, imageSizePolicy, item, onSwipe, width }:
   return (
     <GestureDetector gesture={gesture}>
       <Reanimated.View style={[styles.fill, imageStyle]}>
-        {format && nativeAnimatedFailureUrl !== url && !isMediaAutoRetryBlocked(url) ? (
-          <AndroidAnimatedImage
-            url={item.previewUrl}
-            format={format}
-            autoplay
-            onError={() => setNativeAnimatedFailureUrl(item.previewUrl)}
-            style={styles.fill}
-          />
-        ) : (
-          <CachedMediaImage
-            awaitingAnimation={awaitingAnimation}
-            url={item.previewUrl}
-            autoplay
-            contentFit="contain"
-            imageSizePolicy={imageSizePolicy}
-            preserveDisplayOnSourceChange
-            priority="high"
-            statusVariant="dark"
-            style={styles.fill}
-            transition={120}
-          />
-        )}
+        <ImagePresentation width={width} height={height} adjustments={adjustments}>
+          {format && nativeAnimatedFailureUrl !== url && !blocked ? (
+            <AndroidAnimatedImage
+              url={item.previewUrl}
+              format={format}
+              autoplay
+              onError={() => setNativeAnimatedFailureUrl(item.previewUrl)}
+              style={styles.fill}
+            />
+          ) : (
+            <CachedMediaImage
+              awaitingAnimation={awaitingAnimation}
+              url={item.previewUrl}
+              autoplay
+              contentFit="contain"
+              imageSizePolicy={imageSizePolicy}
+              preserveDisplayOnSourceChange
+              priority="high"
+              statusVariant="dark"
+              style={styles.fill}
+              transition={120}
+            />
+          )}
+        </ImagePresentation>
       </Reanimated.View>
     </GestureDetector>
   );

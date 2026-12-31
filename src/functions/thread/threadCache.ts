@@ -1,12 +1,12 @@
 /** DAT本文と解析結果、閲覧履歴の永続保存を管理する。 */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isPuniBoardUrl } from "@/functions/board/puniThreadDefaultName";
+import { createCacheReadTracker } from "@/functions/common/cacheReadTracker";
 import { parseStoredSettingsJson } from "@/functions/common/parseStoredSettingsJson";
 import { INITIAL_LAYOUT_HINT_SCHEMA_VERSION } from "@/functions/common/responseTextMetrics";
 import { createSerialTaskQueue } from "@/functions/common/serialTaskQueue";
 import type { typeParseDat } from "@/functions/dat/parseDat";
 import { clearResponseLayoutCacheKeys } from "@/functions/thread/responseLayoutCacheKey";
-import { createThreadCacheReadTracker } from "@/functions/thread/threadCacheReadTracker";
 import {
   applyThreadEndStates,
   normalizeHistory,
@@ -59,8 +59,8 @@ const PARSED_CACHE_FORMAT_VERSION = 4;
 const PARSED_BODY_SCHEMA_BEFORE_PUNI_NAMES = 5;
 const PARSED_BODY_SCHEMA_VERSION = 6;
 const enqueueHistoryOperation = createSerialTaskQueue();
-const datReads = createThreadCacheReadTracker<ThreadDatCache>();
-const parsedReads = createThreadCacheReadTracker<typeParseDat[]>();
+const datReads = createCacheReadTracker<ThreadDatCache>();
+const parsedReads = createCacheReadTracker<typeParseDat[]>();
 
 type SerializedParsedCacheEntry = Readonly<{
   posts: typeParseDat[];
