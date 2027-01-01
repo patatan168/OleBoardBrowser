@@ -7,25 +7,53 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.abs
 
 /** 画像全体のデコード寸法を制限する。 */
-private fun decodeSample(file: File): Bitmap {
-  val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-  BitmapFactory.decodeFile(file.path, options)
+internal fun decodeSample(stream: FileInputStream, buffers: SafetyBuffers): Bitmap {
+  val options = BitmapFactory.Options().apply {
+    inJustDecodeBounds = true
+    inTempStorage = buffers.decodeScratch
+  }
+  BitmapFactory.decodeStream(stream, null, options)
   require(options.outWidth > 0 && options.outHeight > 0)
   while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 768) {
     options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
   }
+  stream.channel.position(0)
   options.inJustDecodeBounds = false
-  return requireNotNull(BitmapFactory.decodeFile(file.path, options))
+  return requireNotNull(BitmapFactory.decodeStream(stream, null, options))
 }
 
 /** 同じ判定内で全体と中央の配列が重ならないよう、最大3場面分を順に貸し出す。 */
 internal class SafetyBuffers {
+  val decodeScratch = ByteArray(16 * 1024)
+  private val digest = MessageDigest.getInstance("SHA-256")
+  private val scratch = ByteBuffer.allocateDirect(16 * 1024).order(ByteOrder.nativeOrder())
+  private val block = scratch.asIntBuffer()
+
+  /** この依頼が占有する小さな作業領域で、共有テンソルを使わずに画素を照合する。 */
+  fun fingerprint(input: IntArray): ByteBuffer {
+    var offset = 0
+    while (offset < input.size) {
+      val count = minOf(block.capacity(), input.size - offset)
+      block.clear()
+      block.put(input, offset, count)
+      scratch.clear()
+      scratch.limit(count * Int.SIZE_BYTES)
+      digest.update(scratch)
+      offset += count
+    }
+    return ByteBuffer.wrap(digest.digest())
+  }
+
   private val arrays = arrayOfNulls<IntArray>(6)
   private var next = 0
 
@@ -39,7 +67,8 @@ internal class SafetyBuffers {
 
 /** 縮小したRGBから推論入力を作る。 */
 internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, deferCenter: Boolean = false) : AutoCloseable {
-  constructor(file: File, buffers: SafetyBuffers, deferCenter: Boolean) : this(decodeSample(file), buffers, deferCenter)
+  constructor(file: File, buffers: SafetyBuffers, deferCenter: Boolean) :
+    this(file.inputStream().use { decodeSample(it, buffers) }, buffers, deferCenter)
   private val pixels = buffers.take()
   private var source: Bitmap? = null
   private var center: IntArray? = null
@@ -78,6 +107,9 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
     if (!crop) return pixels
     return center ?: readCenter(checkNotNull(source)).also { center = it }
   }
+
+  /** 中央や複数場面の照合は、実際にその推論まで進んだときだけ行う。 */
+  fun fingerprint(crop: Boolean): ByteBuffer = buffers.fingerprint(pixels(crop))
 
   override fun close() {
     source?.recycle()
@@ -123,16 +155,49 @@ internal class SafetyTensorWriter {
   }
 }
 
+/** 同じ画素の推論だけを共有する。異なる画素の計算中にはロックを保持しない。 */
+internal class SafetyPredictionCache<T : Any> {
+  private val entries = LinkedHashMap<Pair<Boolean, ByteBuffer>, CompletableFuture<T>>(64, 0.75f, true)
+
+  fun getOrRun(fingerprint: ByteBuffer, crop: Boolean, predict: () -> T): T {
+    val key = crop to fingerprint
+    val task = CompletableFuture<T>()
+    val existing = synchronized(entries) {
+      entries[key] ?: run {
+        if (entries.size == 64) entries.remove(entries.keys.first())
+        entries[key] = task
+        null
+      }
+    }
+    if (existing != null) return existing.get()
+    try {
+      return predict().also { task.complete(it) }
+    } catch (failure: Throwable) {
+      synchronized(entries) { entries.remove(key, task) }
+      task.completeExceptionally(failure)
+      throw failure
+    }
+  }
+
+  fun clear() = synchronized(entries) { entries.clear() }
+}
+
 /** セッションを再利用し、曖昧な画像だけ中央60%でも再判定する。 */
-internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable {
+internal class SafetyClassifier(private val model: SafetyModel, lowRam: Boolean) : AutoCloseable {
   private var closed = false
+  private val processors = Runtime.getRuntime().availableProcessors()
+  val allowOverlap = processors >= 6 && !lowRam
   private val env = OrtEnvironment.getEnvironment()
   private val session = OrtSession.SessionOptions().use {
     // 次の画像のデコードと描画に CPU を残す。推論中だけ演算間のスレッド再起動を減らす。
-    val parallel = Runtime.getRuntime().availableProcessors() >= 4
-    it.setIntraOpNumThreads(if (parallel) 3 else 2)
+    val threads = when {
+      processors >= 6 -> 4
+      processors >= 4 -> 3
+      else -> 2
+    }
+    it.setIntraOpNumThreads(threads)
     it.setInterOpNumThreads(1)
-    it.addConfigEntry("session.intra_op.allow_spinning", if (parallel) "1" else "0")
+    it.addConfigEntry("session.intra_op.allow_spinning", if (processors >= 4) "1" else "0")
     it.addConfigEntry("session.force_spinning_stop", "1")
     // 初回の作業領域に加えて固定形状用の大きな連続領域を確保するのを避ける。
     it.setMemoryPatternOptimization(false)
@@ -143,44 +208,75 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
     env.createSession(model.bytes, it)
   }
 
-  // モジュール内の推論は直列。全体と中央の両方で同じネイティブ領域を使う。
-  private val writer = SafetyTensorWriter()
-  private val buffer = model.input
-  private val tensor = OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, 224, 224))
-  private val feeds = mapOf("normalized_image" to tensor)
   // 出力先を固定し、判定のたびにJNIで多次元配列を生成する処理を省く。
   private class Output(env: OrtEnvironment, size: Int) {
     val data = ByteBuffer.allocateDirect(size * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
     val tensor = OnnxTensor.createTensor(env, data, longArrayOf(1, size.toLong()))
   }
-  private val probabilities = Output(env, 3)
-  private val semantic = Output(env, 5)
-  private val texture = Output(env, 5)
-  private val art = Output(env, 11)
-  private val cropOutputs = mapOf("probabilities" to probabilities.tensor, "illustration" to art.tensor)
-  private val outputs = cropOutputs + mapOf("semantic" to semantic.tensor, "texture" to texture.tensor)
 
-  private fun run(input: SafetyInput, crop: Boolean): Prediction {
-    writer.write(input.pixels(crop), buffer)
-    session.run(feeds, if (crop) cropOutputs else outputs).close()
-    val scores = FloatArray(if (crop) 3 else 22)
-    probabilities.data.get(scores, 0, 3).rewind()
-    if (!crop) {
-      // 各層の創傷3値と顔・手の参照2値を、判定側の順序に戻す。
-      semantic.data.get(scores, 3, 3).get(scores, 9, 2).rewind()
-      texture.data.get(scores, 6, 3).get(scores, 11, 2).rewind()
-      // イラスト2値に続く流血・人体習作・染み、露出・創傷・正常皮膚・赤い染み、下半身の露出・構図の順。
-      art.data.position(2)
-      art.data.get(scores, 13, 9).rewind()
-      require((16..21).all { scores[it].isFinite() })
+  private val predictions = SafetyPredictionCache<Prediction>()
+  private val primary = Inference(model.input)
+  private val primaryLock = ReentrantLock()
+  private val secondary = lazy {
+    val bytes = ByteBuffer.allocateDirect(model.input.capacity() * Float.SIZE_BYTES)
+    Inference(bytes.order(ByteOrder.nativeOrder()).asFloatBuffer())
+  }
+
+  /** セッションと重みは共有し、同時に実行する2件で入出力テンソルを分ける。 */
+  private fun run(input: SafetyInput, crop: Boolean): Prediction =
+    predictions.getOrRun(input.fingerprint(crop), crop) {
+      val pixels = input.pixels(crop)
+      if (!allowOverlap) primaryLock.lock()
+      else if (!primaryLock.tryLock()) {
+        val extra = secondary.value
+        return@getOrRun synchronized(extra) { extra.predict(pixels, crop) }
+      }
+      try {
+        primary.predict(pixels, crop)
+      } finally {
+        primaryLock.unlock()
+      }
     }
-    require((0..2).all { scores[it] in 0f..1f })
-    val overall = art.data.get(0)
-    val artTexture = art.data.get(1)
-    require(overall.isFinite() && artTexture.isFinite())
-    return Prediction(
-      scores, overall, artTexture, art.data.get(5), art.data.get(9), art.data.get(10), art.data.get(3),
-    )
+
+  /** 同時に1件だけが使う入力変換と出力領域。 */
+  private inner class Inference(private val buffer: FloatBuffer) : AutoCloseable {
+    private val writer = SafetyTensorWriter()
+    private val tensor = OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, 224, 224))
+    private val feeds = mapOf("normalized_image" to tensor)
+    private val probabilities = Output(env, 3)
+    private val semantic = Output(env, 5)
+    private val texture = Output(env, 5)
+    private val art = Output(env, 11)
+    private val cropOutputs = mapOf("probabilities" to probabilities.tensor, "illustration" to art.tensor)
+    private val outputs = cropOutputs + mapOf("semantic" to semantic.tensor, "texture" to texture.tensor)
+
+    fun predict(pixels: IntArray, crop: Boolean): Prediction {
+      writer.write(pixels, buffer)
+      session.run(feeds, if (crop) cropOutputs else outputs).close()
+      val scores = FloatArray(if (crop) 3 else 22)
+      probabilities.data.get(scores, 0, 3).rewind()
+      if (!crop) {
+        // 各層の創傷3値と顔・手の参照2値を、判定側の順序に戻す。
+        semantic.data.get(scores, 3, 3).get(scores, 9, 2).rewind()
+        texture.data.get(scores, 6, 3).get(scores, 11, 2).rewind()
+        // イラスト2値に続く流血・人体習作・染み、露出・創傷・正常皮膚・赤い染み、下半身の露出・構図の順。
+        art.data.position(2)
+        art.data.get(scores, 13, 9).rewind()
+        require((16..21).all { scores[it].isFinite() })
+      }
+      require((0..2).all { scores[it] in 0f..1f })
+      val overall = art.data.get(0)
+      val artTexture = art.data.get(1)
+      require(overall.isFinite() && artTexture.isFinite())
+      return Prediction(
+        scores, overall, artTexture, art.data.get(5), art.data.get(9), art.data.get(10), art.data.get(3),
+      )
+    }
+
+    override fun close() {
+      outputs.values.forEach { it.close() }
+      tensor.close()
+    }
   }
 
   private class Prediction(
@@ -191,7 +287,8 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
   fun classify(input: SafetyInput, stopOnGore: Boolean = false): FloatArray {
     check(!closed)
     val fullImage = run(input, false)
-    val scores = fullImage.values
+    // 中央との合成や創傷補正で再利用元の値を書き換えない。
+    val scores = fullImage.values.copyOf()
     val originalGore = scores[0]
     val originalAdult = scores[1]
     val blood = BloodEvidence(
@@ -271,8 +368,9 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
   override fun close() {
     if (closed) return
     closed = true
-    outputs.values.forEach { it.close() }
-    tensor.close()
+    predictions.clear()
+    primary.close()
+    if (secondary.isInitialized()) secondary.value.close()
     session.close()
     model.close()
   }

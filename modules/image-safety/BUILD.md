@@ -7,12 +7,15 @@
 Android は [固定版](../../plugins/androidLibraries.json) に対応する `runtime/onnxruntime-image-<版>.aar` の Java、JNI、CPU 推論ライブラリを使う。通常のアプリビルドでは同梱ファイルを展開する。Maven の汎用 AAR は使わない。
 
 - [生成スクリプト](../../scripts/build_image_runtime.py) は ONNX Runtime の同じ版から Java と JNI を作成し、[公式の演算削減機能](https://onnxruntime.ai/docs/build/custom.html)で CPU 用の登録を絞る。モデルの 18 種類に加え、端末の最適化で生じる NCHWc の Conv、ReorderInput、ReorderOutput を残す。CPU ごとの最適化は有効にし、学習機能、従来型 ML 演算、追加の実行プロバイダー、テレメトリーは無効にする。
-- FP16 の重みを保持した ORT 形式でモデルを同梱する。[Expo プラグイン](../../plugins/withAndroidPlatformResources.js) で APK 内の `.ort` を非圧縮にし、モデルと入力を一つの領域に配置する。API 27 以降は共有メモリを使い、セッション終了後にマッピングを解放する。共有メモリを確保できない場合は直接バッファに切り替える。
+- FP16 の重みを保持した ORT 形式でモデルを同梱する。[Expo プラグイン](../../plugins/withAndroidPlatformResources.js) で APK 内の `.ort` を非圧縮にする。先頭が8バイト境界にあり、読み取り専用でマッピングできる場合は APK 内の重みを直接参照する。ページサイズは端末から取得し、セッション終了時にマッピングを解放する。
+- 直接参照できない場合や圧縮アセットの場合は、入力領域の後ろにモデルを読み込む。入力用には API 27 以降で共有メモリを使い、確保できないときは直接バッファに切り替える。
 - [JNI ライブラリ](android/src/main/cpp/safety_heap.c) はアプリのビルド時に NDK と CMake 3.22.1 で作る。入力変換では Kotlin の正規化表を使い、RGB 各色の値をモデルの入力領域へ直接書き込む。JNI が利用できない場合は Kotlin で変換する。
 - Android 14 以降は、セッション解放時に `mallopt(M_PURGE_ALL, 0)` を一度呼び、プロセス内の未使用ヒープページを OS に返す。これはアプリ全体に作用する。判定中は実行しない。
 - [配布用告知](../../assets/licenses/) の `onnxruntime-android-<版>.txt` には対応する上流ソース、依存一覧、Eigen のソースと適用パッチ、著作権表示とライセンス本文を収録する。同じ告知を AAR の `META-INF/NOTICE.txt` とアプリの第三者ライセンスに含める。AAR の `META-INF/image-runtime.json` にはビルド元とモデルの SHA-256、NDK の版、演算一覧がある。
 
 同梱の 1.24.3 AAR は統合前の演算セットでコンパイルしたため、現在のモデルが使わない MatMul と ReduceSum も含む。現行モデルの全演算が登録済みであることを確認し、ビルド時のハッシュを `buildModelSha256`、配布対象を `modelSha256` に記録した。再ビルド時は現行モデルから演算一覧を生成する。
+
+推論には、アプリから利用できる論理 CPU が6個以上なら4スレッド、4〜5個なら3スレッド、それ以下なら2スレッドを使う。6個以上で Android の低メモリ端末に該当しない場合、2件の推論が重なるときだけ2組目の入出力テンソルを確保する。セッションと演算用スレッドは共有し、両方の処理が終わってから解放する。モデル準備後は同じ条件で静止画のデコードも最大2件まで並行する。アニメーションと動画の複数場面の展開中は、ほかのデコードを待たせる。同じ画像内の場面は順に判定する。
 
 ### 専用 AAR の再生成
 
@@ -77,4 +80,4 @@ PYTHONPATH=runtime124 python export_ort.py
 
 統合時に注意機構の加重和を行列積に変換し、同じ入力を使う分類器をまとめる。`semantic` と `texture` は創傷3値・参照2値、`illustration` はイラスト2値・流血・人体習作・染み、追加の露出・創傷・正常皮膚・染み、下半身の露出・構図の計 11 値の順。出力順は Android の `SafetyClassifier` と揃える。
 
-中間出力の `image-safety-xs.onnx` は作業ディレクトリに残し、[変換スクリプト](export_ort.py) で検証した `android/src/main/assets/image-safety-xs.ort` だけを同梱する。モデルを置き換えたら [専用 AAR の再生成](#専用-aar-の再生成) を行う。
+中間出力の `image-safety-xs.onnx` は作業ディレクトリに残し、[変換スクリプト](export_ort.py) で検証した `android/src/main/assets/image-safety-xs.ort` だけを同梱する。変換時は1枚固定の入力に合わせ、4つの注意機構の内部を2次元のまま計算する。転置軸と正規化の軸を合わせて28個の形状変換を省き、変換前後の全出力が一致することを確認する。モデルを置き換えたら [専用 AAR の再生成](#専用-aar-の再生成) を行う。

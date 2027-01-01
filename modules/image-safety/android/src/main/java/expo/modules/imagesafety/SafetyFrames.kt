@@ -10,18 +10,42 @@ import com.github.penfeizhou.animation.loader.FileLoader
 import com.github.penfeizhou.animation.webp.decode.WebPDecoder
 import com.github.penfeizhou.animation.webp.decode.WebPParser
 import java.io.File
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
+import kotlin.concurrent.write
 
 /** 拡張子のないGlideキャッシュも内容で識別する。巨大な連続画像は判定不能にする。 */
-internal fun sampleImage(file: File, buffers: SafetyBuffers): List<SafetyInput> {
-  val header = file.inputStream().use { val bytes = ByteArray(32); String(bytes, 0, it.read(bytes).coerceAtLeast(0), Charsets.ISO_8859_1) }
-  val path = file.path
-  val decoder: () -> FrameSeqDecoder<*, *> = when {
+internal fun sampleImage(
+  file: File, buffers: SafetyBuffers, decodeLock: ReentrantReadWriteLock, parallel: Boolean,
+): List<SafetyInput> {
+  val decoder = file.inputStream().use { stream ->
+    val bytes = buffers.decodeScratch
+    val header = String(bytes, 0, stream.read(bytes, 0, 32).coerceAtLeast(0), Charsets.ISO_8859_1)
+    animationDecoder(file.path, header) ?: run {
+      val lock = if (parallel) decodeLock.readLock() else decodeLock.writeLock()
+      return lock.withLock {
+        stream.channel.position(0)
+        listOf(SafetyInput(decodeSample(stream, buffers), buffers, deferCenter = true))
+      }
+    }
+  }
+  return decodeLock.write { sampleAnimation(file, buffers, decoder) }
+}
+
+private fun animationDecoder(path: String, header: String): (() -> FrameSeqDecoder<*, *>)? =
+  when {
     header.startsWith("GIF8") -> { -> GifDecoder(FileLoader(path), null) }
     header.startsWith("\u0089PNG") && APNGParser.isAPNG(path) -> { -> APNGDecoder(FileLoader(path), null) }
     header.startsWith("RIFF") && WebPParser.isAWebP(path) -> { -> WebPDecoder(FileLoader(path), null) }
-    header.startsWith("ftyp",4) && header.contains("avis") -> { -> AVIFDecoder(FileLoader(path), null) }
-    else -> return listOf(SafetyInput(file, buffers, deferCenter = true))
+    header.startsWith("ftyp", 4) && header.contains("avis") -> { -> AVIFDecoder(FileLoader(path), null) }
+    else -> null
   }
+
+/** 複数場面を合成するデコーダーの作業領域は1件分に抑える。 */
+private fun sampleAnimation(
+  file: File, buffers: SafetyBuffers, decoder: () -> FrameSeqDecoder<*, *>,
+): List<SafetyInput> {
+  val path = file.path
   val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeFile(path, options)
   require(file.length() <= 32L * 1024 * 1024 && options.outWidth.toLong() * options.outHeight <= 4_194_304)

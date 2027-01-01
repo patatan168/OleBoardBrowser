@@ -1,5 +1,6 @@
 package expo.modules.imagesafety
 
+import android.app.ActivityManager
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.system.Os
@@ -11,13 +12,20 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** アプリのキャッシュ内だけを読み取り、画像やURLは判定履歴に残さない。 */
 class ImageSafetyModule : Module() {
   private val context get() = requireNotNull(appContext.reactContext)
-  private val inspector = SafetyInspector { loadSafetyClassifier(context.assets) }
+  private val inspector = SafetyInspector {
+    val app = context
+    val lowRam = app.getSystemService(ActivityManager::class.java)?.isLowRamDevice != false
+    loadSafetyClassifier(app.assets, lowRam)
+  }
 
   override fun definition() = ModuleDefinition {
     Name("ImageSafety")
@@ -79,29 +87,30 @@ internal class PendingInspections<K : Any> {
   }
 }
 
-/** 入力バッファを再利用し、画像を開いたかどうかや以前のスコアは保持しない。 */
+/** 入力バッファを再利用する。開示状態や最終判定は保持しない。 */
 internal class SafetyInspector(private val load: () -> SafetyClassifier) : AutoCloseable {
-  private var classifier: SafetyClassifier? = null
+  @Volatile private var classifier: SafetyClassifier? = null
   private val pending = PendingInspections<Pair<List<FileStamp>, Boolean?>>()
   private val available = ArrayBlockingQueue<WeakReference<SafetyBuffers>>(2).apply {
     repeat(2) { add(WeakReference(null)) }
   }
-  private val decodeLock = Any()
+  private val decodeLock = ReentrantReadWriteLock(true)
+  private val lifecycle = ReentrantReadWriteLock(true)
   private var closed = false
 
-  /** 準備・推論・解放は同じロック内で行い、解放後も必要なときだけ再生成する。 */
-  private fun model(): SafetyClassifier {
+  /** 読み取りロックを共有する2件が同時に初期化しないようにする。 */
+  @Synchronized private fun model(): SafetyClassifier {
     check(!closed)
     return classifier ?: load().also { classifier = it }
   }
 
-  @Synchronized fun prepare() {
-    model()
+  fun prepare() {
+    lifecycle.read { model() }
   }
 
   /** 処理中の推論が終了してから、セッションと入出力テンソルを手放す。 */
-  @Synchronized fun release() {
-    val previous = classifier ?: return
+  fun release() = lifecycle.write {
+    val previous = classifier ?: return@write
     classifier = null
     previous.close()
     if (!closed && Build.VERSION.SDK_INT >= 34) SafetyNative.trim()
@@ -113,17 +122,19 @@ internal class SafetyInspector(private val load: () -> SafetyClassifier) : AutoC
     return pending.submit(source to hideGore) { inspectFiles(files, hideGore, source) }.get()
   }
 
-  /** 前の推論中に次の1件をデコードする。重いアニメーションの展開同士は重ねない。 */
+  /** 静止画だけ並列に展開し、アニメーションと動画の展開同士は重ねない。 */
   private fun inspectFiles(files: List<File>, hideGore: Boolean?, source: List<FileStamp>?): Map<String, Double> {
     val buffers = available.take().get() ?: SafetyBuffers()
     try {
       buffers.reset()
-      val frames = synchronized(decodeLock) {
-        if (files.size == 1) sampleImage(files.first(), buffers)
-        else files.map { SafetyInput(it, buffers, deferCenter = false) }
+      val frames = if (files.size == 1) {
+        val parallel = classifier?.allowOverlap == true
+        sampleImage(files.first(), buffers, decodeLock, parallel)
+      } else decodeLock.write {
+        files.map { SafetyInput(it, buffers, deferCenter = false) }
       }
       try {
-        return synchronized(this) {
+        return lifecycle.read {
           check(!closed)
           // 推論待ちの間に原本が差し替わった場合も判定不能にする。
           if (source != null) check(source == sourceKey(files))
@@ -137,7 +148,7 @@ internal class SafetyInspector(private val load: () -> SafetyClassifier) : AutoC
     }
   }
 
-  /** 共有テンソルへの書き込みから全場面の集計までを直列にする。 */
+  /** 画像間の並行処理を許可し、各画像内の場面は順に判定する。 */
   private fun predict(frames: List<SafetyInput>, hideGore: Boolean?): Map<String, Double> {
     val model = model()
     val scores = model.classify(frames.first(), hideGore == true)
@@ -151,7 +162,7 @@ internal class SafetyInspector(private val load: () -> SafetyClassifier) : AutoC
     return mapOf("gore" to scores[0].toDouble(), "adult" to scores[1].toDouble())
   }
 
-  @Synchronized override fun close() {
+  override fun close() = lifecycle.write {
     closed = true
     release()
   }

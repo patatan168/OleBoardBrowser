@@ -1,6 +1,36 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <malloc.h>
+#include <stdint.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// APK 内のモデルを読み取り専用で参照する。ページ境界より後ろのモデル部分だけを Java に渡す。
+JNIEXPORT jobject JNICALL
+Java_expo_modules_imagesafety_SafetyNative_mapAsset(
+        JNIEnv *env, jobject instance, jint fd, jlong offset, jint length) {
+    if (fd < 0 || offset < 0 || length <= 0 || offset % 8 != 0) return NULL;
+    struct stat64 status;
+    if (fstat64(fd, &status) != 0 || offset > status.st_size - length) return NULL;
+    size_t prefix = offset % getpagesize();
+    size_t size = prefix + (size_t)length;
+    void *base = mmap64(NULL, size, PROT_READ, MAP_PRIVATE, fd, offset - (jlong)prefix);
+    if (base == MAP_FAILED) return NULL;
+    jobject buffer = (*env)->NewDirectByteBuffer(env, (char *)base + prefix, length);
+    if (!buffer) munmap(base, size);
+    return buffer;
+}
+
+// mapAsset が返したバッファを、セッションを閉じた後に一度だけ解放する。
+JNIEXPORT void JNICALL
+Java_expo_modules_imagesafety_SafetyNative_unmapAsset(JNIEnv *env, jobject instance, jobject buffer) {
+    void *data = (*env)->GetDirectBufferAddress(env, buffer);
+    jlong length = (*env)->GetDirectBufferCapacity(env, buffer);
+    if (!data || length <= 0) return;
+    size_t prefix = (uintptr_t)data % getpagesize();
+    munmap((char *)data - prefix, prefix + (size_t)length);
+}
 
 // セッション解放後に一度だけ、プロセスの未使用ページを OS に返す。割り当て方針は変えない。
 JNIEXPORT void JNICALL

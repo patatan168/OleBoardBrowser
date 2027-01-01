@@ -6,7 +6,8 @@ Ole Board Browser fixed batch size to one and pre-optimized the graph with
 ONNX Runtime 1.24.3 (extended CPU optimizations). Large convolution and
 linear weights are stored as float16 and cast to float32 for inference.
 The 20 exact GELU expressions are fused into ONNX Runtime Gelu operators.
-Attention normalization uses broadcasting and shares repeated reshapes.
+Attention uses two-dimensional matrices and broadcast normalization
+to remove 28 redundant reshapes for single-image inference.
 Four attention weighted sums use fused matrix products. Linear classifiers
 sharing the same features are grouped into two five-column outputs and one eleven-column output.
 RGB normalization is performed by the Android input writer.

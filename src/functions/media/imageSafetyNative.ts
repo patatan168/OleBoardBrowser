@@ -65,7 +65,7 @@ export function releaseImageSafety() {
   releasing = request;
 }
 
-/** 推論中の1件と次のデコード用の1件だけを渡し、画面外に出た待機分は省く。 */
+/** ネイティブ側に同時に渡すのは2件までとし、画面外に出た待機分は省く。 */
 export async function inspectThumbnail(
   source: string | ImageSource,
   url: string,

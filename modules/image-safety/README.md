@@ -34,9 +34,11 @@
 
 短い場面を見逃したり、通常の画像を隠したりすることがあります。スコアは確率ではありません。
 
+同じ画像をポップアップなどで再表示するときも、ファイルから画素を読み直します。全体と中央を別々に照合し、縮小後の画素の SHA-256 が一致した部分だけモデルの出力を再利用します。補正と非表示の判定は毎回行います。照合用の値と補正前の出力は合計64入力分までメモリに保持し、モデルの解放時に破棄します。
+
 ## 画像判定専用ランタイム
 
-[Image Safety Classifier XS](https://huggingface.co/OwenElliott/image-safety-classifier-xs/tree/2b33625727f94d117e9896bec2521d8fa030caa2) に、創傷・流血・肌・イラストを見分ける補正を加えています。アニメ調の人物の着衣と露出も、同じ推論で見分けます。自作の学習例には上半身の露出に加えて、腰から脚を中心に描いた露出・短パン・水着の比較も含みます。実写や構図の異なる絵では見逃しや誤検知が起こり得ます。学習は端末上では行いません。判定には CPU 専用の ONNX Runtime を使い、推論中に次の 1 件を準備します。
+[Image Safety Classifier XS](https://huggingface.co/OwenElliott/image-safety-classifier-xs/tree/2b33625727f94d117e9896bec2521d8fa030caa2) に、創傷・流血・肌・イラストを見分ける補正を加えています。アニメ調の人物の着衣と露出も、同じ推論で見分けます。自作の学習例には上半身の露出に加えて、腰から脚を中心に描いた露出・短パン・水着の比較も含みます。実写や構図の異なる絵では見逃しや誤検知が起こり得ます。学習は端末上では行いません。判定には CPU 専用の ONNX Runtime を使い、推論中に次の1件を準備します。利用できる論理 CPU が6個以上で、Android が低メモリ端末と判定していない場合は、最大2件を同時に判定します。モデル準備後は静止画の読み込みも2件まで並行して進めます。
 
 - [判定処理](android/src/main/java/expo/modules/imagesafety/SafetyClassifier.kt)・[非表示の条件](../../src/functions/media/imageSafety.ts)
 - [モデルの出典と利用条件](android/src/main/assets/image-safety-NOTICE)・[ライブラリの告知](../../assets/licenses/)
