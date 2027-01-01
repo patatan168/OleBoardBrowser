@@ -1,4 +1,4 @@
-image-safety-xs.onnx is a modified version of Image Safety Classifier XS
+image-safety-xs.ort is a modified version of Image Safety Classifier XS
 by Owen Elliott (MIT, see image-safety-LICENSE).
 https://huggingface.co/OwenElliott/image-safety-classifier-xs/tree/2b33625727f94d117e9896bec2521d8fa030caa2
 
@@ -7,7 +7,10 @@ ONNX Runtime 1.24.3 (extended CPU optimizations). Large convolution and
 linear weights are stored as float16 and cast to float32 for inference.
 The 20 exact GELU expressions are fused into ONNX Runtime Gelu operators.
 Attention normalization uses broadcasting and shares repeated reshapes.
+Four attention weighted sums use fused matrix products. Linear classifiers
+sharing the same features are grouped into two five-column outputs and one eleven-column output.
 RGB normalization is performed by the Android input writer.
+The graph is serialized in ORT format with ONNX Runtime 1.24.3.
 
 Ole Board Browser added pooling, linear classifiers and similarity scores
 for wounds and normal controls. Training data for the added weights only
@@ -48,3 +51,39 @@ Ole Board Browser trained an additional linear classifier for blood-like
 patterns on the 32 CC0 portraits and 128 CC0 anime images identified above.
 Procedural stain patterns and red control regions were synthesized on these
 images. No external blood textures or evaluation images were used for fitting.
+
+Ole Board Browser further extended the evidence output with two linear
+classifiers trained only on CC0 inputs and procedural patterns. Sources:
+- The same 32 portraits and 48 figure studies from The Cleveland Museum
+  of Art identified in museum_art.csv (CC0 1.0, link above).
+- The 128 original images referenced in anime_faces.csv and 319 additional
+  clothing examples selected by caption from train-00001-of-00042.parquet
+  of the same alfredplpl Anime with caption CC-0 revision (CC0 1.0).
+Full and center views were used for the figure-study comparison. For stain
+recognition, the controls also included synthetic red regions matched to
+synthetic stains on the 479 non-study originals. No evaluation data was
+used to fit the coefficients. No images or per-image features are bundled.
+
+Ole Board Browser added four linear classifiers for illustrated exposure,
+wounds, healthy skin and red stains. Features from the existing network
+were fitted on 224x224 RGB inputs. Additional training sources:
+- Original procedural illustrations of fictional adults aged 25 to 45,
+  512 matching pairs of clothed and exposed upper bodies. No third-party
+  illustrations, fonts or image generators were used to create these pairs.
+- 324 and 328 clothed illustrations from shards 00002 and 00003 of the
+  alfredplpl CC0 dataset above. The first shard also supplied backgrounds
+  for 648 pairs of synthetic stains and matching red control regions.
+- 26 figure studies and 260 controls from The Cleveland Museum of Art
+  (CC0, see additional_art.csv for accession numbers and hashes).
+- 822 wound images and 900 healthy controls from Md Masudul Islam,
+  Lower Limb and Feet Wound Image Dataset for Medical Analysis, v3,
+  https://doi.org/10.17632/hsj38fwnvr.3 (CC BY 4.0, link above).
+Only the fitted parameters are distributed in the app. No evaluation
+images, training images or per-image features are included.
+
+Ole Board Browser added two linear outputs for lower-body exposure and
+framing. Training used 384 original triplets (shorts, swimwear and uncovered
+lower body) of fictional adults, generated without third-party assets.
+Controls reused 128 upper-body pairs from the original training split and
+the same 319 CC0 clothing examples from alfredplpl shard 00001 above.
+No development or test images were used to fit the weights.

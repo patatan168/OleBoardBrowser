@@ -1,6 +1,9 @@
 /** メディア・操作設定の読み込みと、即時反映を伴う保存をホーム画面から分離する。 */
 import { startTransition, useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { createLoadedSettingsQueue } from "@/functions/common/loadedSettingsQueue";
+import { registerRuntimeMemoryCleanup } from "@/functions/common/runtimeMemoryCleanup";
+import { releaseImageSafety } from "@/functions/media/imageSafetyNative";
 import {
   DEFAULT_MEDIA_DISPLAY_SETTINGS,
   loadMediaDisplaySettings,
@@ -44,6 +47,16 @@ const pendingMediaSettings = { ...DEFAULT_MEDIA_DISPLAY_SETTINGS, previewSetting
 /** 設定の連続保存と失敗時の復元を管理し、バックアップ用に保存待機と値の採用も提供する。 */
 export function useHomeDisplaySettings(onError: (summary: string, detail: string) => void) {
   const media = useDisplaySetting(pendingMediaSettings, loadMediaDisplaySettings, saveMediaDisplaySettings, onError);
+  // モデル準備は最初の判定対象のサムネイルに任せ、ここでは解放の契機だけ登録する。
+  const filterEnabled = !media.value.previewSettingsPending && (media.value.hideGore || media.value.hideAdult);
+  useEffect(() => {
+    if (Platform.OS !== "android" || !filterEnabled) return;
+    const unregister = registerRuntimeMemoryCleanup("imageSafety", releaseImageSafety);
+    return () => {
+      unregister();
+      releaseImageSafety();
+    };
+  }, [filterEnabled]);
   const interaction = useDisplaySetting(
     DEFAULT_INTERACTION_SETTINGS,
     loadInteractionSettings,

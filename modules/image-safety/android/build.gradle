@@ -17,6 +17,13 @@ androidComponents {
 
 android {
   namespace "expo.modules.imagesafety"
+  ndkVersion rootProject.ext.ndkVersion
+  externalNativeBuild {
+    cmake {
+      path file("src/main/cpp/CMakeLists.txt")
+      version "3.22.1"
+    }
+  }
   defaultConfig {
     consumerProguardFiles 'consumer-rules.pro'
     versionCode 1
@@ -25,6 +32,19 @@ android {
 }
 
 def oleLibraries = new groovy.json.JsonSlurper().parse(file('../../../plugins/androidLibraries.json'))
+def runtimeVersion = oleLibraries.onnxRuntime.tokenize(':').last()
+def runtimeArchive = file("../runtime/onnxruntime-image-${runtimeVersion}.aar")
+def runtimeOutput = layout.buildDirectory.dir('generated/imageRuntime')
+// ライブラリモジュールからローカル AAR を直接参照すると、親の AAR に JNI が入らない。
+def extractRuntime = tasks.register('extractImageRuntime', Sync) {
+  from(zipTree(runtimeArchive)) {
+    include 'classes.jar', 'jni/**/*.so'
+  }
+  into runtimeOutput
+}
+android.sourceSets.main.jniLibs.srcDir(runtimeOutput.get().dir("jni").asFile)
+// AGP は jniLibs の srcDir から生成タスクを推論しない。
+tasks.named("preBuild").configure { dependsOn(extractRuntime) }
 
 dependencies {
   testImplementation oleLibraries.junit
@@ -32,5 +52,5 @@ dependencies {
   ["gif", "awebp", "apng", "avif"].each { format ->
     implementation "com.github.penfeizhou.android.animation:${format}:${oleLibraries.expo.animationVersion}"
   }
-  implementation oleLibraries.onnxRuntime
+  implementation files(runtimeOutput.map { it.file('classes.jar') }).builtBy(extractRuntime)
 }

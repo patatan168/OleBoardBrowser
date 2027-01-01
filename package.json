@@ -1,7 +1,7 @@
 {
   "name": "ole-board-browser",
   "main": "expo-router/entry",
-  "version": "2.20.0",
+  "version": "2.20.1",
   "license": "GPL-3.0-only",
   "dependencies": {
     "@expo/ui": "58.2.1",
@@ -67,6 +67,7 @@
     "licenses:generate": "node ./scripts/generate-third-party-licenses.mjs",
     "licenses:check": "node ./scripts/generate-third-party-licenses.mjs --check",
     "lib-upd": "bash ./scripts/update-expo-libraries.sh",
+    "image-safety:runtime": "mise exec python@3.11 -- python scripts/build_image_runtime.py",
     "test": "node ./scripts/run-tests.mjs",
     "test:file": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test",
     "android": "expo start --android",

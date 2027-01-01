@@ -1,6 +1,6 @@
 /** サムネイル、保存先、回線別取得、モザイクの設定画面。 */
 import { useEffect, useRef, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { NumericStepper } from "@/components/common/NumericStepper";
 import { MediaCacheSettingsCard } from "@/components/media/MediaCacheSettingsCard";
 import { settingsPanelStyles } from "@/components/settings/settingsPanelStyles";
@@ -321,25 +321,6 @@ export function MediaSettingsPanel({ settings, onSave }: Props) {
               />
             </View>
           ))}
-          <Pressable
-            accessibilityRole="button"
-            style={[styles.segment, isDark && styles.segmentDark]}
-            onPress={() =>
-              Alert.alert("判定履歴を削除", "保存した判定結果をすべて削除します。", [
-                { text: "キャンセル" },
-                {
-                  text: "削除",
-                  onPress: () =>
-                    void imageSafety
-                      ?.clear()
-                      .then(() => Alert.alert("判定履歴を削除しました"))
-                      .catch(() => setError("判定履歴を削除できませんでした")),
-                },
-              ])
-            }
-          >
-            <Text style={[styles.segmentLabel, isDark && settingsPanelStyles.textDark]}>判定履歴を削除</Text>
-          </Pressable>
         </View>
       )}
       {error && <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text>}

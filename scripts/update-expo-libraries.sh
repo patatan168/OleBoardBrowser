@@ -29,7 +29,7 @@ fi
 cd "${project_directory}"
 
 if [[ "${allow_dirty}" != "--allow-dirty" ]] && command -v git >/dev/null 2>&1; then
-  readonly inputs=(mise.toml package.json package-lock.json biome.json plugins/androidLibraries.json 'assets/licenses/*.txt')
+  readonly inputs=(mise.toml package.json package-lock.json biome.json plugins/androidLibraries.json 'assets/licenses/*.txt' 'modules/image-safety/runtime/*.aar')
   if ! git diff --quiet -- "${inputs[@]}" ||
     ! git diff --cached --quiet -- "${inputs[@]}"; then
     echo "エラー: mise.toml、npm・Androidの依存定義、Biome設定またはライセンスに未コミットの変更があります。" >&2

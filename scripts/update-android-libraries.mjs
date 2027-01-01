@@ -1,7 +1,7 @@
 /** Android独自の依存は安定版を選び、Expoと共有する依存は導入済みSDKに揃える。 */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -126,8 +126,20 @@ export async function imageLibraryLicense(name, version, get = download) {
   return `${texts.join("\n\n")}\n`;
 }
 
+/** 固定版の変更時だけ、配布用の告知と同じタグから画像判定用 AAR を作成する。 */
+function buildImageRuntime(root, version) {
+  execFileSync(
+    "mise",
+    ["exec", "python@3.11", "--", "python", "scripts/build_image_runtime.py", "--version", version],
+    {
+      cwd: root,
+      stdio: "inherit",
+    },
+  );
+}
+
 /** 全候補の解決が成功してから、ライセンスと固定版を保存する。 */
-export async function updateAndroidLibraries(root, get = download) {
+export async function updateAndroidLibraries(root, get = download, buildRuntime = buildImageRuntime) {
   const file = join(root, "plugins/androidLibraries.json");
   const current = JSON.parse(await readFile(file, "utf8"));
   const { expo, ...independent } = current;
@@ -158,17 +170,29 @@ export async function updateAndroidLibraries(root, get = download) {
     })),
   );
   const created = [];
+  const runtime = changes.find(([name]) => name === "onnxruntime-android");
+  const archive = (version) => join(root, "modules/image-safety/runtime", `onnxruntime-image-${version}.aar`);
   try {
     for (const { path, text } of licenses) {
       await writeFile(path, text, { flag: "wx" });
       created.push(path);
     }
+    if (runtime) {
+      const [, , version] = runtime;
+      const output = archive(version);
+      if (await stat(output, { throwIfNoEntry: false })) throw new Error(`更新先の AAR が既にあります: ${output}`);
+      created.push(output);
+      await buildRuntime(root, version);
+      const info = await stat(output);
+      if (!info.isFile() || !info.size) throw new Error("画像判定用 AAR が空です。");
+    }
     await writeFile(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
     await rename(`${file}.tmp`, file);
   } catch (error) {
-    await Promise.all(created.map((path) => unlink(path)));
+    await Promise.all(created.map((path) => rm(path, { force: true })));
     throw error;
   }
+  if (runtime) await rm(archive(runtime[1]), { force: true });
   for (const { oldPath } of licenses) if (oldPath) await rm(oldPath, { force: true });
 }
 

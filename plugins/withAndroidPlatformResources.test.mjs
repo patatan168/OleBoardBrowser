@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import resources from "./withAndroidPlatformResources.js";
 
+test("モデルを非圧縮にし、再生成でも既存の非圧縮設定を維持する", () => {
+  const gradle = 'android { androidResources { noCompress.add("tflite") } }';
+  const result = resources.storeOrtAssets(gradle);
+  assert.equal(result, `${gradle}\nandroid.androidResources.noCompress.add("ort")\n`);
+  assert.equal(resources.storeOrtAssets(result), result);
+});
+
 test("Wi-Fiとカメラは任意とし、既存の権限除外と他の機能は維持する", () => {
   const manifest = {
     "uses-permission": [{ $: { "android:name": "android.permission.CAMERA", "tools:node": "remove" } }],

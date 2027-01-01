@@ -7,25 +7,22 @@ import * as safety from "../../functions/media/imageSafety.ts";
 const settings = { hideGore: true, hideAdult: false, hideUnclassified: true };
 const sample = { gore: 0.41, adult: 0.55 };
 
-test("画像判定は注意返信がある場合だけグロのしきい値を下げる", () => {
-  const reason = (changes = {}, options = {}, warnings = 0) =>
-    safety.hiddenImageReason({ ...sample, ...changes }, { ...settings, ...options }, warnings);
-  assert.equal(reason(), null);
-  assert.match(reason({}, { hideAdult: true }), /アダルト/);
-  assert.match(reason({}, {}, 1), /グロ/);
-  assert.equal(reason({ gore: 0.39 }, {}, 1), null);
-  assert.match(reason({ gore: 0.5 }), /グロ/);
-  assert.equal(reason({ gore: 0.499 }), null);
-  assert.match(reason({ gore: 0.4 }, {}, 1), /グロ/);
-  assert.match(reason({ adult: 0.5 }, { hideAdult: true }), /アダルト/);
-  assert.equal(reason({ adult: 0.499 }, { hideGore: false, hideAdult: true }, 1), null);
-  assert.equal(safety.hiddenImageReason(null, settings, 0), "判定できません");
-  assert.equal(safety.hiddenImageReason(null, { ...settings, hideUnclassified: false }, 0), null);
+test("グロは0.4、アダルトは0.5を含めて非表示にする", () => {
+  const reason = (changes = {}, options = {}) =>
+    safety.hiddenImageReason({ ...sample, ...changes }, { ...settings, ...options });
+  assert.equal(reason({ gore: 0.399 }), null);
+  assert.match(reason({ gore: 0.4 }), /グロ/);
+  assert.match(reason({}, { hideAdult: true }), /グロ/);
+  assert.equal(reason({}, { hideGore: false }), null);
+  assert.match(reason({ gore: 0.399, adult: 0.5 }, { hideAdult: true }), /アダルト/);
+  assert.equal(reason({ adult: 0.499 }, { hideGore: false, hideAdult: true }), null);
+  assert.equal(safety.hiddenImageReason(null, settings), "判定できません");
+  assert.equal(safety.hiddenImageReason(null, { ...settings, hideUnclassified: false }), null);
 });
 
 test("判定中は隠し、初回タップは開示だけに使い、破棄された画像の遅延判定を無視する", async () => {
   const f = componentFixture();
-  let action, finish, signal, concealed, loaded;
+  let action, finish, signal, concealed, loaded, priority;
   const register = (next) => {
     action = next;
     return () => {
@@ -40,7 +37,9 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
       "react-native": { StyleSheet: { create: (x) => x }, View: "View", Text: "Text" },
       "@/functions/media/imageSafety": safety,
       "@/functions/media/imageSafetyNative": {
-        inspectThumbnail: (_source, _url, s) => {
+        prepareImageSafety: () => {},
+        inspectThumbnail: (_source, _url, s, _video, hideGore) => {
+          priority = hideGore;
           signal = s;
           return new Promise((resolve) => {
             finish = resolve;
@@ -51,11 +50,10 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
     },
     { AbortController },
   );
-  const render = () =>
+  const render = (options = settings) =>
     f.render(ImageSafetyGate, {
-      settings,
+      settings: options,
       url: "a",
-      warnings: 0,
       children: (hidden, onLoad) => {
         concealed = hidden;
         loaded = onLoad;
@@ -76,6 +74,42 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
   assert.equal(concealed, false);
   assert.equal(action.onPress, undefined);
   assert.equal(action.hint, "長押しで再取得");
+  const adultOnly = { ...settings, hideGore: false, hideAdult: true };
+  render(adultOnly);
+  assert.equal(concealed, false);
+  assert.equal(priority, true);
+  f.render(() => null);
+  render();
+  loaded("a");
+  finish({ gore: 0.4, adult: 0 });
+  await Promise.resolve();
+  render(adultOnly);
+  assert.equal(concealed, true);
+  assert.equal(priority, false);
+  finish({ gore: 0, adult: 0.5 });
+  await Promise.resolve();
+  render(adultOnly);
+  assert.match(action.label, /アダルト/);
+  f.render(() => null);
+  render();
+  // 開示した画像も、同じスレッドで再マウントされたら再判定する。
+  assert.equal(concealed, true);
+  loaded("a");
+  finish({ ...sample, gore: 0.9 });
+  await Promise.resolve();
+  render();
+  assert.equal(concealed, true);
+  assert.equal(typeof action.onPress, "function");
+  action.onPress();
+  render();
+  assert.equal(concealed, false);
+  f.render(() => null);
+  render();
+  loaded("a");
+  finish({ ...sample, gore: 0.39 });
+  await Promise.resolve();
+  render();
+  assert.equal(concealed, false);
   f.render(() => null);
   render();
   loaded("b");

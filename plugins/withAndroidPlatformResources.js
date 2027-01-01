@@ -1,7 +1,13 @@
 /** Expoが生成したテーマをAndroidのAPI別に分け、任意のハードウェアを明示する。 */
 const { copyFile, mkdir } = require("node:fs/promises");
 const path = require("node:path");
-const { withAndroidManifest, withAndroidStyles, XML } = require("@expo/config-plugins");
+const { withAndroidManifest, withAndroidStyles, withAppBuildGradle, XML } = require("@expo/config-plugins");
+
+/** モデルを共有メモリへ直接読み込めるように、APK での ORT 圧縮を省く。 */
+function storeOrtAssets(contents) {
+  const rule = 'android.androidResources.noCompress.add("ort")';
+  return contents.includes(rule) ? contents : `${contents}\n${rule}\n`;
+}
 
 /** Wi-Fiやカメラを搭載しない端末でも配布対象にする。権限の追加は行わない。 */
 function setOptionalHardware(manifest) {
@@ -36,6 +42,10 @@ function splitAndroidStyles(styles) {
 
 /** Expo標準の起動テーマが生成された後に、バージョン別の設定を書き出す。 */
 function withAndroidPlatformResources(config) {
+  config = withAppBuildGradle(config, (mod) => {
+    mod.modResults.contents = storeOrtAssets(mod.modResults.contents);
+    return mod;
+  });
   config = withAndroidManifest(config, (mod) => {
     setOptionalHardware(mod.modResults.manifest);
     return mod;
@@ -59,5 +69,6 @@ function withAndroidPlatformResources(config) {
 }
 
 module.exports = withAndroidPlatformResources;
+module.exports.storeOrtAssets = storeOrtAssets;
 module.exports.splitAndroidStyles = splitAndroidStyles;
 module.exports.setOptionalHardware = setOptionalHardware;

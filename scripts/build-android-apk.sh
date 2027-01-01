@@ -328,6 +328,7 @@ verify_and_copy_abi_apks() {
       echo "エラー: ${abi}のAPKの署名またはABIが一致しません。" >&2
       return 1
     fi
+    "${node_executable}" "${project_directory}/scripts/verify-image-runtime.mjs" "${apk}" "${abi}"
     cp -- "${apk}" "${destination}/ole-board-browser-${abi}.apk"
   done
 }
@@ -437,6 +438,8 @@ write_aab_build_info() {
 
 "${node_executable}" "${project_directory}/scripts/generate-media-cache-policy.mjs" --check
 
+"${node_executable}" "${project_directory}/scripts/verify-image-runtime.mjs"
+
 if ! "${eas_cli_command[@]}" whoami >/dev/null 2>&1; then
   echo "エラー: EASへログインしていません。次のコマンドを実行してください。" >&2
   echo "mise exec -- npx --yes --min-release-age=0 ${eas_cli_package} login --no-browser" >&2
@@ -472,6 +475,7 @@ python3 "${project_directory}/scripts/device/standalone_manifest.py" \
 if [[ "${artifact_type}" == "apk" ]]; then
   "${android_build_tools_directory}/apksigner" verify --verbose "${output_artifact}"
   "${android_build_tools_directory}/aapt" dump badging "${output_artifact}" | sed -n '1p'
+  "${node_executable}" "${project_directory}/scripts/verify-image-runtime.mjs" "${output_artifact}"
   if [[ -n "${ORE_ANDROID_ABI_APK_DIRECTORY:-}" ]]; then
     verify_and_copy_abi_apks "${ORE_ANDROID_ABI_APK_DIRECTORY}"
   fi
@@ -486,6 +490,7 @@ else
   fi
   verify_and_copy_r8_mapping
   verify_aab_with_bundletool
+  "${node_executable}" "${project_directory}/scripts/verify-image-runtime.mjs" "${output_artifact}"
   write_aab_build_info
 fi
 sha256sum "${output_artifact}"

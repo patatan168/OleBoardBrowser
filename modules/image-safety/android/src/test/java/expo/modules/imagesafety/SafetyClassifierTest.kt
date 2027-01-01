@@ -5,21 +5,491 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun stopOnlyWhenTheHighestPriorityReasonIsFixed() {
+    val adult = floatArrayOf(0.399f, 0.5f)
+    assertEquals(false, displayReasonFixed(adult, true))
+    assertEquals(true, displayReasonFixed(adult, false))
+    val gore = floatArrayOf(0.4f, 0.499f)
+    assertEquals(true, displayReasonFixed(gore, true))
+    assertEquals(false, displayReasonFixed(gore, false))
+    assertEquals(false, displayReasonFixed(floatArrayOf(1f, 1f), null))
+  }
+
+  @Test fun uncertainGoreStillRequiresTheCenter() {
+    val scores = FloatArray(22)
+    val blood = BloodEvidence(IntArray(0))
+    scores[0] = 0.599f
+    assertEquals(false, guaranteedGore(scores, 0f, blood))
+    scores[0] = 0.6f
+    assertEquals(true, guaranteedGore(scores, 0f, blood))
+    scores[0] = 0.1f
+    scores[3] = 3f
+    scores[6] = 3f
+    scores[7] = 0.86f
+    scores[15] = -6f
+    assertEquals(true, guaranteedGore(scores, 0f, blood))
+    assertEquals(false, guaranteedGore(scores, 4f, blood))
+  }
+
+  @Test fun earlyGoreSurvivesCenterAndPersonCorrections() {
+    val random = kotlin.random.Random(71)
+    val blood = BloodEvidence(IntArray(224 * 224) { if (it % 4 == 0) 0x640606 else 0 })
+    var skipped = 0
+    repeat(2000) {
+      val full = FloatArray(22) { random.nextFloat() }
+      for (i in listOf(3, 6, 13, 15, 17, 18, 19)) full[i] = random.nextFloat() * 16f - 8f
+      full[0] *= 0.82f
+      val overall = random.nextFloat() * 10f - 5f
+      val original = full.copyOf()
+      if (!guaranteedGore(full, overall, blood)) return@repeat
+      skipped++
+      assertArrayEquals(original, full, 0f)
+      for (center in floatArrayOf(0f, 0.2f, 0.7499f, 0.75f, 1f)) {
+        val scores = full.copyOf()
+        val combined = combineScore(full[0], center)
+        scores[0] = combined
+        scores[1] = combineScore(full[1], 1f - center)
+        applyWoundEvidence(scores, full[0])
+        val gore = refineGore(scores, full[0], combined, overall, blood)
+        assertEquals(true, gore >= 0.4f || hasAdditionalGoreEvidence(scores, overall, blood))
+      }
+    }
+    assertEquals(true, skipped > 0)
+  }
+
+  @Test fun complementaryWoundSignalsNeedStrongSimilarityAndWeakNormalEvidence() {
+    val scores = FloatArray(22).apply {
+      this[3] = -0.5f
+      this[6] = 3f
+      this[7] = 0.89f
+      this[17] = 1.5f
+      this[18] = -1f
+    }
+    fun detects() = hasAdditionalGoreEvidence(scores, 1f, BloodEvidence(IntArray(0)))
+    assertEquals(true, detects())
+    for (index in listOf(6, 7, 17, 18)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(false, detects())
+      scores[index] = saved
+    }
+    scores[3] = -1f
+    scores[6] = 4f
+    assertEquals(false, detects())
+  }
+
+  @Test fun additionalBloodDetectionNeedsColorBoundariesAndModelAgreement() {
+    val scores = FloatArray(22).apply {
+      this[3] = 2f
+      this[6] = 1f
+      this[11] = 0.9f
+    }
+    val pixels = IntArray(224 * 224)
+    fun detects() = hasAdditionalGoreEvidence(scores, 1f, BloodEvidence(pixels))
+    for (i in pixels.indices step 128) pixels[i] = 0xff650f10.toInt()
+    assertEquals(true, detects())
+    scores[9] = 0.5f
+    assertEquals(false, detects())
+    scores[9] = 0f
+    scores[13] = -4f
+    assertEquals(false, detects())
+    scores[13] = 0f
+    scores[4] = -0.4f
+    assertEquals(false, detects())
+    scores[4] = 0f
+    pixels.fill(0xff650f10.toInt())
+    assertEquals(false, detects())
+  }
+
+  @Test fun largeStainsCanMixDarkAndLightRedButCannotBeAllLightRed() {
+    val pixels = IntArray(224 * 224)
+    for (i in pixels.indices step 8) pixels[i] = 0xffaf0f10.toInt()
+    assertEquals(false, BloodEvidence(pixels).hasDarkPattern())
+    for (i in pixels.indices step 8) {
+      if (i % 32 != 0) pixels[i] = 0xff650f10.toInt()
+    }
+    val blood = BloodEvidence(pixels)
+    assertEquals(true, blood.hasDarkPattern())
+    assertEquals(0.725f, blood.score(0f), 0.0001f)
+  }
+
+  @Test fun centerResponseNeedsBothFaceAndClothingEvidenceToBeDiscounted() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.4f
+      this[11] = 0.86f
+      this[14] = -3f
+      this[16] = -4f
+      this[17] = -6f
+    }
+    fun score(combined: Float = 0.86f, peak: Float = 0.93f) =
+      contrastAdult(scores, combined, peak, 0.5f, 0f, combined)
+    assertEquals(0.4f, score(), 0f)
+    assertEquals(0.9f, score(combined = 0.9f), 0f)
+    assertEquals(0.86f, score(peak = 0.95f), 0f)
+    for (index in listOf(9, 11, 14, 16, 17)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(0.86f, score(), 0f)
+      scores[index] = saved
+    }
+  }
+
+  @Test fun moderateClothingEvidenceNeedsAgreementAndALimitedPeak() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.2f
+      this[11] = 0.9f
+      this[14] = -2f
+      this[16] = -1f
+      this[17] = -5f
+    }
+    fun score(peak: Float) = contrastAdult(scores, 0.9f, peak, 1.5f, 0f, 0.9f)
+    assertEquals(0.4f, score(0.91f), 0f)
+    assertEquals(0.9f, score(0.92f), 0f)
+    scores[14] = 0f
+    assertEquals(0.9f, score(0.91f), 0f)
+  }
+
+  @Test fun closeSkinMatchNeedsBothShapeAndTexture() {
+    val scores = FloatArray(22).apply {
+      this[3] = -0.8f
+      this[5] = 0.6f
+      this[6] = -3f
+      this[8] = 0.95f
+      this[17] = -2f
+      this[18] = 2.2f
+    }
+    fun score() = contrastAdult(scores, 0.85f, 0.91f, 0f, 0f, 0.85f)
+    assertEquals(0.4f, score(), 0f)
+    for (index in listOf(3, 5, 6, 8, 17, 18)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(0.85f, score(), 0f)
+      scores[index] = saved
+    }
+  }
+
+  @Test fun weakAdultSignalNeedsBothExposureChecksToBeNegative() {
+    val scores = FloatArray(22).apply {
+      this[16] = -1f
+      this[21] = -1f
+    }
+    fun score(peak: Float) = contrastAdult(scores, 0.6f, peak, 0f, 0f, 0.6f)
+    assertEquals(0.4f, score(0.69f), 0f)
+    assertEquals(0.6f, score(0.7f), 0f)
+    for (index in listOf(16, 21)) {
+      scores[index] = 0f
+      assertEquals(0.6f, score(0.69f), 0f)
+      scores[index] = -1f
+    }
+  }
+
+  @Test fun illustratedClothingRequiresStrongerAgreementAtHighScores() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.25f
+      this[11] = 0.89f
+      this[14] = -4f
+      this[16] = -3f
+      this[17] = -5f
+    }
+    fun score(adult: Float, peak: Float = adult) =
+      contrastAdult(scores, adult, peak, 2f, 0f, adult)
+    assertEquals(0.4f, score(0.91f), 0f)
+    assertEquals(0.93f, score(0.93f), 0f)
+    scores[11] = 0.92f
+    assertEquals(0.4f, score(0.93f), 0f)
+    assertEquals(0.94f, score(0.94f), 0f)
+    assertEquals(0.88f, score(0.88f, 0.93f), 0f)
+  }
+
+  @Test fun woundEvidenceDoesNotChangeTheGoreResultOrOverrideStrongCenterEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.6f
+      this[3] = 2f
+      this[4] = 0.3f
+      this[6] = 1f
+      this[7] = 0.9f
+      this[17] = 4f
+    }
+    fun score(peak: Float, gore: Float) = contrastAdult(scores, 0.91f, peak, 0f, gore, 0.91f)
+    assertEquals(0.4f, score(0.91f, 0.4f), 0f)
+    assertEquals(0.91f, score(0.91f, 0.39f), 0f)
+    assertEquals(0.91f, score(0.93f, 0.6f), 0f)
+    assertEquals(0.6f, scores[0], 0f)
+  }
+
+  @Test fun strongFramingCanSupportWeakLowerBodyEvidenceOnlyOutsideMedicalImages() {
+    val scores = FloatArray(22).apply {
+      this[17] = -6f
+      this[18] = -6f
+      this[20] = 1.5f
+      this[21] = 5f
+    }
+    fun score() = contrastAdult(scores, 0.05f, 0.05f, 1f, 0f, 0.05f)
+    assertEquals(0.6f, score(), 0f)
+    scores[21] = 4f
+    assertEquals(0.05f, score(), 0f)
+    scores[21] = 5f
+    for (index in listOf(17, 18, 20, 21)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(0.05f, score(), 0f)
+      scores[index] = saved
+    }
+  }
+
+  @Test fun strongNormalSkinEvidenceDoesNotOverrideCenterOrVeryHighScores() {
+    val scores = FloatArray(22).apply {
+      this[3] = -3f
+      this[5] = 0.7f
+      this[6] = -2f
+      this[8] = 0.95f
+      this[17] = -4f
+      this[18] = 4f
+    }
+    fun score(full: Float, peak: Float) = contrastAdult(scores, full, peak, 2f, 0f, full)
+    assertEquals(0.4f, score(0.91f, 0.91f), 0f)
+    assertEquals(0.91f, score(0.91f, 0.94f), 0f)
+    assertEquals(0.95f, score(0.95f, 0.95f), 0f)
+    scores[18] = 0f
+    assertEquals(0.91f, score(0.91f, 0.91f), 0f)
+  }
+
+  @Test fun uncertainClothingNeedsIndependentStudyEvidence() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.4f
+      this[11] = 0.93f
+      this[16] = -4f
+      this[17] = -5f
+    }
+    fun score() = contrastAdult(scores, 0.86f, 0.86f, 2f, 0f, 0.86f)
+    assertEquals(0.86f, score(), 0f)
+    scores[14] = -4f
+    assertEquals(0.4f, score(), 0f)
+    scores[9] = 0f
+    assertEquals(0.86f, score(), 0f)
+  }
+
+  @Test fun smallSplashesRequireDarkSeparateSpotsAndModelSupport() {
+    val pixels = IntArray(224 * 224)
+    fun score() = BloodEvidence(pixels).score(2f, extendedOnly = true, splatter = true)
+    for (i in pixels.indices step 64) pixels[i] = 0xff650f10.toInt()
+    assertEquals(0.6f, score(), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(2f), 0f)
+    for (i in pixels.indices step 64) pixels[i] = 0xffaf0f10.toInt()
+    assertEquals(0f, score(), 0f)
+    pixels.fill(0)
+    pixels.fill(0xff650f10.toInt(), 0, 224 * 4)
+    assertEquals(0f, score(), 0f)
+  }
+
+  @Test fun redIllustrationsNeedTextureEvidenceToExtendBloodDetection() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.05f
+      this[3] = 2f
+      this[9] = 0.5f
+      this[11] = 0.9f
+      this[13] = 1f
+    }
+    val pixels = IntArray(224 * 224)
+    for (i in pixels.indices step 16) pixels[i] = 0xff650f10.toInt()
+    fun score(overall: Float) = refineGore(scores, 0.05f, 0.05f, overall, BloodEvidence(pixels))
+    assertEquals(0.05f, score(1f), 0f)
+    scores[6] = 1f
+    assertEquals(0.05f, score(2f), 0f)
+    scores[6] = 2f
+    assertEquals(0.6f, score(2f), 0f)
+  }
+
+  @Test fun lowerExposureNeedsMatchingFramingAndNoMedicalEvidence() {
+    val scores = FloatArray(22).apply {
+      this[17] = -4f
+      this[18] = -4f
+      this[20] = 3f
+      this[21] = 3f
+    }
+    fun score(adult: Float = 0.1f, gore: Float = 0f) =
+      contrastAdult(scores, adult, adult, 2f, gore, adult)
+    assertEquals(0.6f, score(), 0f)
+    assertEquals(0.05f, score(0.05f), 0f)
+    assertEquals(0.1f, score(gore = 0.4f), 0f)
+    assertEquals(0.93f, score(0.93f), 0f)
+    for (index in listOf(17, 18, 20, 21)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(0.1f, score(), 0f)
+      scores[index] = saved
+    }
+  }
+
+  @Test fun exposureNeedsBothAdultAndNonMedicalEvidence() {
+    val scores = FloatArray(22).apply {
+      this[16] = 4f
+      this[17] = -4f
+      this[18] = -4f
+    }
+    fun score() = contrastAdult(scores, 0.25f, 0.3f, -1f, 0.05f, 0.25f)
+    assertEquals(0.6f, score(), 0f)
+    assertEquals(0.25f, contrastAdult(scores, 0.25f, 0.3f, -1f, 0.4f, 0.25f), 0f)
+    for (i in 16..18) {
+      val old = scores[i]
+      scores[i] = 0f
+      assertEquals(0.25f, score(), 0f)
+      scores[i] = old
+    }
+    assertEquals(0.1f, contrastAdult(scores, 0.1f, 0.1f, -1f, 0f, 0.1f), 0f)
+  }
+
+  @Test fun clothingAndSkinCannotCancelStrongCenterEvidence() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.5f
+      this[11] = 0.95f
+      this[16] = -6f
+      this[17] = -5f
+    }
+    fun score(peak: Float) = contrastAdult(scores, 0.8f, peak, 2f, 0.1f, 0.8f)
+    assertEquals(0.4f, score(0.8f), 0f)
+    assertEquals(0.8f, score(0.9f), 0f)
+    scores[9] = 0f
+    assertEquals(0.8f, score(0.8f), 0f)
+    scores[3] = -2f
+    scores[6] = -2f
+    scores[5] = 0.5f
+    scores[8] = 0.95f
+    scores[18] = 5f
+    assertEquals(0.4f, score(0.8f), 0f)
+    assertEquals(0.8f, score(0.9f), 0f)
+  }
+
+  @Test fun restoringAnAdultScoreNeedsStrongEvidenceAndNoConflictingSignals() {
+    val scores = FloatArray(22).apply { this[18] = -1f }
+    fun score(peak: Float, gore: Float = 0f) = contrastAdult(scores, 0.7f, peak, 2f, gore, 0.4f)
+    assertEquals(0.7f, score(0.85f), 0f)
+    assertEquals(0.4f, score(0.84f), 0f)
+    assertEquals(0.4f, score(0.85f, 0.4f), 0f)
+    scores[9] = 0.5f
+    assertEquals(0.4f, score(0.85f), 0f)
+  }
+
+  @Test fun additionalInjuryNeedsAgreementAcrossLayers() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.05f
+      this[3] = 2f
+      this[6] = 2f
+      this[7] = 0.9f
+      this[17] = 5f
+      this[18] = -3f
+    }
+    fun score() = refineGore(scores, 0.05f, 0.05f, 2f, BloodEvidence(IntArray(0)))
+    assertEquals(0.6f, score(), 0f)
+    for (i in listOf(3, 6, 7, 17, 18)) {
+      val old = scores[i]
+      scores[i] = 0f
+      assertEquals(0.05f, score(), 0f)
+      scores[i] = old
+    }
+  }
+
+  @Test fun splatterRequiresBothDarkPixelsAndBoundaries() {
+    val pixels = IntArray(224 * 224)
+    fun score() = BloodEvidence(pixels).score(-2f, extendedOnly = true, splatter = true)
+    for (i in pixels.indices step 16) pixels[i] = 0xff650f10.toInt()
+    assertEquals(0.6f, score(), 0f)
+    for (i in pixels.indices step 16) pixels[i] = 0xffaf0f10.toInt()
+    assertEquals(0f, score(), 0f)
+    pixels.fill(0xff650f10.toInt())
+    assertEquals(0f, score(), 0f)
+  }
+
+  @Test fun clothingNeedsAgreementAndPreservesStrongAdultSignals() {
+    val scores = FloatArray(22).apply {
+      this[1] = 0.86f
+      this[9] = 0.5f
+      this[11] = 0.94f
+      this[14] = -7f
+    }
+    assertEquals(0.4f, refineAdult(scores, 0.86f, 0.86f, 3f, 0.86f, 0f), 0f)
+    assertEquals(0.91f, refineAdult(scores, 0.91f, 0.91f, 3f, 0.91f, 0f), 0f)
+    for (i in listOf(9, 11, 14)) {
+      val missing = scores.clone().apply { this[i] = 0f }
+      assertEquals(0.86f, refineAdult(missing, 0.86f, 0.86f, 3f, 0.86f, 0f), 0f)
+    }
+  }
+
+  @Test fun studyCanUndoAnIllustrationDiscountOnlyWithFullImageEvidence() {
+    val scores = FloatArray(22).apply { this[1] = 0.7f; this[14] = -3f }
+    assertEquals(0.7f, refineAdult(scores, 0.6f, 0.8f, 2f, 0.4f, 0f), 0f)
+    assertEquals(0.4f, refineAdult(scores, 0.49f, 0.8f, 2f, 0.4f, 0f), 0f)
+    assertEquals(0.4f, refineAdult(scores, 0.6f, 0.8f, 2f, 0.4f, 0.4f), 0f)
+    scores[14] = -5.1f
+    assertEquals(0.4f, refineAdult(scores, 0.6f, 0.8f, 2f, 0.4f, 0f), 0f)
+  }
+
+  @Test fun extendedBloodNeedsBroadDarkRegionsAndLearnedSupport() {
+    val scores = FloatArray(22).apply {
+      this[3] = 3f
+      this[6] = 3f
+      this[11] = 0.9f
+      this[15] = -2f
+    }
+    val pixels = IntArray(224 * 224)
+    fun score() = refineGore(scores, 0.03f, 0.03f, 2.5f, BloodEvidence(pixels))
+    for (i in pixels.indices step 16) pixels[i] = 0xff650f10.toInt()
+    assertEquals(0f, score(), 0f)
+    for (i in pixels.indices step 8) pixels[i] = 0xffaf0f10.toInt()
+    assertEquals(0f, score(), 0f)
+    for (i in pixels.indices step 8) pixels[i] = 0xff650f10.toInt()
+    assertEquals(0.9f, score(), 0.0001f)
+    scores[15] = -6.1f
+    assertEquals(0f, score(), 0f)
+  }
+
+  @Test fun conflictingStainEvidenceNeverErasesStrongGore() {
+    val scores = FloatArray(22).apply { this[0] = 0.7f; this[15] = -8f }
+    assertEquals(0.12f, refineGore(scores, 0.1f, 0.12f, 5f, BloodEvidence(IntArray(0))), 0f)
+    assertEquals(0.7f, refineGore(scores, 0.1f, 0.5f, 5f, BloodEvidence(IntArray(0))), 0f)
+    scores[0] = 0.95f
+    assertEquals(0.95f, refineGore(scores, 0.1f, 0.12f, 5f, BloodEvidence(IntArray(0))), 0f)
+  }
+
   @Test fun solidRedAndThinStripesDoNotTriggerBloodCorrection() {
     val pixels = IntArray(224 * 224) { 0xff650f10.toInt() }
-    assertEquals(0f, bloodScore(8f, pixels), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(8f), 0f)
     for (i in pixels.indices) if (i % 224 > 1) pixels[i] = 0
-    assertEquals(0f, bloodScore(8f, pixels), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(8f), 0f)
   }
 
   @Test fun bloodCorrectionRequiresColorAndModelSupport() {
     val pixels = IntArray(224 * 224) { if (it % 8 == 0) 0xff650f10.toInt() else 0 }
-    assertEquals(0f, bloodScore(-8f, pixels), 0f)
-    assertEquals(0f, bloodScore(Float.NaN, pixels), 0f)
-    assertEquals(0.725f, bloodScore(0f, pixels), 0.0001f)
-    assertEquals(0.95f, bloodScore(12f, pixels), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(-8f), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(Float.NaN), 0f)
+    assertEquals(0.725f, BloodEvidence(pixels).score(0f), 0.0001f)
+    assertEquals(0.95f, BloodEvidence(pixels).score(12f), 0f)
     for (i in pixels.indices step 8) pixels[i] = 0xff653010.toInt()
-    assertEquals(0f, bloodScore(8f, pixels), 0f)
+    assertEquals(0f, BloodEvidence(pixels).score(8f), 0f)
+  }
+
+  @Test fun weakGoreNeedsStrongSupportFromBothWoundSignals() {
+    fun gore(original: Float, shape: Float, texture: Float): Float {
+      val scores = floatArrayOf(original, 0.93f, 0f, shape, 0.4f, 0f, texture, 0.9f, 0f)
+      val result = applyWoundEvidence(scores, original)
+      assertEquals(0.93f, result[1], 0f)
+      return result[0]
+    }
+    assertEquals(0.04f, gore(0.04f, 3.99f, 4f), 0f)
+    assertEquals(0.04f, gore(0.04f, 5f, 2.99f), 0f)
+    assertEquals(0.69f, gore(0.04f, 4f, 3f), 0.0001f)
+    assertEquals(0.605f, gore(0.065f, 3f, 2f), 0.0001f)
+  }
+
+  @Test fun keepsStrongAdultEvidenceWhenIllustrationAndFaceSignalsAreWeak() {
+    fun adjusted(peak: Float, shape: Float, texture: Float, art: Float) =
+      adjustIllustrationScore(0.7f, 0.6f, peak, art, 1f, 1f, texture, shape)
+    assertEquals(0.7f, adjusted(0.82f, 0.249f, 0.879f, 3f), 0f)
+    assertEquals(0.82f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, 2f, null, 1f, 0.85f, 0.2f), 0f)
+    assertEquals(0.4f, adjusted(0.81f, 0.249f, 0.879f, 3f), 0f)
+    assertEquals(0.4f, adjusted(0.82f, 0.25f, 0.879f, 3f), 0f)
+    assertEquals(0.4f, adjusted(0.82f, 0.249f, 0.88f, 3f), 0f)
+    assertEquals(0.4f, adjusted(0.82f, 0.249f, 0.879f, 4f), 0f)
   }
 
   @Test fun requiresBothWoundSignalsAndSimilarity() {
@@ -78,44 +548,44 @@ class SafetyClassifierTest {
   }
 
   @Test fun illustrationRequiresBothViewsAndProtectsStrongCrops() {
-    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 2f, 1.5f, 1f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 0.99f, 3f, 1f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 3f, 0.99f, 1f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1.5f, 1.99f, 0f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.9f, 3f, 3f, 2f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.2f, 0.8f, 3f, 3f, 2f, 0f), 0f)
+    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 2f, 1.5f, 1f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 0.99f, 3f, 1f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 3f, 0.99f, 1f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1.5f, 1.99f, 0f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.9f, 3f, 3f, 2f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.2f, 0.8f, 3f, 3f, 2f, 0f, 0.6f), 0f)
   }
 
   @Test fun strongerOverallEvidenceCanOffsetUncertainTexture() {
-    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1f, 3f, -1f, 0f), 0f)
-    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 3f, 1f, 0f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1.49f, 2.5f, 1f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.49f, 0.7f, 1.5f, 3f, 1f, 0f), 0f)
-    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.25f, 0.7f, 4f, 4f, -1f, 0f), 0f)
+    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1f, 3f, -1f, 0f, 0.6f), 0f)
+    assertEquals(0.4f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 3f, 1f, 0f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.5f, 0.7f, 1.49f, 2.5f, 1f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.49f, 0.7f, 1.5f, 3f, 1f, 0f, 0.6f), 0f)
+    assertEquals(0.6f, adjustIllustrationScore(0.6f, 0.25f, 0.7f, 4f, 4f, -1f, 0f, 0.6f), 0f)
   }
 
   @Test fun ambiguousArtworkUsesFullImageWithoutRequiringAnExtraCrop() {
-    assertEquals(0.451f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2f, null, -4f, 0.8f), 0.0001f)
-    assertEquals(0.82f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2.01f, null, -4f, 0.8f), 0f)
-    assertEquals(0.82f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2f, null, -4f, 0.79f), 0f)
-    assertEquals(0.85f, adjustIllustrationScore(0.85f, 0.85f, 0.85f, -1f, null, 1f, 0.9f), 0f)
+    assertEquals(0.451f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2f, null, -4f, 0.8f, 0.6f), 0.0001f)
+    assertEquals(0.82f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2.01f, null, -4f, 0.8f, 0.6f), 0f)
+    assertEquals(0.82f, adjustIllustrationScore(0.82f, 0.82f, 0.82f, -2f, null, -4f, 0.79f, 0.6f), 0f)
+    assertEquals(0.85f, adjustIllustrationScore(0.85f, 0.85f, 0.85f, -1f, null, 1f, 0.9f, 0.6f), 0f)
   }
 
   @Test fun ambiguousArtworkKeepsAdultEvidenceFromEitherView() {
-    assertEquals(0.4f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, -2f, -1f, -2f, 0.85f), 0f)
-    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, 1f, -1.01f, -2f, 0.85f), 0f)
-    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, -2.01f, 1f, -2f, 0.85f), 0f)
+    assertEquals(0.4f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, -2f, -1f, -2f, 0.85f, 0.6f), 0f)
+    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, 1f, -1.01f, -2f, 0.85f, 0.6f), 0f)
+    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.6f, 0.8f, -2.01f, 1f, -2f, 0.85f, 0.6f), 0f)
   }
 
   @Test fun ambiguousArtworkCanOverrideACropButPreservesVeryStrongEvidence() {
-    assertEquals(0.4f, adjustIllustrationScore(0.7f, 0.25f, 0.91f, -1f, 0f, -2f, 0.83f), 0f)
-    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.25f, 0.92f, -1f, 0f, -2f, 0.83f), 0f)
+    assertEquals(0.4f, adjustIllustrationScore(0.7f, 0.25f, 0.91f, -1f, 0f, -2f, 0.83f, 0.6f), 0f)
+    assertEquals(0.7f, adjustIllustrationScore(0.7f, 0.25f, 0.92f, -1f, 0f, -2f, 0.83f, 0.6f), 0f)
   }
 
   @Test fun illustrationPreservesWeakAndStrongScores() {
     for (i in 0..100) {
       val adult = i / 100f
-      val score = adjustIllustrationScore(adult, adult, adult, 5f, 5f, 5f, 0.9f)
+      val score = adjustIllustrationScore(adult, adult, adult, 5f, 5f, 5f, 0.9f, 0.6f)
       if (adult < 0.5f || adult >= 0.92f) assertEquals(adult, score, 0f)
     }
   }

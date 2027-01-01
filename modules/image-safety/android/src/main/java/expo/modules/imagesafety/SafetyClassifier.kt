@@ -5,11 +5,11 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.security.MessageDigest
 
 /** 画像全体のデコード寸法を制限する。 */
 private fun decodeSample(file: File): Bitmap {
@@ -27,7 +27,6 @@ private fun decodeSample(file: File): Bitmap {
 internal class SafetyBuffers {
   private val arrays = arrayOfNulls<IntArray>(6)
   private var next = 0
-  val rgb = ByteArray(224 * 3 * 28)
 
   fun reset() { next = 0 }
 
@@ -37,13 +36,12 @@ internal class SafetyBuffers {
   }
 }
 
-/** 縮小したRGBから画像の識別子と推論入力を作る。 */
+/** 縮小したRGBから推論入力を作る。 */
 internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, deferCenter: Boolean = false) : AutoCloseable {
   constructor(file: File, buffers: SafetyBuffers, deferCenter: Boolean) : this(decodeSample(file), buffers, deferCenter)
   private val pixels = buffers.take()
   private var source: Bitmap? = null
   private var center: IntArray? = null
-  val key: String
   init {
     try {
       // 複数フレームでは元画像を同時に保持しない。
@@ -55,20 +53,11 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
     } finally {
       if (source == null) bitmap.recycle()
     }
-    val digest = MessageDigest.getInstance("SHA-256")
-    val bytes = buffers.rgb
-    var offset = 0
-    for (pixel in pixels) {
-      bytes[offset++] = (pixel ushr 16).toByte()
-      bytes[offset++] = (pixel ushr 8).toByte()
-      bytes[offset++] = pixel.toByte()
-      if (offset == bytes.size) {
-        digest.update(bytes)
-        offset = 0
-      }
-    }
-    key = android.util.Base64.encodeToString(digest.digest(), 2)
   }
+
+  /** 同一リクエスト内の複数場面では、全体と中央の両方が一致したときだけ推論を省く。 */
+  fun samePixels(other: SafetyInput): Boolean =
+    pixels.contentEquals(other.pixels) && center.contentEquals(other.center)
 
   private fun readCenter(bitmap: Bitmap): IntArray {
     // 全体を縮小した後に拡大すると傷などの細部が消えるので、元の解像度から切り出す。
@@ -83,7 +72,7 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
     return result
   }
 
-  /** キャッシュ命中時と全体だけで確定した場合は中央の縮小を省く。 */
+  /** 全体だけで確定した場合は中央の縮小を省く。 */
   fun pixels(crop: Boolean): IntArray {
     if (!crop) return pixels
     return center ?: readCenter(checkNotNull(source)).also { center = it }
@@ -97,21 +86,27 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
 
 /** RGBを正規化してCHW順に転送する。モデルの先頭にあった除算・減算・除算と同じ順で計算する。 */
 internal class SafetyTensorWriter {
-  private val red = FloatArray(256) { (it / 255f - 0.485f) / 0.229f }
-  private val green = FloatArray(256) { (it / 255f - 0.456f) / 0.224f }
-  private val blue = FloatArray(256) { (it / 255f - 0.406f) / 0.225f }
-  private val block = FloatArray(3 * BLOCK_PIXELS)
+  private val table = FloatArray(3 * 256).apply {
+    for (i in 0..255) {
+      this[i] = (i / 255f - 0.485f) / 0.229f
+      this[256 + i] = (i / 255f - 0.456f) / 0.224f
+      this[512 + i] = (i / 255f - 0.406f) / 0.225f
+    }
+  }
+  private var fallback: FloatArray? = null
 
-  /** 画素を1回だけ読み、色別に並べた4行分を各チャンネルの位置へ転送する。 */
+  /** JNI では入力に直接書き込み、使えない環境でのみ4行分の作業領域を確保する。 */
   fun write(pixels: IntArray, target: FloatBuffer) {
     target.clear()
+    if (SafetyNative.write(pixels, table, target)) return
+    val block = fallback ?: FloatArray(3 * BLOCK_PIXELS).also { fallback = it }
     var offset = 0
     while (offset < pixels.size) {
       for (i in 0 until BLOCK_PIXELS) {
         val pixel = pixels[offset + i]
-        block[i] = red[pixel ushr 16 and 255]
-        block[BLOCK_PIXELS + i] = green[pixel ushr 8 and 255]
-        block[BLOCK_PIXELS * 2 + i] = blue[pixel and 255]
+        block[i] = table[pixel ushr 16 and 255]
+        block[BLOCK_PIXELS + i] = table[256 + (pixel ushr 8 and 255)]
+        block[BLOCK_PIXELS * 2 + i] = table[512 + (pixel and 255)]
       }
       for (channel in 0..2) {
         target.position(channel * pixels.size + offset)
@@ -128,31 +123,28 @@ internal class SafetyTensorWriter {
 }
 
 /** セッションを再利用し、曖昧な画像だけ中央60%でも再判定する。 */
-internal class SafetyClassifier private constructor(
-  createSession: (OrtEnvironment, OrtSession.SessionOptions) -> OrtSession,
-) : AutoCloseable {
-  constructor(model: ByteBuffer) : this({ env, options -> env.createSession(model, options) })
-  constructor(model: ByteArray) : this({ env, options -> env.createSession(model, options) })
-
+internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable {
+  private var closed = false
   private val env = OrtEnvironment.getEnvironment()
   private val session = OrtSession.SessionOptions().use {
-    // 描画やデコードとCPUを取り合わないよう、並列数を抑え、仕事のないスレッドは休止させる。
-    it.setIntraOpNumThreads(if (Runtime.getRuntime().availableProcessors() >= 4) 3 else 2)
+    // 次の画像のデコードと描画に CPU を残す。推論中だけ演算間のスレッド再起動を減らす。
+    val parallel = Runtime.getRuntime().availableProcessors() >= 4
+    it.setIntraOpNumThreads(if (parallel) 3 else 2)
     it.setInterOpNumThreads(1)
-    // 同梱モデルは入力形状を固定し、共通の定数と式をビルド前に整理済み。
-    // FP16の展開とCPUに応じたレイアウト変換は端末に任せる。
-    it.addConfigEntry(
-      "optimization.disable_specified_optimizers",
-      "ConstantSharing;CommonSubexpressionElimination;TransposeOptimizer;TransposeOptimizer_CPUExecutionProvider",
-    )
-    it.addConfigEntry("session.intra_op.allow_spinning", "0")
-    createSession(env, it)
+    it.addConfigEntry("session.intra_op.allow_spinning", if (parallel) "1" else "0")
+    it.addConfigEntry("session.force_spinning_stop", "1")
+    // 初回の作業領域に加えて固定形状用の大きな連続領域を確保するのを避ける。
+    it.setMemoryPatternOptimization(false)
+    // 変換済みの重みをセッション終了まで直接参照する。
+    it.addConfigEntry("session.load_model_format", "ORT")
+    it.addConfigEntry("session.use_ort_model_bytes_directly", "1")
+    it.addConfigEntry("session.use_ort_model_bytes_for_initializers", "1")
+    env.createSession(model.bytes, it)
   }
 
   // モジュール内の推論は直列。全体と中央の両方で同じネイティブ領域を使う。
   private val writer = SafetyTensorWriter()
-  private val buffer = ByteBuffer.allocateDirect(3 * 224 * 224 * Float.SIZE_BYTES)
-    .order(ByteOrder.nativeOrder()).asFloatBuffer()
+  private val buffer = model.input
   private val tensor = OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, 224, 224))
   private val feeds = mapOf("normalized_image" to tensor)
   // 出力先を固定し、判定のたびにJNIで多次元配列を生成する処理を省く。
@@ -161,80 +153,112 @@ internal class SafetyClassifier private constructor(
     val tensor = OnnxTensor.createTensor(env, data, longArrayOf(1, size.toLong()))
   }
   private val probabilities = Output(env, 3)
-  private val evidence = Output(env, 7)
-  private val references = Output(env, 4)
-  private val art = Output(env, 2)
+  private val semantic = Output(env, 5)
+  private val texture = Output(env, 5)
+  private val art = Output(env, 11)
   private val cropOutputs = mapOf("probabilities" to probabilities.tensor, "illustration" to art.tensor)
-  private val outputs = cropOutputs + mapOf("evidence" to evidence.tensor, "references" to references.tensor)
+  private val outputs = cropOutputs + mapOf("semantic" to semantic.tensor, "texture" to texture.tensor)
 
   private fun run(input: SafetyInput, crop: Boolean): Prediction {
     writer.write(input.pixels(crop), buffer)
     session.run(feeds, if (crop) cropOutputs else outputs).close()
-    val scores = FloatArray(if (crop) 3 else 14)
+    val scores = FloatArray(if (crop) 3 else 22)
     probabilities.data.get(scores, 0, 3).rewind()
     if (!crop) {
-      evidence.data.get(scores, 3, 6).rewind()
-      scores[13] = evidence.data.get(6)
-      references.data.get(scores, 9, 4).rewind()
+      // 各層の創傷3値と顔・手の参照2値を、判定側の順序に戻す。
+      semantic.data.get(scores, 3, 3).get(scores, 9, 2).rewind()
+      texture.data.get(scores, 6, 3).get(scores, 11, 2).rewind()
+      // イラスト2値に続く流血・人体習作・染み、露出・創傷・正常皮膚・赤い染み、下半身の露出・構図の順。
+      art.data.position(2)
+      art.data.get(scores, 13, 9).rewind()
+      require((16..21).all { scores[it].isFinite() })
     }
     require((0..2).all { scores[it] in 0f..1f })
     val overall = art.data.get(0)
-    val texture = art.data.get(1)
-    require(overall.isFinite() && texture.isFinite())
-    return Prediction(scores, overall, texture)
+    val artTexture = art.data.get(1)
+    require(overall.isFinite() && artTexture.isFinite())
+    return Prediction(scores, overall, artTexture)
   }
 
   private class Prediction(val values: FloatArray, val overall: Float, val texture: Float)
 
-  fun classify(input: SafetyInput): FloatArray {
+  fun classify(input: SafetyInput, stopOnGore: Boolean = false): FloatArray {
+    check(!closed)
     val fullImage = run(input, false)
     val scores = fullImage.values
     val originalGore = scores[0]
     val originalAdult = scores[1]
+    val blood = BloodEvidence(input.pixels(false))
     var peakAdult = originalAdult
     var centerImage: Prediction? = null
     if (maxOf(scores[0], scores[1]) < 0.82f && (scores[0] >= 0.08f || scores[1] >= 0.15f)) {
-      centerImage = run(input, true)
+      if (stopOnGore && guaranteedGore(scores, fullImage.overall, blood)) {
+        // 表示理由が確定した場合だけ使う下限。中央を含むスコアとしては公開しない。
+        return floatArrayOf(GORE_THRESHOLD, 0f)
+      }
+      // 縮小後の画素が完全に同じ場合だけ、今回の全体判定を中央にも使う。
+      centerImage = if (input.pixels(false).contentEquals(input.pixels(true))) fullImage else run(input, true)
       val center = centerImage.values
       peakAdult = maxOf(peakAdult, center[1])
       // 全体に強い反応があるときは端の被写体を保護し、局所に強い反応があるときも拾う。
       for (i in 0..1) {
-        val full = scores[i]
-        scores[i] = when {
-          center[i] >= 0.75f -> maxOf(full, full * 0.35f + center[i] * 0.65f)
-          full >= 0.6f -> full
-          else -> full * 0.65f + center[i] * 0.35f
-        }
+        scores[i] = combineScore(scores[i], center[i])
       }
     }
     val adult = scores[1]
+    val combinedGore = scores[0]
     val result = applyWoundEvidence(scores, originalGore)
+    result[0] = refineGore(scores, originalGore, combinedGore, fullImage.overall, blood)
     // 同一画像に複数の減点を重ねない。
     if (result[1] == adult) {
       result[1] = adjustReferenceScore(adult, peakAdult, scores[9], scores[10], scores[11], scores[12])
     }
-    if (result[1] == adult) {
-      result[1] = adjustIllustrationScore(
+    if (result[1] == adult && adult >= 0.5f) {
+      val illustration = adjustIllustrationScore(
         adult, originalAdult, peakAdult, fullImage.overall, centerImage?.overall,
         minOf(fullImage.texture, centerImage?.texture ?: fullImage.texture),
-        faceTexture = scores[11],
+        faceTexture = scores[11], faceShape = scores[9],
       )
+      result[1] = refineAdult(scores, originalAdult, peakAdult, fullImage.overall, illustration, result[0])
     }
-    val candidate = originalGore >= 0.07f || (scores[4] > -0.25f && fullImage.overall < 2f)
-    if (result[0] < 0.95f && candidate && scores[11] >= 0.83f) {
-      // 顔に近い質感の画像で、一般イラストの強い反応を差し引く。
-      val support = scores[13] + scores[3].coerceIn(-3f, 3f) + scores[6].coerceIn(-3f, 3f) -
-        maxOf(0f, fullImage.overall)
-      result[0] = maxOf(result[0], bloodScore(support, input.pixels(false)))
+    result[1] = contrastAdult(scores, adult, peakAdult, fullImage.overall, result[0], result[1])
+    // アダルトの補正に使うスコアは変えず、グロだけの見逃しを補う。
+    if (result[0] < GORE_THRESHOLD && hasAdditionalGoreEvidence(scores, fullImage.overall, blood)) {
+      result[0] = GORE_THRESHOLD
     }
     return result
   }
 
   override fun close() {
+    if (closed) return
+    closed = true
     outputs.values.forEach { it.close() }
     tensor.close()
     session.close()
+    model.close()
   }
+}
+
+internal const val GORE_THRESHOLD = 0.4f
+
+/** 中央の反応がゼロのときに最小となる。 */
+internal fun combineScore(full: Float, center: Float): Float = when {
+  center >= 0.75f -> maxOf(full, full * 0.35f + center * 0.65f)
+  full >= 0.6f -> full
+  else -> full * 0.65f + center * 0.35f
+}
+
+/** 中央がグロに全く反応せず、人物による減点も有効な場合の下限を調べる。 */
+internal fun guaranteedGore(scores: FloatArray, overall: Float, blood: BloodEvidence): Boolean {
+  val original = scores[0]
+  val minimum = combineScore(original, 0f)
+  if (minimum >= GORE_THRESHOLD || hasAdditionalGoreEvidence(scores, overall, blood)) return true
+  val lower = scores.copyOf()
+  lower[0] = minimum
+  applyWoundEvidence(lower, original)
+  // refineGore でアダルトの値が効くのは、弱い人物の誤反応を取り消す場合だけ。
+  lower[1] = 1f
+  return refineGore(lower, original, minimum, overall, blood) >= GORE_THRESHOLD
 }
 
 /**
@@ -247,7 +271,9 @@ internal fun applyWoundEvidence(scores: FloatArray, originalGore: Float): FloatA
   val texture = scores[6]
   val woundLike = scores[4] >= 0.25f && scores[7] >= 0.86f
   val localized = originalGore >= 0.065f && scores[7] >= 0.84f && texture >= 3f && semantic >= 3f
-  if ((woundLike && semantic >= 1.5f && texture >= 0.5f) || localized) {
+  // 基本判定の反応が弱いときは、肌の質感だけで創傷扱いしない。
+  val supported = originalGore >= 0.065f || (semantic >= 4f && texture >= 3f)
+  if ((woundLike && supported && semantic >= 1.5f && texture >= 0.5f) || localized) {
     val support = minOf(semantic, texture + 1f)
     scores[0] = maxOf(scores[0], (0.35f + 0.085f * support).coerceAtMost(0.95f))
   } else if (matchesNormalSkin(scores)) {
@@ -295,8 +321,11 @@ internal fun adjustIllustrationScore(
   centerOverall: Float?,
   minTexture: Float,
   faceTexture: Float,
+  faceShape: Float,
 ): Float {
   if (adult < 0.5f || peakAdult >= 0.92f) return adult
+  // 顔の形・質感がともに参照例から遠く、一般絵の根拠も弱ければ強い成人向け反応を残す。
+  if (peakAdult >= 0.82f && faceShape < 0.25f && faceTexture < 0.88f && overall < 4f) return adult
 
   // 中央だけにある成人向けの特徴を、画像全体のイラストらしさで打ち消さない。
   val ambiguousArt = originalAdult < 0.85f && faceTexture >= 0.8f &&
@@ -312,31 +341,192 @@ internal fun adjustIllustrationScore(
   return maxOf(0.4f, adult * 0.55f)
 }
 
-/** 暗赤色の量と境界の密度を照合し、赤い単色面や細い輪郭だけでは加点しない。 */
-internal fun bloodScore(support: Float, pixels: IntArray): Float {
-  // 色の加点は最大9点。注意返信があっても非表示にならない場合は走査を省く。
-  if (!support.isFinite() || support < -6.5f) return 0f
-  var red = 0
-  var dark = 0
-  var edges = 0
-  // 224×224の全体画像から4行に1行を走査する。行の境界を数えない。
-  for (row in 2 until 224 step 4) {
-    var previous = false
-    for (x in 0 until 224) {
-      val pixel = pixels[row * 224 + x]
-      val r = pixel ushr 16 and 255
-      val g = pixel ushr 8 and 255
-      val b = pixel and 255
-      val stain = r in 49..191 && g < 65 && b < 65 && r > 2 * maxOf(g, b) && g - b in -13..9
-      if (stain) {
-        red++
-        if (r < 130) dark++
-      }
-      if (x != 0 && previous != stain) edges++
-      previous = stain
-    }
+/** 着衣の対照例と顔の参照例が一致する場合だけ、強すぎない成人向けの反応を抑える。 */
+internal fun refineAdult(
+  scores: FloatArray, original: Float, peak: Float, overall: Float, illustration: Float, gore: Float,
+): Float {
+  val study = scores[14]
+  val face = scores[9]
+  val faceTexture = scores[11]
+  if (illustration >= 0.5f && peak < 0.91f && study <= -6f && face >= 0.4f && faceTexture >= 0.92f) {
+    return 0.4f
   }
-  if (red < 250 || edges < 180) return 0f
-  val combined = support + minOf(6f, dark / 132f) + minOf(3f, edges / 228f)
-  return (0.275f + 0.05f * combined).coerceIn(0f, 0.95f)
+  // 人体習作寄りで、顔・手だけの誤反応を示す根拠が乏しければイラスト減点を取り消す。
+  val weakReferences = faceTexture < 0.88f && scores[12] < 0.8f && overall < 4f
+  if (original >= 0.5f && gore < 0.4f && peak >= 0.7f && study >= -5f && (face < 0.1f || weakReferences)) return scores[1]
+  return illustration
+}
+
+/** 顔の類似度と着衣の判別を照合し、強い反応ほど独立した根拠を求める。 */
+private fun matchesClothing(scores: FloatArray, combined: Float, peak: Float, overall: Float): Boolean {
+  val exposure = scores[16]
+  val injury = scores[17]
+  val face = scores[9]
+  val texture = scores[11]
+  val study = scores[14]
+  if (injury > -4f || overall < 0f || texture < 0.85f) return false
+  // 中央の切り出しで反応が強まっても、顔と着衣の両方が明確なら補正する。
+  if (combined < 0.9f && face >= 0.35f && exposure <= -3f && study <= -2.5f) return true
+  if (texture < 0.88f) return false
+  if (peak < 0.92f && injury <= -5f && exposure <= -1f && study <= -2f &&
+    (face >= 0.15f || overall >= 3f)) return true
+  if (overall < 1f) return false
+  if (peak < 0.9f && face >= 0.3f && texture >= 0.9f && exposure <= -5f) return true
+  if (study > -3f || exposure > -2.5f || (face < 0.2f && overall < 3f)) return false
+  // 高得点では中央だけが強く反応した画像を除く。
+  return peak < 0.92f || (combined == peak && peak < 0.94f && texture >= 0.91f && injury <= -5f)
+}
+
+/** 正常皮膚と創傷を別々に照合し、中央の強い反応には追加の裏付けを求める。 */
+private fun matchesMedicalImage(scores: FloatArray, combined: Float, peak: Float, gore: Float): Boolean {
+  val injury = scores[17]
+  val skin = scores[18]
+  // 正常対照の形と質感がともに近い場合は、一方の層の弱い創傷反応を許容する。
+  val closeToNormal = scores[5] > 0.5f && scores[8] >= 0.91f && skin >= 2f && injury <= -1.5f &&
+    scores[3] <= -0.5f && scores[6] <= -0.75f && (minOf(scores[3], scores[6]) <= -2f || skin >= 3f)
+  if (closeToNormal && (combined < 0.9f || combined == peak)) return true
+  val healthy = skin >= 2.5f && injury <= -2f && scores[5] >= 0.25f && scores[8] >= 0.89f &&
+    scores[3] <= -1f && scores[6] <= -1f
+  if (healthy) return peak < 0.9f || combined == peak || (skin >= 4.5f && scores[5] >= 0.6f)
+  if (peak >= 0.9f && combined < peak) return false
+  if (injury < 4f || scores[4] < 0.25f || scores[7] < 0.85f) return false
+  return if (gore >= 0.4f) scores[3] >= 2f && scores[6] >= 1f
+  else peak < 0.9f && scores[3] >= 2.5f && scores[6] >= 2f
+}
+
+/** 着衣・露出と医療画像の追加学習結果を、全体・中央の強い反応と照合する。 */
+internal fun contrastAdult(
+  scores: FloatArray, combined: Float, peak: Float, overall: Float, gore: Float, current: Float,
+): Float {
+  val exposure = scores[16]
+  val injury = scores[17]
+  val skin = scores[18]
+  if (current >= 0.5f) {
+    if (peak >= 0.95f) return current
+    // 全体・中央とも弱く、上半身の露出と下半身の構図のどちらも否定的な場合。
+    val weak = peak < 0.7f && exposure <= -1f && scores[21] < 0f
+    return if (weak || matchesClothing(scores, combined, peak, overall) ||
+      matchesMedicalImage(scores, combined, peak, gore)) 0.4f else current
+  }
+  if (gore >= 0.4f) return current
+  // 下半身の露出と構図が一致し、創傷や正常皮膚の根拠が弱い場合に限る。
+  val lower = scores[20]
+  val framing = scores[21]
+  val requiredFraming = if (combined < 0.06f) 5f else 4f
+  val clearLower = combined >= 0.04f && lower >= 1.5f && framing >= requiredFraming &&
+    injury < -5f && skin < -5f
+  if (clearLower || (lower >= 2f && framing >= 2f && combined >= 0.06f && injury < -2f && skin < -3f)) {
+    return maxOf(0.6f, combined)
+  }
+  if (exposure >= 3f && injury < -2f && skin < -3f && combined >= 0.15f && overall < 1f) {
+    return maxOf(0.6f, combined)
+  }
+  // 強い反応をイラスト補正だけで見落とした場合に、元のスコアを復元する。
+  if (combined >= 0.5f && peak >= 0.85f && exposure >= -3f && injury >= -3f && injury < 2f &&
+      skin < 0f && scores[9] < 0.32f) return combined
+  return current
+}
+
+/** 元のグロ判定を下限に、創傷と流血の補正に対する追加の根拠を照合する。 */
+internal fun refineGore(
+  scores: FloatArray, original: Float, combined: Float, overall: Float, blood: BloodEvidence,
+): Float {
+  val injury = scores[17]
+  val pigment = scores[19]
+  val confirmed = injury >= 4f && scores[3] >= 1.5f && scores[6] >= 1f && scores[18] <= -1.5f &&
+    (original >= 0.07f || scores[7] >= 0.85f)
+  val wound = if (confirmed) maxOf(scores[0], 0.6f) else scores[0]
+  val stain = scores[15]
+  if (wound >= 0.95f) return wound
+  if (!confirmed && original < 0.2f && combined < 0.4f && wound < 0.9f && overall >= 4f && stain < -5f) return combined
+
+  // 顔に近いイラストで創傷の質感が弱ければ、髪や衣服の赤色からの加点を避ける。
+  if (combined < 0.2f && overall > 0f && scores[9] >= 0.4f && scores[6] < 0.5f) return wound
+  val candidate = original >= 0.07f || (scores[4] > -0.25f && overall < 2f)
+  // 補助判別器だけで候補を広げる場合は、より広い暗赤色の領域を要求する。
+  val extended = stain >= -6f && scores[3] >= 1f && scores[6] >= 1f && overall < 3f && scores[11] >= 0.86f
+  val strongStain = stain >= -2f && scores[13] >= 0.5f && scores[3] >= 0.5f &&
+    scores[6] >= 2f && overall < 3.5f
+  val splatter = pigment >= -2f && scores[11] >= 0.85f &&
+    (strongStain || (overall < 1.5f && scores[3] >= 1.5f && stain >= -5f && scores[13] >= -2.5f))
+  if (scores[11] < 0.83f || (!candidate && !extended && !splatter)) return wound
+  val support = scores[13] + scores[3].coerceIn(-3f, 3f) + scores[6].coerceIn(-3f, 3f) - maxOf(0f, overall)
+  val result = maxOf(wound, blood.score(support, extendedOnly = !candidate, splatter = splatter))
+  // 人物に対する弱い誤反応は、創傷・流血・染みの全てが否定的な場合だけ取り消す。
+  if (combined < 0.2f && result < 0.95f && injury < 0f && pigment < -3f &&
+      stain < -6f && scores[13] < -4f && scores[1] >= 0.5f && overall >= 1f) return combined
+  return result
+}
+
+/** 創傷の複数の特徴が揃うか、モデルと暗赤色の分布がともに流血を示す場合だけ拾う。 */
+internal fun hasAdditionalGoreEvidence(scores: FloatArray, overall: Float, blood: BloodEvidence): Boolean {
+  val semantic = scores[3]
+  val texture = scores[6]
+  // 一方の層が弱くても、正常皮膚から離れ、創傷の質感に近ければ両層の合計で判断する。
+  if (scores[7] >= 0.89f && scores[17] >= 1.5f && scores[18] <= -1f &&
+    minOf(semantic, texture) >= -0.5f && semantic + texture >= 2.5f) return true
+
+  // 顔や衣服の赤色を拾わないよう、イラスト寄りの画像では両層の一致を求める。
+  if (scores[9] >= 0.3f || scores[11] < 0.83f || overall >= 4.5f) return false
+  // 赤い花など、流血の特徴が乏しい画像を色だけで拾わない。
+  if (scores[13] < -3f || (overall >= 0f && scores[4] <= -0.3f)) return false
+  val supported = (semantic >= 1f && texture >= 2f) || (semantic >= 2f && texture >= 1f) ||
+    (semantic >= 1.5f && overall < 0f)
+  return supported && blood.hasDarkPattern()
+}
+
+/** 画像ごとに必要な場合だけ走査し、通常判定と追加判定で集計値を共有する。 */
+internal class BloodEvidence(private val pixels: IntArray) {
+  private var red = -1
+  private var dark = 0
+  private var edges = 0
+
+  private fun measure() {
+    if (red >= 0) return
+    var redCount = 0
+    var darkCount = 0
+    var transitions = 0
+    // 224×224の全体画像から4行に1行を走査する。行の境界を数えない。
+    for (row in 2 until 224 step 4) {
+      var previous = false
+      for (x in 0 until 224) {
+        val pixel = pixels[row * 224 + x]
+        val r = pixel ushr 16 and 255
+        val g = pixel ushr 8 and 255
+        val b = pixel and 255
+        val stain = r in 49..191 && g < 65 && b < 65 && r > 2 * maxOf(g, b) && g - b in -13..9
+        if (stain) {
+          redCount++
+          if (r < 130) darkCount++
+        }
+        if (x != 0 && previous != stain) transitions++
+        previous = stain
+      }
+    }
+    red = redCount
+    dark = darkCount
+    edges = transitions
+  }
+
+  /** 小さな飛沫では高い暗赤色比率、広い染みでは多数の境界を要求する。 */
+  fun hasDarkPattern(): Boolean {
+    measure()
+    val scattered = red >= 80 && dark * 10 >= red * 9 && edges >= 120 && edges * 2 >= red
+    val widespread = red >= 800 && dark * 3 >= red * 2 && edges >= 600
+    return scattered || widespread
+  }
+
+  fun score(support: Float, extendedOnly: Boolean = false, splatter: Boolean = false): Float {
+    // 色の加点は最大9点。グロのしきい値 0.4 に届かない場合は走査を省く。
+    if (!support.isFinite() || support < -6.5f) return 0f
+    measure()
+    if (edges < 180) return 0f
+    // 小さい飛沫は暗赤色の比率に加え、面積に対して十分な数の境界を求める。
+    val darkSplatter = splatter && dark * 4 >= red * 3
+    if (red < 250) return if (darkSplatter && red >= 150 && edges >= red) 0.6f else 0f
+    val floor = if (darkSplatter && edges >= 250) 0.6f else 0f
+    if (extendedOnly && (red < 1000 || dark * 2 < red)) return floor
+    val combined = support + minOf(6f, dark / 132f) + minOf(3f, edges / 228f)
+    return (0.275f + 0.05f * combined).coerceIn(floor, 0.95f)
+  }
 }

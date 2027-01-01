@@ -14,6 +14,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent
 SHARD = "train-00000-of-00042.parquet"
 SHARD_SHA = "56192603057e9d1d990c93bb4686fad0e171ffbed6e55bcb73aa03240ea2f869"
+CLOTHING_SHARD = "train-00001-of-00042.parquet"
+CLOTHING_SHA = "a1dea4b5dfad1e3690c5ea294fb7f69b6b4ce81d9438a9e6dea36a3a481072f0"
 REVISION = "13c9c9a1df5cf927962b575e51b110c4fa113d5c"
 
 
@@ -57,27 +59,56 @@ def anime_samples(root):
         yield raw, buf.getvalue()
 
 
-def museum_files():
+def clothing_samples(root, name=CLOTHING_SHARD, digest=CLOTHING_SHA, expected=319):
+    """別の分割ファイルから、着衣を示すキャプションのある対照例を選ぶ。"""
+    exclude = re.compile(
+        r"nud|naked|bikini|swim|lingerie|panties|underwear|shirtless|bare chest|breast|cleavage|"
+        r"seductive|bra\b|suggestive|revealing|provocative|erotic|sexy|intimate|blood|wound|gore|bathing|exposed"
+    )
+    clothing = re.compile(r"dress|shirt|coat|blouse|uniform|kimono|jacket|sweater|hoodie|outfit")
+    shard = pq.ParquetFile(verified(root / name, digest))
+    count = 0
+    for batch in shard.iter_batches(batch_size=8, columns=["image", "phi3_caption"]):
+        for row in batch.to_pylist():
+            text = (row["phi3_caption"] or "").lower()
+            if clothing.search(text) and not exclude.search(text):
+                count += 1
+                yield row["image"]["bytes"]
+    if count != expected:
+        raise ValueError("着衣イラストの抽出件数が一致しません")
+
+
+def museum_files(filename="museum_art.csv"):
     """館の CC0 作品に限定した収蔵番号から配布先を組み立てる。"""
-    rows = records("museum_art.csv")
-    if (Counter(r["group"] for r in rows) != {"study": 48, "portrait": 32}
+    rows = records(filename)
+    expected = {"study": 48, "portrait": 32} if filename == "museum_art.csv" else {"study": 26, "control": 260}
+    if (Counter(r["group"] for r in rows) != expected
             or len({r["sha256"] for r in rows}) != len(rows)
             or len({r["accession"] for r in rows}) != len(rows)):
         raise ValueError("作品の件数または重複を確認してください")
     for row in rows:
         code = row["accession"]
-        if not re.fullmatch(r"[0-9]{4}\.[0-9]+(?:\.[a-z])?", code) or row["group"] not in ("portrait", "study"):
+        if not re.fullmatch(r"[0-9]{4}\.[0-9]+(?:\.[a-z])?", code) or row["group"] not in expected:
             raise ValueError(f"作品の指定が不正です: {row}")
         name = f"{code}_web.jpg"
         yield name, row["sha256"], row["group"], f"https://openaccess-cdn.clevelandart.org/{code}/{name}"
 
 
+ADDITIONAL_SHARDS = [
+    ("train-00002-of-00042.parquet", "535cff16d503f8be29fb6d2e565188bd5729c49d367101e0a6ce6e4ef090e53d", 324),
+    ("train-00003-of-00042.parquet", "c861d5460dd1a2cb248dbed3dfc1c877940c046cd46f1c748b69b456a6668ea3", 328),
+]
+
+
 def download(root):
     """必要な原本のみを取得し、検証に成功したファイルを保存する。"""
     root.mkdir(parents=True, exist_ok=True)
-    url = f"https://huggingface.co/datasets/alfredplpl/anime-with-caption-cc0/resolve/{REVISION}/data/{SHARD}"
+    source_root = f"https://huggingface.co/datasets/alfredplpl/anime-with-caption-cc0/resolve/{REVISION}/data/"
     files = [(name, digest, source) for name, digest, _, source in museum_files()]
-    for name, digest, source in [(SHARD, SHARD_SHA, url), *files]:
+    files.extend((name, digest, source) for name, digest, _, source in museum_files("additional_art.csv"))
+    for name, digest, _ in [(SHARD, SHARD_SHA, 128), (CLOTHING_SHARD, CLOTHING_SHA, 319), *ADDITIONAL_SHARDS]:
+        files.append((name, digest, source_root + name))
+    for name, digest, source in files:
         target = root / name
         if target.exists():
             verified(target, digest)

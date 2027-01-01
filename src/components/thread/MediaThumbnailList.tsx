@@ -625,7 +625,6 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     media={media}
                     safety={filtering ? settings : undefined}
                     allowedImages={allowedImages}
-                    warnings={settings.mosaicEnabled ? warningCount : 0}
                     sizedUrl={refreshVersion > 0 ? undefined : sizedUrl}
                     onlyCached={onlyCached}
                     width={width}

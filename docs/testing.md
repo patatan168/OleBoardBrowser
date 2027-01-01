@@ -48,6 +48,7 @@ Node.jsとnpmもメジャーをまたいで更新します。Node.jsは[公式�
 - Emoji2、Cronet、ONNX Runtime Android、AppCompat、JUnit、AndroidX TestはGoogle MavenとMaven Centralから同一メジャーの安定版を選びます。Cronet更新時は配布元のSHA-256を照合し、`unzip` でAARからライセンス本文を取り出します。
 - Expoの通信処理と共有するOkio・Zstd・Brotliは導入済みExpoに、Glide・OkHttp・APNG4AndroidはExpo Imageに合わせます。Androidテストもアプリと同じExpo Imageプロジェクトを参照します。
 - ONNX Runtime と APNG4Android の更新時は、対象版のライセンス本文と第三者の告知（libavif を含む）も取得します。[画像判定モデル](../modules/image-safety/README.md)と再生成用の Python 依存は固定です。
+- ONNX Runtime の版が変わると、[画像判定専用ランタイム](../modules/image-safety/BUILD.md#画像判定専用ランタイム)を 4 ABI 分再生成します。Linux x86_64、JDK 17、Android SDK と React Native 指定の NDK が必要です。通常のアプリビルドでは同梱の AAR を使います。
 - 更新前と最終確定後でNode.js、npm、npmの直接・間接依存とAndroidの版がすべて同じ場合は、`npm test` を省略します。ライセンス再生成、Expoの互換性確認、Expo Doctor、型チェックは毎回実行します。
 
 Androidの固定版を更新した場合は、[Androidのビルド](#android)でも確認してください。`lib-upd` 自体はGradleを実行しません。
@@ -96,6 +97,8 @@ GitHub Releasesと同じCPU別APKをローカルで作るには、次を実行�
 ```bash
 ORE_ANDROID_ABI_APK_DIRECTORY=builds/abi mise exec -- npm run build:android:local
 ```
+
+APK・AABのビルドには同梱の画像判定用AARを使います。ビルド前にモデルとAARの対応を確認し、生成後に各成果物のモデルと対象CPU向けのライブラリを照合します。AARが欠けている場合は同じ版のソースから復元するか、[再生成手順](../modules/image-safety/BUILD.md)を参照してください。
 
 AABの生成時は、署名とバンドル形式を検証し、R8のマッピングとビルド情報を隣に出力します。Google Playへの提出は別途行います。
 
@@ -159,8 +162,6 @@ mise exec -- bash scripts/build-android-validation.sh com.patatan168.oreboardbro
 投稿者検索の前方移動は「投稿後の既読線検証」で2件投稿を再現し、25番を短く、26番を長くすると確認できます。26番のIDから一覧を開き、26番が強調された状態から上へ戻って25番を表示できること、往復時に空白や位置の跳びが出ないことを確認します。
 
 ### 性能計測
-
-既存の計測結果は [性能計測の記録](README.md#性能計測の記録) にあります。
 
 `scripts/device/build_validation.py`はJSバンドルを明示的に再生成します。計測用の環境変数だけを切り替えた場合も、以前のバンドルが残ったAPKを比較へ混ぜないためです。APK内のフラグと各試行中の詳細ログの有無も確認します。
 

@@ -3,181 +3,165 @@ package expo.modules.imagesafety
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.system.Os
-import android.util.LruCache
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.lang.ref.WeakReference
-import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** アプリのキャッシュ内だけを読み取り、画像やURLは判定履歴に残さない。 */
 class ImageSafetyModule : Module() {
   private val context get() = requireNotNull(appContext.reactContext)
-  private val classifier = lazy { loadSafetyClassifier(context.assets) }
-  private val store = lazy { SafetyStore(File(context.noBackupFilesDir, "image-safety-xs-v1.db")) }
+  private val inspector = SafetyInspector { loadSafetyClassifier(context.assets) }
 
   override fun definition() = ModuleDefinition {
     Name("ImageSafety")
-    AsyncFunction("inspect") { paths: List<String> ->
-      synchronized(this@ImageSafetyModule) {
-        require(paths.size in 1..3)
-        val files = paths.map {
-          File(it).canonicalFile.also { file ->
-            require(file.startsWith(context.cacheDir.canonicalFile) && file.isFile)
-          }
-        }
-        store.value.inspectWithClassifier(files, classifier)
-      }
+    OnCreate {
+      appContext.reactContext?.let { removeLegacyHistory(it.noBackupFilesDir) }
     }
-    AsyncFunction("clear") {
-      synchronized(this@ImageSafetyModule) { store.value.clear() }
+    AsyncFunction("prepare") Coroutine { ->
+      withContext(Dispatchers.IO) { inspector.prepare() }
+    }
+    AsyncFunction("release") Coroutine { ->
+      withContext(Dispatchers.IO) { inspector.release() }
+    }
+    AsyncFunction("inspect") Coroutine { paths: List<String> ->
+      inspectPaths(paths, null)
+    }
+    AsyncFunction("inspectForDisplay") Coroutine { paths: List<String>, hideGore: Boolean ->
+      inspectPaths(paths, hideGore)
     }
     OnDestroy {
-      synchronized(this@ImageSafetyModule) {
-        if (classifier.isInitialized()) classifier.value.close()
-        if (store.isInitialized()) store.value.close()
+      inspector.close()
+    }
+  }
+
+  private suspend fun inspectPaths(paths: List<String>, hideGore: Boolean?) = withContext(Dispatchers.IO) {
+    require(paths.size in 1..3)
+    val files = paths.map {
+      File(it).canonicalFile.also { file ->
+        require(file.startsWith(context.cacheDir.canonicalFile) && file.isFile)
       }
     }
+    inspector.inspect(files, hideGore)
   }
 }
 
-/** 画像の識別子と自動判定のスコアだけを最大2048件保存する。 */
-internal class SafetyStore(private val file: File) : AutoCloseable {
-  private val recent = LruCache<List<FileStamp>, Map<String, Double>>(128)
-  private val database = lazy { openHistory() }
-  private val db get() = database.value
-  private var scratch = WeakReference<SafetyBuffers>(null)
-  private val readBuffer = ByteArray(16 * 1024)
+/** 旧版の判定DBと付随ファイルだけを削除する。失敗しても判定は続ける。 */
+internal fun removeLegacyHistory(directory: File) {
+  val file = File(directory, "image-safety-xs-v1.db")
+  if (file.exists()) runCatching { SQLiteDatabase.deleteDatabase(file) }
+}
 
-  /** 履歴がない場合はモデルの初期化を開始してからDBを作る。 */
-  private fun openHistory(): SQLiteDatabase {
-    val db = SQLiteDatabase.openOrCreateDatabase(file, null)
-    // 流血表現の判定を追加したため、以前の判定結果は再利用しない。
-    try {
-      if (db.version == 13) return db
-      db.beginTransaction()
-      try {
-        db.execSQL("DROP TABLE IF EXISTS results")
-        db.execSQL("CREATE TABLE results (id TEXT PRIMARY KEY, gore REAL NOT NULL, adult REAL NOT NULL, encoded TEXT)")
-        db.execSQL("CREATE INDEX encoded_lookup ON results(encoded) WHERE encoded IS NOT NULL")
-        db.version = 13
-        db.setTransactionSuccessful()
-      } finally {
-        db.endTransaction()
-      }
-      return db
-    } catch (e: Throwable) {
-      db.close()
-      throw e
+/** 同時に到着した同じ依頼だけをまとめる。完了や失敗を通知する前に登録を外す。 */
+internal class PendingInspections<K : Any> {
+  private val tasks = ConcurrentHashMap<K, CompletableFuture<Map<String, Double>>>()
+
+  fun submit(key: K, inspect: () -> Map<String, Double>): CompletableFuture<Map<String, Double>> {
+    val task = CompletableFuture<Map<String, Double>>()
+    val running = tasks.putIfAbsent(key, task)
+    if (running != null) return running
+    val result = try {
+      inspect()
+    } catch (failure: Throwable) {
+      tasks.remove(key)
+      task.completeExceptionally(failure)
+      throw failure
     }
+    tasks.remove(key)
+    task.complete(result)
+    return task
+  }
+}
+
+/** 入力バッファを再利用し、画像を開いたかどうかや以前のスコアは保持しない。 */
+internal class SafetyInspector(private val load: () -> SafetyClassifier) : AutoCloseable {
+  private var classifier: SafetyClassifier? = null
+  private val pending = PendingInspections<Pair<List<FileStamp>, Boolean?>>()
+  private val available = ArrayBlockingQueue<WeakReference<SafetyBuffers>>(2).apply {
+    repeat(2) { add(WeakReference(null)) }
+  }
+  private val decodeLock = Any()
+  private var closed = false
+
+  /** 準備・推論・解放は同じロック内で行い、解放後も必要なときだけ再生成する。 */
+  private fun model(): SafetyClassifier {
+    check(!closed)
+    return classifier ?: load().also { classifier = it }
   }
 
-  private fun hasHistory(): Boolean =
-    file.exists() && db.rawQuery("SELECT 1 FROM results LIMIT 1", null).use { it.moveToFirst() }
-
-  /** 履歴が空の初回だけモデル準備と画像のデコードを並行する。呼び出しはモジュールで直列化する。 */
-  fun inspectWithClassifier(files: List<File>, classifier: Lazy<SafetyClassifier>): Map<String, Double> {
-    if (classifier.isInitialized() || hasHistory()) {
-      return inspectFiles(files) { classifier.value.classify(it) }
-    }
-    val loading = CompletableFuture.supplyAsync({ classifier.value }) { task ->
-      Thread(task, "ImageSafetyInit").start()
-    }
-    try {
-      return inspectFiles(files) { loading.join().classify(it) }
-    } finally {
-      // デコード失敗時も初期化中のままモジュールの破棄へ進ませない。
-      if (!loading.isDone) loading.join()
-    }
+  @Synchronized fun prepare() {
+    model()
   }
 
-  /** ファイルが不変ならデコードとDB参照を省く。 */
-  fun inspectFiles(files: List<File>, classify: (SafetyInput) -> FloatArray): Map<String, Double> {
-    val source = sourceKey(files)
-    if (source != null) recent.get(source)?.let { return it }
-    val encoded = if (source != null) encodedKey(files, source) else null
-    val cached = encoded?.let { lookup("encoded", it) }
-    val result = if (cached != null) {
-      check(source == sourceKey(files))
-      cached
-    } else {
-      // モジュール内で直列実行する。判定を終えた配列はGC時に解放できる。
-      val buffers = scratch.get() ?: SafetyBuffers().also { scratch = WeakReference(it) }
+  /** 処理中の推論が終了してから、セッションと入出力テンソルを手放す。 */
+  @Synchronized fun release() {
+    val previous = classifier ?: return
+    classifier = null
+    previous.close()
+    if (!closed && Build.VERSION.SDK_INT >= 34) SafetyNative.trim()
+  }
+
+  /** 書き込み直後や変更時刻が粗いファイルは同一性を保証できないため、個別に調べる。 */
+  fun inspect(files: List<File>, hideGore: Boolean? = null): Map<String, Double> {
+    val source = sourceKey(files) ?: return inspectFiles(files, hideGore, null)
+    return pending.submit(source to hideGore) { inspectFiles(files, hideGore, source) }.get()
+  }
+
+  /** 前の推論中に次の1件をデコードする。重いアニメーションの展開同士は重ねない。 */
+  private fun inspectFiles(files: List<File>, hideGore: Boolean?, source: List<FileStamp>?): Map<String, Double> {
+    val buffers = available.take().get() ?: SafetyBuffers()
+    try {
       buffers.reset()
-      val frames = if (files.size == 1) sampleImage(files.first(), buffers)
+      val frames = synchronized(decodeLock) {
+        if (files.size == 1) sampleImage(files.first(), buffers)
         else files.map { SafetyInput(it, buffers, deferCenter = false) }
+      }
       try {
-        if (source != null) check(source == sourceKey(files))
-        inspect(frames, encoded, classify)
+        return synchronized(this) {
+          check(!closed)
+          // 推論待ちの間に原本が差し替わった場合も判定不能にする。
+          if (source != null) check(source == sourceKey(files))
+          predict(frames, hideGore)
+        }
       } finally {
         frames.forEach { it.close() }
       }
+    } finally {
+      available.add(WeakReference(buffers))
     }
-    if (source != null) recent.put(source, result)
-    return result
   }
 
-  /** 小さい原本は展開前に照合する。動画では各場面の長さと順序も含める。 */
-  private fun encodedKey(files: List<File>, source: List<FileStamp>): String? {
-    if (source.any { it.size !in 1L..1_048_576L } || source.sumOf { it.size } > 1_048_576L) return null
-    val digest = MessageDigest.getInstance("SHA-256")
-    for ((index, file) in files.withIndex()) {
-      val size = source[index].size.toInt()
-      digest.update((size ushr 16).toByte())
-      digest.update((size ushr 8).toByte())
-      digest.update(size.toByte())
-      file.inputStream().use { stream ->
-        var remaining = size
-        while (remaining > 0) {
-          val count = stream.read(readBuffer, 0, minOf(remaining, readBuffer.size))
-          check(count > 0)
-          digest.update(readBuffer, 0, count)
-          remaining -= count
-        }
-      }
+  /** 共有テンソルへの書き込みから全場面の集計までを直列にする。 */
+  private fun predict(frames: List<SafetyInput>, hideGore: Boolean?): Map<String, Double> {
+    val model = model()
+    val scores = model.classify(frames.first(), hideGore == true)
+    for (i in 1 until frames.size) {
+      if (displayReasonFixed(scores, hideGore)) break
+      if ((0 until i).any { frames[it].samePixels(frames[i]) }) continue
+      val next = model.classify(frames[i], hideGore == true)
+      scores[0] = maxOf(scores[0], next[0])
+      scores[1] = maxOf(scores[1], next[1])
     }
-    return android.util.Base64.encodeToString(digest.digest(), 2)
+    return mapOf("gore" to scores[0].toDouble(), "adult" to scores[1].toDouble())
   }
 
-  private fun lookup(column: String, key: String): Map<String, Double>? =
-    db.rawQuery("SELECT gore,adult FROM results WHERE $column=?", arrayOf(key)).use {
-      if (it.moveToFirst()) mapOf("gore" to it.getDouble(0), "adult" to it.getDouble(1)) else null
-    }
+  @Synchronized override fun close() {
+    closed = true
+    release()
+  }
+}
 
-  /** 同じ先頭画像の別動画を混同せず、いずれかの場面にある危険を拾う。 */
-  private fun inspect(
-    frames: List<SafetyInput>,
-    encoded: String?,
-    classify: (SafetyInput) -> FloatArray,
-  ): Map<String, Double> {
-    val input = frames.first()
-    val key = if (frames.size == 1) input.key else {
-      val sequence = frames.joinToString(":") { it.key }.toByteArray()
-      "seq:" + android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(sequence), 2)
-    }
-    lookup("id", key)?.let {
-      if (encoded != null) db.execSQL("UPDATE results SET encoded=? WHERE id=?", arrayOf(encoded, key))
-      return it
-    }
-    val scores = frames.distinctBy { it.key }.map(classify).reduce { best, next ->
-      floatArrayOf(maxOf(best[0], next[0]), maxOf(best[1], next[1]))
-    }
-    val gore = scores[0].toDouble()
-    val adult = scores[1].toDouble()
-    db.execSQL("INSERT INTO results(id,gore,adult,encoded) VALUES(?,?,?,?)", arrayOf(key, gore, adult, encoded))
-    db.execSQL("DELETE FROM results WHERE rowid IN (SELECT rowid FROM results ORDER BY rowid DESC LIMIT -1 OFFSET 2048)")
-    return mapOf("gore" to gore, "adult" to adult)
-  }
-
-  fun clear() {
-    scratch.clear()
-    recent.evictAll()
-    db.execSQL("DELETE FROM results")
-  }
-  override fun close() {
-    if (database.isInitialized()) db.close()
-  }
+/** 非表示理由はグロを優先する。設定未指定の従来 API は全場面の最大値を返す。 */
+internal fun displayReasonFixed(scores: FloatArray, hideGore: Boolean?): Boolean = when (hideGore) {
+  true -> scores[0] >= GORE_THRESHOLD
+  false -> scores[1] >= 0.5f
+  null -> false
 }
 
 /** 原本の差し替えと同じファイルへの上書きを区別する。ファイル名は保持しない。 */
@@ -186,7 +170,7 @@ private data class FileStamp(
   val modified: Long, val modifiedNs: Long, val changed: Long, val changedNs: Long,
 )
 
-/** 動画は全サンプルの順序を含める。時刻の精度が低い環境や書き込み直後は画素照合に戻す。 */
+/** 動画は全サンプルの順序を含める。デコード中のファイル差し替えを検出する。 */
 private fun sourceKey(files: List<File>): List<FileStamp>? {
   if (Build.VERSION.SDK_INT < 27) return null
   val cutoff = System.currentTimeMillis() - 20

@@ -77,6 +77,11 @@ test("画像判定の依存と許諾文を一緒に更新し、告知が不完�
   await writeFile(file, JSON.stringify(config));
   const old = join(licenses, "onnxruntime-android-1.0.0.txt");
   await writeFile(old, "old");
+  const runtime = join(dir, "modules/image-safety/runtime");
+  await mkdir(runtime, { recursive: true });
+  const oldArchive = join(runtime, "onnxruntime-image-1.0.0.aar");
+  const nextArchive = join(runtime, "onnxruntime-image-1.1.0.aar");
+  await writeFile(oldArchive, "old AAR");
   let complete = false;
   const get = async (url) => {
     if (url.endsWith("maven-metadata.xml")) {
@@ -100,7 +105,24 @@ test("画像判定の依存と許諾文を一緒に更新し、告知が不完�
   assert.equal(await readFile(old, "utf8"), "old");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), config);
   complete = true;
-  await updateAndroidLibraries(dir, get);
+  await assert.rejects(
+    updateAndroidLibraries(dir, get, async () => {
+      await writeFile(nextArchive, "partial");
+      throw new Error("native build failed");
+    }),
+    /native build failed/,
+  );
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), config);
+  assert.equal(await readFile(oldArchive, "utf8"), "old AAR");
+  await assert.rejects(readFile(nextArchive), { code: "ENOENT" });
+  await assert.rejects(readFile(join(licenses, "onnxruntime-android-1.1.0.txt")), { code: "ENOENT" });
+  await updateAndroidLibraries(dir, get, async (project, version) => {
+    assert.equal(project, dir);
+    assert.equal(version, "1.1.0");
+    await writeFile(nextArchive, "new AAR");
+  });
+  assert.equal(await readFile(nextArchive, "utf8"), "new AAR");
+  await assert.rejects(readFile(oldArchive), { code: "ENOENT" });
   assert.equal(
     JSON.parse(await readFile(file, "utf8")).onnxRuntime,
     "com.microsoft.onnxruntime:onnxruntime-android:1.1.0",

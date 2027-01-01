@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(image_safety_heap LANGUAGES C)
+add_library(image_safety_heap SHARED safety_heap.c)
+target_link_options(image_safety_heap PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_libraries(image_safety_heap PRIVATE dl)
