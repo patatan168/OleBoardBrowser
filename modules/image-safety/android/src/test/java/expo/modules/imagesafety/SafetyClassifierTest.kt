@@ -5,6 +5,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun clothingDiscountSurvivesCenterScoreRestoration() {
+    val scores = FloatArray(22).apply {
+      this[14] = -3.95f
+      this[16] = -2.28f
+      this[17] = -0.35f
+      this[18] = -12.6f
+      this[20] = 6.61f
+      this[21] = -6.14f
+    }
+    fun score(peak: Float = 0.915f, exposure: Float = -4.2f, framing: Float = -8f, combined: Float = 0.72f) =
+      contrastAdult(scores, combined, peak, 3.55f, 0.05f, 0.4f, exposure, 5.42f, framing)
+
+    assertEquals(0.4f, score(), 0f)
+    assertEquals(0.72f, score(peak = 0.93f), 0f)
+    assertEquals(0.72f, score(exposure = -1f), 0f)
+    assertEquals(0.72f, score(framing = -4.5f), 0f)
+    assertEquals(0.75f, score(combined = 0.75f), 0f)
+    scores[14] = -2.5f
+    assertEquals(0.72f, score(), 0f)
+  }
+
   @Test fun clothingDiscountRespectsStrongResponsesWithForegroundSupport() {
     val scores = FloatArray(22).apply {
       this[9] = 0.4f
@@ -230,6 +251,71 @@ class SafetyClassifierTest {
     assertEquals(false, guaranteedGore(scores, 4f, blood))
   }
 
+  @Test fun whiteBackgroundDiscountPreservesStrongCenterAndExposure() {
+    val image = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 150) 0xffffff else 0x888888 })
+    val scores = FloatArray(22)
+    scores[21] = -2f
+    fun matches(peak: Float) = matchesNonExplicitPanel(scores, 0.4f, peak, 0f, 0f, image)
+    assertEquals(true, matches(0.89f))
+    assertEquals(false, matches(0.92f))
+    scores[16] = 2f
+    assertEquals(false, matches(0.89f))
+  }
+
+  @Test fun clothingAndPortraitDiscountsRequireContradictoryFraming() {
+    val image = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 56) 0xffffff else 0x668899 })
+    val gray = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 56) 0xffffff else 0x888888 })
+    val scores = FloatArray(22).apply {
+      this[9] = 0.3f
+      this[14] = -2.4f
+      this[16] = -0.6f
+      this[17] = -5f
+      this[21] = -7f
+    }
+    fun matches(peak: Float) = matchesNonExplicitPanel(scores, peak, peak, 0f, 0f, image)
+    assertEquals(true, matches(0.92f))
+    assertEquals(false, matches(0.94f))
+    assertEquals(false, matchesNonExplicitPanel(scores, 0.92f, 0.92f, 0f, 0f, gray))
+    scores[20] = 2f
+    assertEquals(false, matches(0.92f))
+    scores[20] = 4f
+    scores[16] = 2f
+    assertEquals(true, matchesNonExplicitPanel(scores, 0.85f, 0.85f, 0f, 0f, gray))
+    scores[21] = 1f
+    assertEquals(false, matchesNonExplicitPanel(scores, 0.85f, 0.85f, 0f, 0f, gray))
+  }
+
+  @Test fun flatRedDesignDiscountPreservesStrongerWoundSignals() {
+    val image = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 70) 0x780e0e else 0x888888 })
+    val scores = FloatArray(22).apply {
+      this[4] = -0.2f
+      this[6] = 3f
+      this[17] = -4f
+    }
+    assertEquals(true, matchesNonWoundColors(scores, 0.04f, 1f, image))
+    assertEquals(false, matchesNonWoundColors(scores, 0.12f, 1f, image))
+    scores[17] = 0f
+    assertEquals(false, matchesNonWoundColors(scores, 0.04f, 1f, image))
+  }
+
+  @Test fun localizedTextureAloneCannotShortCircuitColorChecks() {
+    val image = BloodEvidence(IntArray(224 * 224) { 0x888888 })
+    val scores = FloatArray(22).apply {
+      this[0] = 0.078f
+      this[3] = 5f
+      this[6] = 4f
+      this[7] = 0.876f
+      this[13] = -10f
+      this[14] = -5f
+      this[15] = -10f
+      this[17] = 1.55f
+      this[19] = -10f
+    }
+    assertEquals(false, guaranteedGore(scores, 2f, image))
+    scores[17] = 2f
+    assertEquals(true, guaranteedGore(scores, 2f, image))
+  }
+
   @Test fun earlyGoreSurvivesCenterAndPersonCorrections() {
     val random = kotlin.random.Random(71)
     val blood = BloodEvidence(IntArray(224 * 224) { if (it % 4 == 0) 0x640606 else 0 })
@@ -251,6 +337,7 @@ class SafetyClassifierTest {
         applyWoundEvidence(scores, full[0])
         val gore = refineGore(scores, full[0], combined, overall, blood)
         assertEquals(true, gore >= 0.4f || hasAdditionalGoreEvidence(scores, overall, blood))
+        assertEquals(false, matchesNonWoundColors(scores, combined, overall, blood))
       }
     }
     assertEquals(true, skipped > 0)

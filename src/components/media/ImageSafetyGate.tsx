@@ -17,6 +17,7 @@ import { MediaPreviewPressContext } from "./MediaPreviewPressable";
 import type { PreviewReveals } from "./ThreadPreviewRequests";
 
 const unsubscribeNothing = () => {};
+const INSPECTION_NOTICE_DELAY_MS = 300;
 
 type Props = {
   reveals?: PreviewReveals;
@@ -45,11 +46,11 @@ export function ImageSafetyGate({
   useEffect(prepareImageSafety, []);
   const register = useContext(MediaPreviewPressContext);
   const { hideGore } = settings;
-  const [decision, setDecision] = useState<{ hideGore: boolean; value: SafetyResult | null }>();
+  // 未設定は短い待機、value 未設定は案内を出す長い待機、null は判定不能。
+  const [decision, setDecision] = useState<{ hideGore: boolean; value?: SafetyResult | null }>();
   const [revealed, setRevealed] = useState(false);
   const result = revealed || decision?.hideGore === hideGore ? decision?.value : undefined;
-  const [started, setStarted] = useState(false);
-  const request = useRef<{ controller: AbortController; source: string | ImageSource; hideGore: boolean } | null>(null);
+  const request = useRef<{ cancel: () => void; source: string | ImageSource; hideGore: boolean } | null>(null);
   const isVideo = video || videoPoster;
   const reason = result === undefined ? null : hiddenImageReason(result, settings, isVideo);
   const subscribe = useCallback(
@@ -72,7 +73,7 @@ export function ImageSafetyGate({
   }, [visible, allowedImages, mediaUrl]);
   useLayoutEffect(
     () => () => {
-      request.current?.controller.abort();
+      request.current?.cancel();
       request.current = null;
     },
     [],
@@ -94,12 +95,23 @@ export function ImageSafetyGate({
   const loaded = useCallback(
     (source: string | ImageSource) => {
       if (revealed || request.current?.hideGore === hideGore) return;
-      request.current?.controller.abort();
+      request.current?.cancel();
       const controller = new AbortController();
-      request.current = { controller, source, hideGore };
-      setStarted(true);
       setDecision(undefined);
+      // 画像は最初から隠し、再表示時の短い判定では案内の点滅だけを省く。
+      const timer = setTimeout(() => {
+        if (!controller.signal.aborted) setDecision({ hideGore });
+      }, INSPECTION_NOTICE_DELAY_MS);
+      request.current = {
+        source,
+        hideGore,
+        cancel: () => {
+          clearTimeout(timer);
+          controller.abort();
+        },
+      };
       void inspectThumbnail(source, url, controller.signal, video, hideGore).then((value) => {
+        clearTimeout(timer);
         if (!controller.signal.aborted) setDecision({ hideGore, value });
       });
     },
@@ -112,7 +124,7 @@ export function ImageSafetyGate({
   return (
     <>
       {children(result === undefined || hidden, loaded)}
-      {(hidden || (started && result === undefined)) && (
+      {(hidden || (decision?.hideGore === hideGore && result === undefined)) && (
         <View pointerEvents="none" style={styles.cover}>
           <Text style={styles.label}>{hidden ? reason : isVideo ? "動画を判定中…" : "画像を判定中…"}</Text>
           {hidden && <Text style={styles.hint}>タップして表示</Text>}

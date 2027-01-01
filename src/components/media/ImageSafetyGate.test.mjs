@@ -21,7 +21,8 @@ test("グロは0.4、アダルトは0.5を含めて非表示にする", () => {
   assert.equal(safety.hiddenImageReason(null, { ...settings, hideUnclassified: false }), null);
 });
 
-test("判定中は隠し、初回タップは開示だけに使い、破棄された画像の遅延判定を無視する", async () => {
+test("判定中は隠し、初回タップは開示だけに使い、破棄された画像の遅延判定を無視する", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = componentFixture();
   let notifications = 0;
   let action, finish, signal, concealed, loaded, priority;
@@ -64,7 +65,7 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
       },
       "./MediaPreviewPressable": {},
     },
-    { AbortController },
+    { AbortController, setTimeout, clearTimeout },
   );
   const render = (options = settings, props = {}) =>
     f.render(ImageSafetyGate, {
@@ -77,14 +78,22 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
         loaded = onLoad;
       },
     });
-  render();
+  const labels = (tree) =>
+    f
+      .nodes(tree)
+      .filter((node) => node.type === "Text")
+      .map((node) => node.props.children);
+  assert.deepEqual(labels(render()), []);
   assert.equal(concealed, true);
   loaded("a");
-  render();
+  t.mock.timers.tick(299);
+  assert.deepEqual(labels(render()), []);
+  assert.equal(action, undefined);
   assert.equal(concealed, true);
   finish({ ...sample, gore: 0.9 });
   await Promise.resolve();
-  render();
+  t.mock.timers.tick(1);
+  assert.deepEqual(labels(render()), ["グロ画像の可能性", "タップして表示"]);
   assert.equal(concealed, true);
   assert.equal(action.onLongPress, undefined);
   action.onPress();
@@ -99,9 +108,12 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
   f.render(() => null);
   render();
   loaded("a");
+  t.mock.timers.tick(300);
+  assert.deepEqual(labels(render()), ["画像を判定中…"]);
+  assert.equal(concealed, true);
   finish({ gore: 0.4, adult: 0 });
   await Promise.resolve();
-  render(adultOnly);
+  assert.deepEqual(labels(render(adultOnly)), []);
   assert.equal(concealed, true);
   assert.equal(priority, false);
   finish({ gore: 0, adult: 0.5 });
@@ -187,10 +199,22 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
   loaded("b");
   f.render(() => null);
   assert.equal(signal.aborted, true);
+  t.mock.timers.tick(500);
   finish(sample);
   await Promise.resolve();
-  render();
+  assert.deepEqual(labels(render()), []);
   assert.equal(concealed, true);
+  // 動画も待ち時間が長い場合だけ案内を出し、判定完了時にすぐ画像を表示する。
+  f.render(() => null);
+  const video = { video: true };
+  render(settings, video);
+  loaded("a");
+  t.mock.timers.tick(300);
+  assert.deepEqual(labels(render(settings, video)), ["動画を判定中…"]);
+  finish({ gore: 0, adult: 0 });
+  await Promise.resolve();
+  assert.deepEqual(labels(render(settings, video)), []);
+  assert.equal(concealed, false);
 });
 
 test("画像フィルターの各スイッチを個別に保存してバックアップに含める", async () => {

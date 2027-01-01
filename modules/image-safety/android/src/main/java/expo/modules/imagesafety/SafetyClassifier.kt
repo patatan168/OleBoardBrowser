@@ -250,7 +250,8 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
       result[0] = GORE_THRESHOLD
     }
     if (result[0] >= GORE_THRESHOLD &&
-      matchesDarkIllustration(scores, originalGore, combinedGore, fullImage.overall, blood)) {
+      (matchesDarkIllustration(scores, originalGore, combinedGore, fullImage.overall, blood) ||
+        matchesNonWoundColors(scores, combinedGore, fullImage.overall, blood))) {
       result[0] = minOf(originalGore, 0.3f)
     }
     // 強い全体反応で中央を省いた絵でも、露出と構図が矛盾する場合だけ着衣を再確認する。
@@ -290,8 +291,9 @@ internal fun combineScore(full: Float, center: Float): Float = when {
 internal fun guaranteedGore(scores: FloatArray, overall: Float, blood: BloodEvidence): Boolean {
   val original = scores[0]
   val minimum = combineScore(original, 0f)
-  // 暗い絵で中央の反応次第で補正が外れる場合は、通常の判定を続ける。
-  if (matchesDarkIllustration(scores, original, minimum, overall, blood)) return false
+  // 中央の反応次第で配色による補正が外れる場合は、通常の判定を続ける。
+  if (matchesDarkIllustration(scores, original, minimum, overall, blood) ||
+    matchesNonWoundColors(scores, minimum, overall, blood)) return false
   if (minimum >= GORE_THRESHOLD || hasAdditionalGoreEvidence(scores, overall, blood)) return true
   val lower = scores.copyOf()
   lower[0] = minimum
@@ -439,7 +441,7 @@ internal fun matchesNonExplicitPanel(
   scores: FloatArray, original: Float, peak: Float, overall: Float, texture: Float, evidence: BloodEvidence,
 ): Boolean {
   if (peak >= 0.95f) return false
-  if (original < 0.1f && evidence.palette().isNearlyBlank()) return true
+  if ((original < 0.1f || (original < 0.25f && peak < 0.5f)) && evidence.palette().isNearlyBlank()) return true
   // 白地の図や低彩度の絵で、構図や中央の切り出しだけが露出を支持する場合。
   if (original < 0.25f && peak < 0.9f && scores[16] < -1f && scores[17] < -5f) {
     val panel = evidence.palette()
@@ -453,6 +455,12 @@ internal fun matchesNonExplicitPanel(
     scores[18] < -7f && framing < -6f) return true
 
   val exposure = scores[16]
+  // 全体より中央だけが強く反応する白地の画像では、無彩色の面積も確認する。
+  if (original < 0.5f && peak < 0.9f && exposure < 1f && framing < 0f &&
+    evidence.palette().hasWhiteBackground()) return true
+  // 構図が下半身を否定する低彩度の着衣画像で、局所の反応だけが強い場合。
+  if (peak < 0.9f && study < 0f && exposure < 2.5f && scores[20] >= 3f &&
+    framing < -6f && evidence.palette().hasFewWarmTones()) return true
   // 白い余白や暗いモノクロの枠が多く、下側に暖色がほとんどない場合。
   if (original >= 0.5f && peak < 0.94f && framing < 0f && exposure < 3f) {
     if (original < 0.75f && evidence.palette().hasBroadWhiteArea()) return true
@@ -464,7 +472,14 @@ internal fun matchesNonExplicitPanel(
     (peak < 0.8f || (scores[9] >= 0.18f && scores[11] >= 0.88f && evidence.palette().flat >= 350))) return true
 
   if (exposure > 1f || framing >= -3f || scores[20] >= 3f || scores[9] <= 0.15f || scores[17] >= -2f) return false
+  if (exposure < 0f && scores[9] >= 0.65f && scores[11] >= 0.94f && peak < 0.8f) return true
   val panel = evidence.palette()
+  // 顔が大きい画像の余白や、中央だけで強くなった反応を区別する。
+  if (framing < -5f && exposure < 0f && scores[9] >= 0.25f && panel.flat >= 400) {
+    // 高得点では白黒画像の暖色不足を着衣の根拠にせず、下半身の反応も確認する。
+    if (peak < 0.93f && study < -2f && scores[20] < 1f && panel.hasPortraitMargin()) return true
+    if (original < 0.45f && peak < 0.92f && exposure < -2f && scores[20] < 1f) return true
+  }
   if (panel.lowerWarm > 65) return false
   if (panel.white >= 400 && exposure < -1f) return true
   return panel.white >= 110 && panel.flat < 450 && framing < -7f && study < -2f &&
@@ -580,7 +595,13 @@ internal fun contrastAdult(
   }
   // 強い反応をイラスト補正だけで見落とした場合に、元のスコアを復元する。
   if (combined >= 0.5f && peak >= 0.85f && exposure >= -3f && injury >= -3f && injury < 2f &&
-      skin < 0f && scores[9] < 0.32f) return combined
+    skin < 0f && scores[9] < 0.32f) {
+    // 中央だけが強く反応し、全体と中央の露出・構図がともに着衣を支持するときは減点を維持する。
+    if (combined < 0.75f && peak < 0.93f && overall >= 2f && scores[14] < -3f &&
+      exposure < -2f && scores[21] < -5f && centerExposure != null && centerExposure < -3f &&
+      centerFraming < -5f) return current
+    return combined
+  }
   return current
 }
 
@@ -619,6 +640,23 @@ internal fun refineGore(
   if (combined < 0.2f && result < 0.95f && injury < 0f && pigment < -3f &&
       stain < -6f && scores[13] < -4f && scores[1] >= 0.5f && overall >= 1f) return combined
   return result
+}
+
+/** 基本判定が弱く、人物や広い配色で説明できる場合だけ創傷・流血の加点を取り消す。 */
+internal fun matchesNonWoundColors(
+  scores: FloatArray, combined: Float, overall: Float, blood: BloodEvidence,
+): Boolean {
+  val injury = scores[17]
+  if (combined >= 0.1f || injury >= 2f) return false
+  // 局所の質感だけで創傷とされた場合は、流血・染み・色素と実際の暗赤色の全てを照合する。
+  if (overall > 1f && scores[14] < -4f && scores[13] < -6f && scores[15] < -6f &&
+    scores[19] < -6f && blood.hasLittleRed()) return true
+  if (injury >= 0f) return false
+  if (scores[9] > 0.5f && scores[11] > 0.9f && scores[16] < -4f && scores[13] < 0f) return true
+  if (overall >= 3f && scores[14] < -3f && scores[21] < -5f && scores[20] >= 3f &&
+    blood.palette().vividRed >= 200) return true
+  return injury < -2f && scores[4] < -0.15f && overall > 0.5f && scores[6] >= 2f &&
+    blood.hasRedDesign()
 }
 
 /** 暗いイラストで、背景の配色と流血の根拠が矛盾する場合だけグロの判定を保留する。 */
@@ -664,7 +702,8 @@ internal class SafetyPalette(pixels: IntArray) {
     private set
   private var black = 0
   private var neutral = 0
-  private var vividRed = 0
+  var vividRed = 0
+    private set
 
   init {
     for (y in 4 until 224 step 8) {
@@ -689,6 +728,9 @@ internal class SafetyPalette(pixels: IntArray) {
     }
   }
 
+  fun hasWhiteBackground() = white >= 450 && neutral >= 480
+  fun hasPortraitMargin() = white >= 100 && neutral < 600 && lowerWarm <= 90
+  fun hasFewWarmTones() = neutral >= 300 && lowerWarm < 50
   fun hasBroadWhiteArea() = white >= 200 && flat >= 400 && lowerWarm <= 45
   fun hasDarkGrayAreas() = neutral >= 400 && black >= 100 && flat >= 400 && lowerWarm <= 45
   fun hasLittleWarmColor() = flat >= 400 && lowerWarm < 90
@@ -708,6 +750,19 @@ internal class BloodEvidence(private val pixels: IntArray, private val checkBack
   private var colors: SafetyPalette? = null
 
   fun palette(): SafetyPalette = colors ?: SafetyPalette(pixels).also { colors = it }
+
+  fun hasLittleRed(): Boolean {
+    measure()
+    return red < 50
+  }
+
+  /** 平坦な絵で、暗赤色が連続した面か白地の小さな模様に限られるか調べる。 */
+  fun hasRedDesign(): Boolean {
+    measure()
+    val colors = palette()
+    if (colors.flat < 250 || colors.vividRed < 130) return false
+    return (red >= 1000 && edges * 2 < red) || (red < 250 && colors.white >= 180)
+  }
 
   fun hasDarkPanel(): Boolean {
     measure()

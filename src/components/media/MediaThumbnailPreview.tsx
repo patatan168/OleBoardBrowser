@@ -385,7 +385,7 @@ function LoadingMediaThumbnail({
       statusVariant={dark ? "dark" : "light"}
       transition={transition}
       blurRadius={blurred ? 30 : 0}
-      style={[styles.preview, { width, height }]}
+      style={[concealed ? (dark ? styles.placeholderDark : styles.pendingPreview) : styles.preview, { width, height }]}
     />
   );
 }
@@ -650,6 +650,7 @@ export const MediaPreview = memo(function MediaPreview({
 const styles = StyleSheet.create({
   noPointerEvents: { pointerEvents: "none" },
   preview: { backgroundColor: "#000" },
+  pendingPreview: { backgroundColor: "#e2e8f0" },
   previewAwaitingDimensions: { opacity: 0 },
   previewLoadingText: { color: "#64748b", fontSize: 10, fontWeight: "700", textAlign: "center" },
   albumPlaceholder: { alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: "#e2e8f0" },

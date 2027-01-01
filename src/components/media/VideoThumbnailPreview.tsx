@@ -176,7 +176,13 @@ export function VideoThumbnailPreview({
 }: Props) {
   const requestUrl = useMemo(() => getMediaRequestUrl(url), [url]);
   return (
-    <View style={[styles.container, { width, height, borderRadius }]}>
+    <View
+      style={[
+        styles.container,
+        concealed && (dark ? styles.placeholderDark : styles.pendingPreview),
+        { width, height, borderRadius },
+      ]}
+    >
       {Platform.OS === "web" ? (
         <WebVideoThumbnail
           key={requestUrl}
@@ -206,6 +212,7 @@ export function VideoThumbnailPreview({
 
 const styles = StyleSheet.create({
   container: { overflow: "hidden", backgroundColor: "#000" },
+  pendingPreview: { backgroundColor: "#e2e8f0" },
   videoFrame: { pointerEvents: "none" },
   placeholder: { alignItems: "center", justifyContent: "center", backgroundColor: "#e2e8f0" },
   placeholderDark: { backgroundColor: "#303846" },
