@@ -67,7 +67,14 @@ function fixture(props, refreshHook, requests = null) {
     react: {
       useSyncExternalStore: (_, read) => read(),
       memo: (component) => component,
-      useMemo: (fn) => fn(),
+      useMemo(fn, deps) {
+        const index = hookIndex++;
+        const previous = hooks[index];
+        if (!previous || !deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) {
+          hooks[index] = { deps, value: fn() };
+        }
+        return hooks[index].value;
+      },
       useCallback: (fn) => fn,
       useContext: (key) => {
         if (key === "IgnoreHistorySwipeContext") return props.ignoreHistorySwipe;
@@ -285,6 +292,19 @@ test("横スクロールに合わせ、20枚のレスでは現在位置周辺だ
   assert.deepEqual(active(), ["0", "1", "2", "3", "4", "5"]);
   preview.scrollTo(2_190);
   assert.equal(preview.press(4).initialIndex, 18);
+});
+
+test("横送りで先頭カードを破棄して戻っても同じ列の手動解除を保持する", () => {
+  const mediaLinks = Array.from({ length: 20 }, (_, index) => image(String(index)));
+  const row = fixture({ mediaLinks, settings: { hideAdult: true } });
+  const { reveals } = row.activePreviews()[0].props;
+  reveals.set("0", { url: "0", reason: "アダルト画像の可能性", version: 0 });
+  row.scrollTo(1300);
+  assert.ok(!row.activePreviews().some((node) => node.props.media.url === "0"));
+  row.scrollTo(0);
+  assert.equal(row.activePreviews()[0].props.reveals, reveals);
+  row.render({ mediaLinks: [...mediaLinks] });
+  assert.equal(row.activePreviews()[0].props.reveals.size, 0);
 });
 
 test("同じURLを2回貼った場合も押された位置を渡す", () => {

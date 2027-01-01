@@ -27,6 +27,7 @@ import {
 } from "react-native";
 import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
+import type { PreviewReveals } from "@/components/media/ImageSafetyGate";
 import { MediaBatchDownloadModal } from "@/components/media/MediaBatchDownloadModal";
 import { useCachedMediaPreviewUrls } from "@/components/media/MediaPreviewCacheProvider";
 import { MediaPreviewPressable } from "@/components/media/MediaPreviewPressable";
@@ -332,6 +333,11 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const cards =
     cardStart === 0 && cardEnd === mediaLinks.length - 1 ? mediaLinks : mediaLinks.slice(cardStart, cardEnd + 1);
   const allowedImages = useMemo(() => (filterImages ? new Set<string>() : undefined), [filterImages]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 画像列が入れ替わったら手動解除を引き継がない。
+  const reveals = useMemo<PreviewReveals | undefined>(
+    () => (filterImages ? new Map() : undefined),
+    [filterImages, mediaLinks],
+  );
   const shouldHide = settings.mosaicEnabled && warningCount >= settings.negativeThreshold;
   const shouldSuppressGesturePress = gestureTouchHandlers?.shouldSuppressPress;
   const hasActiveMediaAction = viewerVisible || batchSelectionVisible || batchBusy;
@@ -625,6 +631,7 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
                     media={media}
                     safety={filtering ? settings : undefined}
                     allowedImages={allowedImages}
+                    reveals={reveals}
                     sizedUrl={refreshVersion > 0 ? undefined : sizedUrl}
                     onlyCached={onlyCached}
                     width={width}

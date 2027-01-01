@@ -6,7 +6,13 @@ import { inspectThumbnail, prepareImageSafety } from "@/functions/media/imageSaf
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import { MediaPreviewPressContext } from "./MediaPreviewPressable";
 
+/** 同じ画像列で手動解除した警告だけを、横送りによる再マウント後も識別する。 */
+export type PreviewReveals = Map<string, { url: string; reason: string; version: number }>;
+
 type Props = {
+  reveals?: PreviewReveals;
+  refreshVersion?: number;
+  videoPoster?: boolean;
   settings: MediaDisplaySettings;
   video?: boolean;
   allowedImages?: Set<string>;
@@ -16,7 +22,17 @@ type Props = {
 };
 
 /** URLごとに再マウントし、判定が終わるまで画像だけを透明にして取得状況を残す。 */
-export function ImageSafetyGate({ settings, url, children, allowedImages, mediaUrl, video }: Props) {
+export function ImageSafetyGate({
+  settings,
+  url,
+  children,
+  allowedImages,
+  mediaUrl,
+  video,
+  videoPoster,
+  reveals,
+  refreshVersion = 0,
+}: Props) {
   useEffect(prepareImageSafety, []);
   const register = useContext(MediaPreviewPressContext);
   const { hideGore } = settings;
@@ -25,8 +41,11 @@ export function ImageSafetyGate({ settings, url, children, allowedImages, mediaU
   const result = revealed || decision?.hideGore === hideGore ? decision?.value : undefined;
   const [started, setStarted] = useState(false);
   const request = useRef<{ controller: AbortController; source: string | ImageSource; hideGore: boolean } | null>(null);
-  const reason = result === undefined ? null : hiddenImageReason(result, settings);
-  const hidden = !revealed && !!reason;
+  const isVideo = video || videoPoster;
+  const reason = result === undefined ? null : hiddenImageReason(result, settings, isVideo);
+  const previous = reveals?.get(mediaUrl);
+  const restored = previous?.url === url && previous.version === refreshVersion && previous.reason === reason;
+  const hidden = !revealed && !restored && !!reason;
   const visible = result !== undefined && !hidden;
   useLayoutEffect(() => {
     if (!visible || !allowedImages) return;
@@ -45,11 +64,16 @@ export function ImageSafetyGate({ settings, url, children, allowedImages, mediaU
   useLayoutEffect(() => {
     if (!register || result === undefined) return;
     return register({
-      label: hidden ? reason : video ? "動画を開く" : "画像を開く",
+      label: hidden ? reason : isVideo ? "動画を開く" : "画像を開く",
       hint: hidden ? "タップして表示" : "長押しで再取得",
-      onPress: hidden ? () => setRevealed(true) : undefined,
+      onPress: hidden
+        ? () => {
+            reveals?.set(mediaUrl, { url, reason, version: refreshVersion });
+            setRevealed(true);
+          }
+        : undefined,
     });
-  }, [register, hidden, result, reason, video]);
+  }, [register, hidden, result, reason, isVideo, reveals, mediaUrl, url, refreshVersion]);
 
   const loaded = useCallback(
     (source: string | ImageSource) => {
@@ -74,7 +98,7 @@ export function ImageSafetyGate({ settings, url, children, allowedImages, mediaU
       {children(result === undefined || hidden, loaded)}
       {(hidden || (started && result === undefined)) && (
         <View pointerEvents="none" style={styles.cover}>
-          <Text style={styles.label}>{hidden ? reason : "画像を判定中…"}</Text>
+          <Text style={styles.label}>{hidden ? reason : isVideo ? "動画を判定中…" : "画像を判定中…"}</Text>
           {hidden && <Text style={styles.hint}>タップして表示</Text>}
         </View>
       )}

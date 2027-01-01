@@ -35,7 +35,7 @@ import {
   isYouTubeThumbnailUrl,
 } from "@/functions/media/thumbnailFit";
 import { CachedMediaImage } from "./CachedMediaImage";
-import { ImageSafetyGate } from "./ImageSafetyGate";
+import { ImageSafetyGate, type PreviewReveals } from "./ImageSafetyGate";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
 import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
@@ -57,6 +57,8 @@ type PreviewFrame = {
   safety?: MediaDisplaySettings;
   onlyCached?: boolean;
   allowedImages?: Set<string>;
+  reveals?: PreviewReveals;
+  refreshVersion?: number;
   mediaUrl?: string;
   dark: boolean;
   width: number;
@@ -71,6 +73,7 @@ type AlbumPreviewProps = PreviewFrame & {
 };
 
 type AdaptiveCachedMediaThumbnailProps = PreviewFrame & {
+  videoPoster?: boolean;
   concealed?: boolean;
   onSource?: (source: string | ImageSource) => void;
   blurred: boolean;
@@ -206,6 +209,9 @@ function AdaptiveCachedMediaThumbnail(props: AdaptiveCachedMediaThumbnailProps) 
       url={props.url}
       mediaUrl={props.mediaUrl ?? props.url}
       allowedImages={props.allowedImages}
+      reveals={props.reveals}
+      refreshVersion={props.refreshVersion}
+      videoPoster={props.videoPoster}
     >
       {(concealed, onSource) => <Thumbnail {...props} concealed={concealed} onSource={onSource} />}
     </ImageSafetyGate>
@@ -400,6 +406,8 @@ function getRefreshedVideoUrl(url: string, refreshVersion: number) {
 function ImgurAlbumPreview({
   safety,
   allowedImages,
+  reveals,
+  refreshVersion,
   media,
   width,
   height,
@@ -438,6 +446,8 @@ function ImgurAlbumPreview({
       <AdaptiveCachedMediaThumbnail
         safety={safety}
         allowedImages={allowedImages}
+        reveals={reveals}
+        refreshVersion={refreshVersion}
         mediaUrl={media.url}
         key={resolvedUrl}
         url={resolvedUrl}
@@ -496,6 +506,7 @@ export const MediaPreview = memo(function MediaPreview({
   media,
   safety,
   allowedImages,
+  reveals,
   width,
   height,
   blurred,
@@ -529,6 +540,8 @@ export const MediaPreview = memo(function MediaPreview({
       <ImgurAlbumPreview
         safety={safety}
         allowedImages={allowedImages}
+        reveals={reveals}
+        refreshVersion={refreshVersion}
         mediaUrl={media.url}
         media={media}
         width={width}
@@ -581,6 +594,8 @@ export const MediaPreview = memo(function MediaPreview({
             url={previewUrl}
             mediaUrl={media.url}
             allowedImages={allowedImages}
+            reveals={reveals}
+            refreshVersion={refreshVersion}
           >
             {preview}
           </ImageSafetyGate>
@@ -597,8 +612,11 @@ export const MediaPreview = memo(function MediaPreview({
       safety={safety}
       onlyCached={onlyCached}
       allowedImages={allowedImages}
+      reveals={reveals}
+      refreshVersion={refreshVersion}
       mediaUrl={media.url}
       key={previewUrl}
+      videoPoster={media.type === "video"}
       youtube={youtube}
       url={previewUrl}
       onMissing={

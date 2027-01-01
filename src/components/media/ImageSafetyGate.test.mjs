@@ -50,10 +50,12 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
     },
     { AbortController },
   );
-  const render = (options = settings) =>
+  const render = (options = settings, props = {}) =>
     f.render(ImageSafetyGate, {
       settings: options,
       url: "a",
+      mediaUrl: "a",
+      ...props,
       children: (hidden, onLoad) => {
         concealed = hidden;
         loaded = onLoad;
@@ -110,6 +112,43 @@ test("判定中は隠し、初回タップは開示だけに使い、破棄さ�
   await Promise.resolve();
   render();
   assert.equal(concealed, false);
+  f.render(() => null);
+  render();
+  const reveals = new Map();
+  const allowedImages = new Set();
+  const remount = async (options, props = {}) => {
+    f.render(() => null);
+    assert.equal(allowedImages.size, 0);
+    const inputs = { reveals, allowedImages, ...props };
+    render(options, inputs);
+    loaded("a");
+    assert.equal(concealed, true);
+    finish(sample);
+    await Promise.resolve();
+    render(options, inputs);
+  };
+  for (const [options, category] of [
+    [settings, "グロ"],
+    [adultOnly, "アダルト"],
+  ]) {
+    for (const props of [{}, { video: true }, { videoPoster: true }]) {
+      reveals.clear();
+      await remount(options, props);
+      const kind = props.video || props.videoPoster ? "動画" : "画像";
+      assert.equal(action.label, `${category}${kind}の可能性`);
+      action.onPress();
+      await remount(options, props);
+      assert.equal(concealed, false);
+      assert.equal(action.label, `${kind}を開く`);
+      assert.equal(allowedImages.has("a"), true);
+      await remount(options, { ...props, refreshVersion: 1 });
+      assert.equal(concealed, true);
+      await remount(options, { ...props, mediaUrl: "other" });
+      assert.equal(concealed, true);
+      await remount(options === settings ? adultOnly : settings, props);
+      assert.equal(concealed, true);
+    }
+  }
   f.render(() => null);
   render();
   loaded("b");

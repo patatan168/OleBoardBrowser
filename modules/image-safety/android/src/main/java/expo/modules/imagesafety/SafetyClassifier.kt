@@ -177,10 +177,15 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
     val overall = art.data.get(0)
     val artTexture = art.data.get(1)
     require(overall.isFinite() && artTexture.isFinite())
-    return Prediction(scores, overall, artTexture)
+    return Prediction(
+      scores, overall, artTexture, art.data.get(5), art.data.get(9), art.data.get(10), art.data.get(3),
+    )
   }
 
-  private class Prediction(val values: FloatArray, val overall: Float, val texture: Float)
+  private class Prediction(
+    val values: FloatArray, val overall: Float, val texture: Float,
+    val exposure: Float, val lower: Float, val framing: Float, val study: Float,
+  )
 
   fun classify(input: SafetyInput, stopOnGore: Boolean = false): FloatArray {
     check(!closed)
@@ -188,7 +193,11 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
     val scores = fullImage.values
     val originalGore = scores[0]
     val originalAdult = scores[1]
-    val blood = BloodEvidence(input.pixels(false))
+    val blood = BloodEvidence(
+      input.pixels(false),
+      checkBackground = originalGore < 0.07f && fullImage.overall >= 1f &&
+        scores[3] < 3f && scores[6] < 4f && scores[17] < 0f,
+    )
     var peakAdult = originalAdult
     var centerImage: Prediction? = null
     if (maxOf(scores[0], scores[1]) < 0.82f && (scores[0] >= 0.08f || scores[1] >= 0.15f)) {
@@ -221,10 +230,28 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
       )
       result[1] = refineAdult(scores, originalAdult, peakAdult, fullImage.overall, illustration, result[0])
     }
-    result[1] = contrastAdult(scores, adult, peakAdult, fullImage.overall, result[0], result[1])
+    result[1] = contrastAdult(
+      scores, adult, peakAdult, fullImage.overall, result[0], result[1],
+      centerImage?.exposure, centerImage?.lower ?: 0f, centerImage?.framing ?: 0f,
+    )
+    if (result[1] >= 0.5f && peakAdult == originalAdult &&
+      matchesBlankIllustratedPanel(scores, peakAdult, fullImage.overall, input.pixels(false))) {
+      result[1] = 0.4f
+    }
     // アダルトの補正に使うスコアは変えず、グロだけの見逃しを補う。
     if (result[0] < GORE_THRESHOLD && hasAdditionalGoreEvidence(scores, fullImage.overall, blood)) {
       result[0] = GORE_THRESHOLD
+    }
+    // 強い全体反応で中央を省いた絵でも、露出と構図が矛盾する場合だけ着衣を再確認する。
+    // グロ判定や中央の強い露出反応は減点しない。
+    if (result[0] < GORE_THRESHOLD && result[1] >= 0.5f && centerImage == null &&
+      needsIllustrationCheck(scores, fullImage.overall, fullImage.texture)) {
+      val detail = run(input, true)
+      if (confirmsClothing(
+          detail.values[1], detail.overall, detail.texture, detail.study, detail.exposure, detail.framing,
+        )) {
+        result[1] = 0.4f
+      }
     }
     return result
   }
@@ -357,6 +384,43 @@ internal fun refineAdult(
   return illustration
 }
 
+/** 下半身の露出には強く反応するが、下半身を描いた構図とは合わない絵を選ぶ。 */
+internal fun needsIllustrationCheck(scores: FloatArray, overall: Float, texture: Float): Boolean =
+  scores[1] >= 0.82f && scores[1] < 0.95f && overall >= 0.5f && texture > 0f &&
+    scores[14] < 0f && scores[16] > 0f && scores[17] < 0f && scores[18] < -5f &&
+    scores[20] >= 2f && scores[21] <= -4f
+
+/** 中央でも構図が否定的で、着衣と一般イラストの特徴が一致した場合に限定する。 */
+internal fun confirmsClothing(
+  adult: Float, overall: Float, texture: Float, study: Float, exposure: Float, framing: Float,
+): Boolean = adult < 0.7f && overall >= 1f && texture >= 2f && study <= -3f && exposure <= -1f && framing <= -4f
+
+/** 着衣を支持するイラストで、中央がほぼ黒一色の配信枠に対する誤反応を抑える。 */
+internal fun matchesBlankIllustratedPanel(
+  scores: FloatArray, peak: Float, overall: Float, pixels: IntArray,
+): Boolean {
+  if (peak >= 0.95f || overall < 2f || scores[14] > -3f || scores[16] > -1f ||
+    scores[20] >= 0f || scores[21] >= 0f) return false
+
+  // 224角の中央を16×16点で調べ、字幕やカーソル程度の明るい部分だけ許容する。
+  var nonBlack = 0
+  for (y in 52..172 step 8) {
+    for (x in 52..172 step 8) {
+      if ((pixels[y * 224 + x] and 0xe0e0e0) != 0 && ++nonBlack > 8) return false
+    }
+  }
+  // 暗い絵全体や上下・左右の黒帯と区別するため、四辺それぞれに明るい背景を求める。
+  fun hasBrightBorder(start: Int, stride: Int): Boolean {
+    var bright = 0
+    for (i in 0 until 16) {
+      if ((pixels[start + i * stride] and 0x808080) != 0) bright++
+    }
+    return bright >= 8
+  }
+  return hasBrightBorder(7 * 224 + 7, 14) && hasBrightBorder(217 * 224 + 7, 14) &&
+    hasBrightBorder(7 * 224 + 7, 14 * 224) && hasBrightBorder(7 * 224 + 217, 14 * 224)
+}
+
 /** 顔の類似度と着衣の判別を照合し、強い反応ほど独立した根拠を求める。 */
 private fun matchesClothing(scores: FloatArray, combined: Float, peak: Float, overall: Float): Boolean {
   val exposure = scores[16]
@@ -364,6 +428,9 @@ private fun matchesClothing(scores: FloatArray, combined: Float, peak: Float, ov
   val face = scores[9]
   val texture = scores[11]
   val study = scores[14]
+  // 顔の質感・着衣・一般イラストが揃い、下半身の構図も否定的なら顔の類似度だけに依存しない。
+  if (overall >= 3f && texture >= 0.89f && study <= -4f && exposure <= -2f &&
+    injury < -3f && scores[21] < 0f) return true
   if (injury > -4f || overall < 0f || texture < 0.85f) return false
   // 中央の切り出しで反応が強まっても、顔と着衣の両方が明確なら補正する。
   if (combined < 0.9f && face >= 0.35f && exposure <= -3f && study <= -2.5f) return true
@@ -397,6 +464,7 @@ private fun matchesMedicalImage(scores: FloatArray, combined: Float, peak: Float
 /** 着衣・露出と医療画像の追加学習結果を、全体・中央の強い反応と照合する。 */
 internal fun contrastAdult(
   scores: FloatArray, combined: Float, peak: Float, overall: Float, gore: Float, current: Float,
+  centerExposure: Float? = null, centerLower: Float = 0f, centerFraming: Float = 0f,
 ): Float {
   val exposure = scores[16]
   val injury = scores[17]
@@ -413,12 +481,29 @@ internal fun contrastAdult(
   val lower = scores[20]
   val framing = scores[21]
   val requiredFraming = if (combined < 0.06f) 5f else 4f
+  // 基本スコアの低い絵は、構図・露出・人体習作の全てが支持する場合だけ拾う。
+  if (combined >= 0.03f && lower >= 2f && framing >= 4f && scores[14] > 0f &&
+    injury < -5f && skin < -5f) return maxOf(0.6f, combined)
   val clearLower = combined >= 0.04f && lower >= 1.5f && framing >= requiredFraming &&
     injury < -5f && skin < -5f
   if (clearLower || (lower >= 2f && framing >= 2f && combined >= 0.06f && injury < -2f && skin < -3f)) {
     return maxOf(0.6f, combined)
   }
-  if (exposure >= 3f && injury < -2f && skin < -3f && combined >= 0.15f && overall < 1f) {
+  // 縮小で構図が弱まる場合。中央だけの反応では着衣を覆さず、全体の露出も必要とする。
+  if (combined >= 0.06f && skin < -5f && injury < 1f) {
+    val full = lower >= 2f && framing >= 1f && injury < 0f
+    val agreement = lower > 0f && framing >= -1f && centerFraming >= 0f &&
+      centerLower >= 2f && lower + centerLower >= 6f
+    if (full || agreement) return maxOf(0.6f, combined)
+  }
+  // 縮小で全体の露出反応が弱まった絵は、すでに推論した中央の露出と全体の特徴を照合する。
+  val illustratedExposure = exposure >= 0f && scores[14] > -3f && skin < -4f &&
+    (exposure >= 3f || (centerExposure != null && centerExposure >= 3f))
+  // 上半身の構図では、人体習作と基本判定または中央の露出の一致で弱い反応を補う。
+  val upper = framing < -3f && scores[14] > -2.5f && skin < -5f &&
+    ((exposure >= 1.5f && peak >= 0.5f) || (exposure >= -1.5f && centerExposure != null && centerExposure >= 3.5f))
+  if (injury < -2f && skin < -3f && combined >= 0.15f &&
+    ((exposure >= 3f && overall < 1f) || illustratedExposure || upper)) {
     return maxOf(0.6f, combined)
   }
   // 強い反応をイラスト補正だけで見落とした場合に、元のスコアを復元する。
@@ -450,6 +535,9 @@ internal fun refineGore(
   val splatter = pigment >= -2f && scores[11] >= 0.85f &&
     (strongStain || (overall < 1.5f && scores[3] >= 1.5f && stain >= -5f && scores[13] >= -2.5f))
   if (scores[11] < 0.83f || (!candidate && !extended && !splatter)) return wound
+  // 着衣の特徴が強く創傷の根拠が弱い絵では、広く連続した赤い布を流血として加点しない。
+  if (original < 0.1f && overall > 0.5f && scores[11] >= 0.87f && scores[14] < -2.5f &&
+    scores[16] < -3f && injury < -4f && blood.hasBroadColor(scores[9])) return wound
   val support = scores[13] + scores[3].coerceIn(-3f, 3f) + scores[6].coerceIn(-3f, 3f) - maxOf(0f, overall)
   val result = maxOf(wound, blood.score(support, extendedOnly = !candidate, splatter = splatter))
   // 人物に対する弱い誤反応は、創傷・流血・染みの全てが否定的な場合だけ取り消す。
@@ -476,7 +564,7 @@ internal fun hasAdditionalGoreEvidence(scores: FloatArray, overall: Float, blood
 }
 
 /** 画像ごとに必要な場合だけ走査し、通常判定と追加判定で集計値を共有する。 */
-internal class BloodEvidence(private val pixels: IntArray) {
+internal class BloodEvidence(private val pixels: IntArray, private val checkBackground: Boolean = false) {
   private var red = -1
   private var dark = 0
   private var edges = 0
@@ -503,9 +591,39 @@ internal class BloodEvidence(private val pixels: IntArray) {
         previous = stain
       }
     }
+    // 創傷の根拠が弱い絵で、明暗の異なる赤色が背景全体に広がれば色による加点だけを止める。
+    // 通常判定と追加判定の双方が同じ集計を使うため、中央の推論を省く場合も結果が一致する。
+    if (checkBackground && redCount >= 1500 && darkCount * 5 < redCount * 4 && hasRedBackground()) {
+      red = 0
+      return
+    }
     red = redCount
     dark = darkCount
     edges = transitions
+  }
+
+  /** 暗赤色の染み以外も含め、28×28点で赤い配色の面積と縦方向の広がりを確認する。 */
+  private fun hasRedBackground(): Boolean {
+    var total = 0
+    var rows = 0
+    for (y in 4 until 224 step 8) {
+      var count = 0
+      for (x in 4 until 224 step 8) {
+        val pixel = pixels[y * 224 + x]
+        val r = pixel ushr 16 and 255
+        val other = maxOf(pixel ushr 8 and 255, pixel and 255)
+        if (r >= 50 && 3 * r > 5 * other) count++
+      }
+      total += count
+      if (count >= 7) rows++
+    }
+    return total >= 280 && rows >= 16
+  }
+
+  /** 面積に対して境界が少ない赤色を識別し、暗赤色が主体なら顔の裏付けも求める。 */
+  fun hasBroadColor(face: Float): Boolean {
+    measure()
+    return red >= 800 && edges * 2 < red && (dark * 4 < red * 3 || face >= 0.3f)
   }
 
   /** 小さな飛沫では高い暗赤色比率、広い染みでは多数の境界を要求する。 */
