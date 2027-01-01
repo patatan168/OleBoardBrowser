@@ -453,6 +453,16 @@ internal fun matchesNonExplicitPanel(
     scores[18] < -7f && framing < -6f) return true
 
   val exposure = scores[16]
+  // 白い余白や暗いモノクロの枠が多く、下側に暖色がほとんどない場合。
+  if (original >= 0.5f && peak < 0.94f && framing < 0f && exposure < 3f) {
+    if (original < 0.75f && evidence.palette().hasBroadWhiteArea()) return true
+    if (peak < 0.93f && study < 0f && scores[20] < 2f && evidence.palette().hasDarkGrayAreas()) return true
+  }
+  // 露出の弱い反応と下半身の構図が矛盾する絵では、高得点ほど顔と配色の裏付けを求める。
+  if (overall >= 2f && texture >= 4f && study < -3f && framing < -5f &&
+    exposure > 0f && exposure < 2f && scores[20] > 0f && scores[20] < 3f &&
+    (peak < 0.8f || (scores[9] >= 0.18f && scores[11] >= 0.88f && evidence.palette().flat >= 350))) return true
+
   if (exposure > 1f || framing >= -3f || scores[20] >= 3f || scores[9] <= 0.15f || scores[17] >= -2f) return false
   val panel = evidence.palette()
   if (panel.lowerWarm > 65) return false
@@ -514,6 +524,12 @@ internal fun contrastAdult(
   if (gore < GORE_THRESHOLD && combined >= 0.85f && combined == peak && scores[20] >= 2f &&
     scores[21] < -4f && injury < -3f && skin < -3f && scores[14] < 0f &&
     evidence?.palette()?.hasWarmForeground() == true) return combined
+  // 顔の特徴が強い絵でも、基本判定と下側の色分布が一致すれば着衣による減点を避ける。
+  // 中央だけが強く反応した場合は下半身の露出も必要とする。
+  if (current >= 0.5f && gore < GORE_THRESHOLD && injury < -2f && skin < -3f &&
+    exposure < -2f && scores[21] < -5f && scores[11] >= 0.89f && scores[14] < -3f &&
+    (combined >= 0.88f || (peak >= 0.93f && scores[20] >= 2f)) &&
+    evidence?.palette()?.hasFlatForeground(scores[20]) == true) return current
   // 着衣と顔の質感が一致し、露出も下半身の構図も否定的な絵では、末尾のスコア復元も抑える。
   if (combined >= 0.5f && combined < 0.92f && peak < 0.95f && overall >= 1.5f &&
     scores[11] >= 0.88f && scores[14] <= -4f && exposure < 0f && scores[21] < -9f) {
@@ -526,7 +542,10 @@ internal fun contrastAdult(
     // 切り出しで反応が強まっても、全体と中央の両方で露出と構図が否定的なら着衣を優先する。
     val clothedCenter = combined < 0.75f && peak < 0.9f && overall >= 2f && scores[14] < -2f &&
       exposure < -2f && scores[21] < -5f && centerExposure != null && centerExposure < 0f && centerFraming < -4f
-    return if (weak || clothedCenter || matchesClothing(scores, combined, peak, overall) ||
+    val portrait = peak < 0.9f && overall >= 1.5f && scores[11] >= 0.85f && scores[20] < 3f &&
+      scores[21] < -4f && scores[14] <= -2f &&
+      exposure < 0f && scores[9] >= 0.18f && evidence?.palette()?.hasLittleWarmColor() == true
+    return if (weak || clothedCenter || portrait || matchesClothing(scores, combined, peak, overall) ||
       matchesMedicalImage(scores, combined, peak, gore)) 0.4f else current
   }
   if (gore >= 0.4f) return current
@@ -670,6 +689,10 @@ internal class SafetyPalette(pixels: IntArray) {
     }
   }
 
+  fun hasBroadWhiteArea() = white >= 200 && flat >= 400 && lowerWarm <= 45
+  fun hasDarkGrayAreas() = neutral >= 400 && black >= 100 && flat >= 400 && lowerWarm <= 45
+  fun hasLittleWarmColor() = flat >= 400 && lowerWarm < 90
+  fun hasFlatForeground(lower: Float) = flat >= 450 && (lowerWarm >= 90 || (flat >= 550 && lower > 1f))
   fun isPalePanel() = white >= 390 && flat >= 450 && lowerWarm <= 5
   fun isGrayscalePanel() = neutral >= 600 && flat >= 600 && lowerWarm <= 40
   fun isMutedDarkPanel() = black >= 90 && flat >= 500 && neutral >= 300 && vividRed <= 24
