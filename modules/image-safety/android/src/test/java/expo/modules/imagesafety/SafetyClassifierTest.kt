@@ -5,6 +5,127 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun paleAndGrayscalePanelsKeepStrongExposureEvidence() {
+    val scores = FloatArray(22)
+    val pale = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 140) 0xffffff else 0x8899dd })
+    val gray = BloodEvidence(IntArray(224 * 224) { 0x999999 })
+    scores[16] = -3f
+    scores[17] = -8f
+    scores[21] = 5f
+    assertEquals(true, matchesNonExplicitPanel(scores, 0.04f, 0.04f, -3f, -5f, pale))
+    scores[21] = -4f
+    assertEquals(true, matchesNonExplicitPanel(scores, 0.2f, 0.85f, -2f, -4f, pale))
+    assertEquals(false, matchesNonExplicitPanel(scores, 0.2f, 0.91f, -2f, -4f, pale))
+    scores[14] = -3f
+    scores[16] = 0.2f
+    scores[21] = 2f
+    assertEquals(true, matchesNonExplicitPanel(scores, 0.45f, 0.57f, 2.5f, 4f, gray))
+    scores[16] = 2f
+    assertEquals(false, matchesNonExplicitPanel(scores, 0.45f, 0.57f, 2.5f, 4f, gray))
+  }
+
+  @Test fun darkIllustrationDoesNotShortCircuitBeforeCenterEvidence() {
+    val scores = FloatArray(22)
+    scores[0] = 0.71f
+    scores[11] = 0.8f
+    scores[13] = -1f
+    scores[14] = -4f
+    scores[17] = 4f
+    scores[19] = -5f
+    scores[21] = -6f
+    val dark = BloodEvidence(IntArray(224 * 224))
+    val red = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 40) 0x991111 else 0 })
+    assertEquals(false, guaranteedGore(scores, 2f, dark))
+    assertEquals(true, guaranteedGore(scores, 2f, red))
+    assertEquals(false, matchesDarkIllustration(scores, 0.93f, 0.96f, 2f, dark))
+    scores[17] = 7f
+    assertEquals(true, guaranteedGore(scores, 2f, dark))
+    scores[0] = 0.04f
+    scores[16] = -3f
+    scores[17] = -4f
+    assertEquals(true, matchesDarkIllustration(scores, 0.04f, 0.05f, 2f, dark))
+    assertEquals(false, matchesDarkIllustration(scores, 0.04f, 0.6f, 2f, dark))
+  }
+
+  @Test fun lowerExposureNeedsBothModelAndForegroundSupport() {
+    val scores = FloatArray(22)
+    scores[9] = 0.5f
+    scores[11] = 0.93f
+    scores[14] = -7f
+    scores[16] = -4f
+    scores[17] = -5f
+    scores[18] = -6f
+    scores[20] = 3f
+    scores[21] = -8f
+    val pixels = IntArray(224 * 224) { if (it < 224 * 112) 0xffffff else 0xd99c72 }
+    fun score(current: Float) = contrastAdult(
+      scores, 0.87f, 0.87f, 2f, 0.04f, current, evidence = BloodEvidence(pixels),
+    )
+    assertEquals(0.87f, score(0.4f), 0f)
+    assertEquals(0.87f, score(0.87f), 0f)
+    scores[20] = 1f
+    assertEquals(0.4f, score(0.87f), 0f)
+    scores[20] = 3f
+    pixels.fill(0xffffff)
+    assertEquals(0.4f, score(0.4f), 0f)
+  }
+
+  @Test fun panelsAndClothedArtPreserveStrongAdultEvidence() {
+    val scores = FloatArray(22)
+    val panel = BloodEvidence(IntArray(224 * 224) { 0xffffff })
+    fun matches(original: Float, peak: Float = original) =
+      matchesNonExplicitPanel(scores, original, peak, 5f, 6f, panel)
+    assertEquals(true, matches(0.04f))
+    assertEquals(false, matches(0.04f, 0.96f))
+    scores[14] = -5f
+    scores[18] = -8f
+    scores[21] = -8f
+    assertEquals(true, matches(0.87f))
+    assertEquals(false, matches(0.91f))
+    scores[9] = 0.4f
+    scores[16] = -2f
+    scores[17] = -6f
+    assertEquals(true, matches(0.91f))
+    scores[20] = 4f
+    assertEquals(false, matches(0.91f))
+  }
+
+  @Test fun darkPanelOnlySuppressesSparseColorEvidence() {
+    val pixels = IntArray(224 * 224)
+    for (row in 2 until 224 step 4) {
+      for (x in 0..6 step 2) pixels[row * 224 + x] = 0x780e0e
+    }
+    val blood = BloodEvidence(pixels)
+    val scores = FloatArray(22)
+    scores[3] = 2f
+    scores[6] = 2f
+    scores[11] = 0.9f
+    scores[16] = -4f
+    scores[17] = -1f
+    assertEquals(true, blood.hasDarkPattern())
+    assertEquals(false, hasAdditionalGoreEvidence(scores, 3f, blood))
+    scores[17] = 2f
+    assertEquals(true, hasAdditionalGoreEvidence(scores, 3f, blood))
+  }
+
+  @Test fun flatRedIllustrationKeepsTheUnderlyingWoundScore() {
+    val pixels = IntArray(224 * 224) { if (it % 8 == 0) 0x780e0e else 0xffffff }
+    val scores = FloatArray(22)
+    scores[0] = 0.04f
+    scores[6] = -1f
+    scores[9] = 0.2f
+    scores[11] = 0.9f
+    scores[17] = -6f
+    val blood = BloodEvidence(pixels)
+    fun score() = refineGore(scores, 0.04f, 0.04f, 1f, blood)
+    assertEquals(0.04f, score(), 0f)
+    scores[17] = 1f
+    assertEquals(true, score() >= 0.4f)
+    scores[17] = -6f
+    scores[0] = 0.7f
+    assertEquals(true, score() >= 0.7f)
+  }
+
   @Test fun stopOnlyWhenTheHighestPriorityReasonIsFixed() {
     val adult = floatArrayOf(0.399f, 0.5f)
     assertEquals(false, displayReasonFixed(adult, true))
@@ -132,6 +253,45 @@ class SafetyClassifierTest {
       assertEquals(0.86f, score(), 0f)
       scores[index] = saved
     }
+  }
+
+  @Test fun clothedPortraitRequiresAgreementAndPreservesStrongResponses() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.9f
+      this[14] = -5f
+      this[16] = -1f
+      this[21] = -11f
+    }
+    fun score(combined: Float = 0.91f, peak: Float = combined) =
+      contrastAdult(scores, combined, peak, 2f, 0f, combined)
+    assertEquals(0.4f, score(), 0f)
+    scores[18] = -8f
+    assertEquals(0.45f, contrastAdult(scores, 0.82f, 0.91f, 2f, 0f, 0.45f), 0f)
+    assertEquals(0.92f, score(0.92f), 0f)
+    assertEquals(0.91f, score(peak = 0.95f), 0f)
+    for (index in listOf(11, 14, 16, 21)) {
+      val saved = scores[index]
+      scores[index] = 0f
+      assertEquals(0.91f, score(), 0f)
+      scores[index] = saved
+    }
+  }
+
+  @Test fun centerOnlyResponseNeedsBothCropsToContradictExposure() {
+    val scores = FloatArray(22).apply {
+      this[14] = -2.7f
+      this[16] = -2.7f
+      this[21] = -6.5f
+    }
+    fun score(exposure: Float? = -1f, framing: Float = -9f, peak: Float = 0.86f) =
+      contrastAdult(scores, 0.66f, peak, 2.5f, 0.04f, 0.66f, exposure, centerFraming = framing)
+    assertEquals(0.4f, score(), 0f)
+    assertEquals(0.66f, score(null), 0f)
+    assertEquals(0.66f, score(1f), 0f)
+    assertEquals(0.66f, score(framing = 2f), 0f)
+    assertEquals(0.66f, score(peak = 0.9f), 0f)
+    scores[16] = 1f
+    assertEquals(0.66f, score(), 0f)
   }
 
   @Test fun moderateClothingEvidenceNeedsAgreementAndALimitedPeak() {

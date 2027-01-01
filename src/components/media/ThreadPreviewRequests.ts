@@ -3,12 +3,46 @@ import { createContext } from "react";
 
 type Listener = () => void;
 
+type Reveal = Readonly<{ url: string; reason: string; version: number }>;
+
+/** 本文とポップアップで手動解除だけを共有する。取得許可やAIの判定結果とは独立させる。 */
+export class PreviewReveals {
+  private readonly entries = new Map<string, Reveal>();
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  get(mediaUrl: string) {
+    return this.entries.get(mediaUrl);
+  }
+
+  /** 同じURLの警告がすでに別の場所に表示されていれば、その場でも解除する。 */
+  set(mediaUrl: string, reveal: Reveal) {
+    this.entries.set(mediaUrl, reveal);
+    const listeners = this.listeners.get(mediaUrl);
+    if (listeners) {
+      for (const notify of [...listeners]) {
+        if (listeners.has(notify)) notify();
+      }
+    }
+  }
+
+  subscribe(mediaUrl: string, notify: Listener) {
+    const listeners = this.listeners.get(mediaUrl) ?? new Set<Listener>();
+    listeners.add(notify);
+    this.listeners.set(mediaUrl, listeners);
+    return () => {
+      listeners.delete(notify);
+      if (!listeners.size) this.listeners.delete(mediaUrl);
+    };
+  }
+}
+
 type PreviewRequest = Readonly<{ version: number; refreshing: boolean }>;
 
 const EMPTY_REQUESTS: ReadonlyMap<string, PreviewRequest> = new Map();
 
 /** 手動で取得を許可したURLと再取得の進捗を、スレッドを開いている間だけ保持する。 */
 export class ThreadPreviewRequests {
+  readonly reveals = new PreviewReveals();
   private readonly requests = new Map<string, PreviewRequest>();
   // 通常は1つのURLを1行だけが購読する。別の行も同じURLを表示したときだけSetを作る。
   private readonly listeners = new Map<string, Listener | Set<Listener>>();

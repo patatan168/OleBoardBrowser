@@ -35,10 +35,11 @@ import {
   isYouTubeThumbnailUrl,
 } from "@/functions/media/thumbnailFit";
 import { CachedMediaImage } from "./CachedMediaImage";
-import { ImageSafetyGate, type PreviewReveals } from "./ImageSafetyGate";
+import { ImageSafetyGate } from "./ImageSafetyGate";
 import { useMediaPreviewCacheReady } from "./MediaPreviewCacheProvider";
 import { MediaPreviewError } from "./MediaPreviewError";
 import { MediaPreviewPriorityContext } from "./MediaPreviewPriorityContext";
+import type { PreviewReveals } from "./ThreadPreviewRequests";
 import { VideoThumbnailPreview } from "./VideoThumbnailPreview";
 
 /** Androidの一覧では高速移動で通過する画像をメモリキャッシュに残さず、つまみの減速後は往復に備える。 */

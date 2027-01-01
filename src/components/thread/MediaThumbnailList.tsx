@@ -27,7 +27,6 @@ import {
 } from "react-native";
 import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
 import { useWindowDimensions } from "@/components/common/useWindowDimensions";
-import type { PreviewReveals } from "@/components/media/ImageSafetyGate";
 import { MediaBatchDownloadModal } from "@/components/media/MediaBatchDownloadModal";
 import { useCachedMediaPreviewUrls } from "@/components/media/MediaPreviewCacheProvider";
 import { MediaPreviewPressable } from "@/components/media/MediaPreviewPressable";
@@ -38,7 +37,7 @@ import {
   MediaPreview,
 } from "@/components/media/MediaThumbnailPreview";
 import { MediaViewerModal } from "@/components/media/MediaViewerModal";
-import { ThreadPreviewRequestsContext } from "@/components/media/ThreadPreviewRequests";
+import { PreviewReveals, ThreadPreviewRequestsContext } from "@/components/media/ThreadPreviewRequests";
 import { useMediaBatchDownload } from "@/components/media/useMediaBatchDownload";
 import { useMediaThumbnailRefresh } from "@/components/media/useMediaThumbnailRefresh";
 import { useMediaViewerSelection } from "@/components/media/useMediaViewerSelection";
@@ -333,10 +332,10 @@ const InteractiveMediaThumbnailList = memo(function InteractiveMediaThumbnailLis
   const cards =
     cardStart === 0 && cardEnd === mediaLinks.length - 1 ? mediaLinks : mediaLinks.slice(cardStart, cardEnd + 1);
   const allowedImages = useMemo(() => (filterImages ? new Set<string>() : undefined), [filterImages]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 画像列が入れ替わったら手動解除を引き継がない。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: スレッド外では画像列が入れ替わったら解除状態を破棄する。
   const reveals = useMemo<PreviewReveals | undefined>(
-    () => (filterImages ? new Map() : undefined),
-    [filterImages, mediaLinks],
+    () => (filterImages ? (previewRequests?.reveals ?? new PreviewReveals()) : undefined),
+    [filterImages, mediaLinks, previewRequests],
   );
   const shouldHide = settings.mosaicEnabled && warningCount >= settings.negativeThreshold;
   const shouldSuppressGesturePress = gestureTouchHandlers?.shouldSuppressPress;

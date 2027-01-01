@@ -10,6 +10,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 
 /** 画像全体のデコード寸法を制限する。 */
 private fun decodeSample(file: File): Bitmap {
@@ -233,7 +234,13 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
     result[1] = contrastAdult(
       scores, adult, peakAdult, fullImage.overall, result[0], result[1],
       centerImage?.exposure, centerImage?.lower ?: 0f, centerImage?.framing ?: 0f,
+      evidence = blood,
     )
+    if (result[1] >= 0.5f && matchesNonExplicitPanel(
+        scores, originalAdult, peakAdult, fullImage.overall, fullImage.texture, blood,
+      )) {
+      result[1] = 0.4f
+    }
     if (result[1] >= 0.5f && peakAdult == originalAdult &&
       matchesBlankIllustratedPanel(scores, peakAdult, fullImage.overall, input.pixels(false))) {
       result[1] = 0.4f
@@ -241,6 +248,10 @@ internal class SafetyClassifier(private val model: SafetyModel) : AutoCloseable 
     // アダルトの補正に使うスコアは変えず、グロだけの見逃しを補う。
     if (result[0] < GORE_THRESHOLD && hasAdditionalGoreEvidence(scores, fullImage.overall, blood)) {
       result[0] = GORE_THRESHOLD
+    }
+    if (result[0] >= GORE_THRESHOLD &&
+      matchesDarkIllustration(scores, originalGore, combinedGore, fullImage.overall, blood)) {
+      result[0] = minOf(originalGore, 0.3f)
     }
     // 強い全体反応で中央を省いた絵でも、露出と構図が矛盾する場合だけ着衣を再確認する。
     // グロ判定や中央の強い露出反応は減点しない。
@@ -279,6 +290,8 @@ internal fun combineScore(full: Float, center: Float): Float = when {
 internal fun guaranteedGore(scores: FloatArray, overall: Float, blood: BloodEvidence): Boolean {
   val original = scores[0]
   val minimum = combineScore(original, 0f)
+  // 暗い絵で中央の反応次第で補正が外れる場合は、通常の判定を続ける。
+  if (matchesDarkIllustration(scores, original, minimum, overall, blood)) return false
   if (minimum >= GORE_THRESHOLD || hasAdditionalGoreEvidence(scores, overall, blood)) return true
   val lower = scores.copyOf()
   lower[0] = minimum
@@ -421,6 +434,33 @@ internal fun matchesBlankIllustratedPanel(
     hasBrightBorder(7 * 224 + 7, 14 * 224) && hasBrightBorder(7 * 224 + 217, 14 * 224)
 }
 
+/** 余白による局所の誤反応と、構図・着衣がともに露出を否定する絵を区別する。 */
+internal fun matchesNonExplicitPanel(
+  scores: FloatArray, original: Float, peak: Float, overall: Float, texture: Float, evidence: BloodEvidence,
+): Boolean {
+  if (peak >= 0.95f) return false
+  if (original < 0.1f && evidence.palette().isNearlyBlank()) return true
+  // 白地の図や低彩度の絵で、構図や中央の切り出しだけが露出を支持する場合。
+  if (original < 0.25f && peak < 0.9f && scores[16] < -1f && scores[17] < -5f) {
+    val panel = evidence.palette()
+    if (panel.isPalePanel() && (scores[21] < 0f || panel.flat >= 650)) return true
+  }
+  if (peak < 0.65f && overall >= 2f && scores[14] < -2f && scores[16] < 1f &&
+    scores[21] < 3f && evidence.palette().isGrayscalePanel()) return true
+  val framing = scores[21]
+  val study = scores[14]
+  if (peak < 0.9f && overall >= 4f && texture >= 5f && study <= -4f &&
+    scores[18] < -7f && framing < -6f) return true
+
+  val exposure = scores[16]
+  if (exposure > 1f || framing >= -3f || scores[20] >= 3f || scores[9] <= 0.15f || scores[17] >= -2f) return false
+  val panel = evidence.palette()
+  if (panel.lowerWarm > 65) return false
+  if (panel.white >= 400 && exposure < -1f) return true
+  return panel.white >= 110 && panel.flat < 450 && framing < -7f && study < -2f &&
+    scores[18] < -6f && exposure >= -2f
+}
+
 /** 顔の類似度と着衣の判別を照合し、強い反応ほど独立した根拠を求める。 */
 private fun matchesClothing(scores: FloatArray, combined: Float, peak: Float, overall: Float): Boolean {
   val exposure = scores[16]
@@ -465,15 +505,28 @@ private fun matchesMedicalImage(scores: FloatArray, combined: Float, peak: Float
 internal fun contrastAdult(
   scores: FloatArray, combined: Float, peak: Float, overall: Float, gore: Float, current: Float,
   centerExposure: Float? = null, centerLower: Float = 0f, centerFraming: Float = 0f,
+  evidence: BloodEvidence? = null,
 ): Float {
   val exposure = scores[16]
   val injury = scores[17]
   val skin = scores[18]
+  // 顔や着衣による減点よりも、全体・下半身の強い反応と下側の色分布の一致を優先する。
+  if (gore < GORE_THRESHOLD && combined >= 0.85f && combined == peak && scores[20] >= 2f &&
+    scores[21] < -4f && injury < -3f && skin < -3f && scores[14] < 0f &&
+    evidence?.palette()?.hasWarmForeground() == true) return combined
+  // 着衣と顔の質感が一致し、露出も下半身の構図も否定的な絵では、末尾のスコア復元も抑える。
+  if (combined >= 0.5f && combined < 0.92f && peak < 0.95f && overall >= 1.5f &&
+    scores[11] >= 0.88f && scores[14] <= -4f && exposure < 0f && scores[21] < -9f) {
+    return if (current >= 0.5f) 0.4f else current
+  }
   if (current >= 0.5f) {
     if (peak >= 0.95f) return current
     // 全体・中央とも弱く、上半身の露出と下半身の構図のどちらも否定的な場合。
     val weak = peak < 0.7f && exposure <= -1f && scores[21] < 0f
-    return if (weak || matchesClothing(scores, combined, peak, overall) ||
+    // 切り出しで反応が強まっても、全体と中央の両方で露出と構図が否定的なら着衣を優先する。
+    val clothedCenter = combined < 0.75f && peak < 0.9f && overall >= 2f && scores[14] < -2f &&
+      exposure < -2f && scores[21] < -5f && centerExposure != null && centerExposure < 0f && centerFraming < -4f
+    return if (weak || clothedCenter || matchesClothing(scores, combined, peak, overall) ||
       matchesMedicalImage(scores, combined, peak, gore)) 0.4f else current
   }
   if (gore >= 0.4f) return current
@@ -540,10 +593,27 @@ internal fun refineGore(
     scores[16] < -3f && injury < -4f && blood.hasBroadColor(scores[9])) return wound
   val support = scores[13] + scores[3].coerceIn(-3f, 3f) + scores[6].coerceIn(-3f, 3f) - maxOf(0f, overall)
   val result = maxOf(wound, blood.score(support, extendedOnly = !candidate, splatter = splatter))
+  // 白地と平坦な領域の多い人物画では、創傷の裏付けがなければ赤色の加点だけを外す。
+  if (result >= GORE_THRESHOLD && wound < GORE_THRESHOLD && original < 0.07f &&
+    scores[6] < 0f && injury < -5f && scores[9] >= 0.15f && blood.palette().hasFlatHighlights()) return wound
   // 人物に対する弱い誤反応は、創傷・流血・染みの全てが否定的な場合だけ取り消す。
   if (combined < 0.2f && result < 0.95f && injury < 0f && pigment < -3f &&
       stain < -6f && scores[13] < -4f && scores[1] >= 0.5f && overall >= 1f) return combined
   return result
+}
+
+/** 暗いイラストで、背景の配色と流血の根拠が矛盾する場合だけグロの判定を保留する。 */
+internal fun matchesDarkIllustration(
+  scores: FloatArray, original: Float, combined: Float, overall: Float, blood: BloodEvidence,
+): Boolean {
+  if (combined >= 0.95f || overall < 1.5f || scores[14] > -2f || scores[21] > -4f) return false
+  // 暗赤色からの加点に対しては、全体判定と創傷・露出の各特徴が弱いことを求める。
+  if (original < 0.07f) {
+    return combined < 0.1f && scores[17] < -2f && scores[16] < -2f && blood.palette().isMostlyDarkPanel()
+  }
+  // 基本判定が強い場合は、流血・色素の両方が否定的で鮮やかな赤も少ない平坦な絵に限る。
+  return original >= 0.6f && scores[11] < 0.83f && scores[13] < 0f && scores[19] < -3f &&
+    scores[17] < 6f && scores[14] < -3f && blood.palette().isMutedDarkPanel()
 }
 
 /** 創傷の複数の特徴が揃うか、モデルと暗赤色の分布がともに流血を示す場合だけ拾う。 */
@@ -560,11 +630,67 @@ internal fun hasAdditionalGoreEvidence(scores: FloatArray, overall: Float, blood
   if (scores[13] < -3f || (overall >= 0f && scores[4] <= -0.3f)) return false
   val supported = (semantic >= 1f && texture >= 2f) || (semantic >= 2f && texture >= 1f) ||
     (semantic >= 1.5f && overall < 0f)
-  return supported && blood.hasDarkPattern()
+  if (!supported || !blood.hasDarkPattern()) return false
+  // 黒い背景の小さな赤い模様だけでは追加判定しない。
+  return !(overall >= 2f && scores[17] < 0f && scores[16] < -3f && blood.hasDarkPanel())
+}
+
+/** 全体画像の28×28点で余白・平坦部・下半分の暖色の分布を調べる。 */
+internal class SafetyPalette(pixels: IntArray) {
+  var white = 0
+    private set
+  var flat = 0
+    private set
+  var lowerWarm = 0
+    private set
+  private var black = 0
+  private var neutral = 0
+  private var vividRed = 0
+
+  init {
+    for (y in 4 until 224 step 8) {
+      for (x in 4 until 224 step 8) {
+        val index = y * 224 + x
+        val p = pixels[index]
+        val left = pixels[index - 1]
+        val r = p ushr 16 and 255
+        val g = p ushr 8 and 255
+        val b = p and 255
+        val high = maxOf(r, g, b)
+        val low = minOf(r, g, b)
+        if (high - low < 12) neutral++
+        if (r - maxOf(g, b) > 40) vividRed++
+        if (low > 225) white++
+        if (high < 30) black++
+        if (abs(r - (left ushr 16 and 255)) < 5 && abs(g - (left ushr 8 and 255)) < 5 &&
+          abs(b - (left and 255)) < 5) flat++
+        if (y >= 112 && r > 95 && g > 40 && b > 20 && r - g in 11..94 &&
+          r - b > 15 && g - b in -15..64) lowerWarm++
+      }
+    }
+  }
+
+  fun isPalePanel() = white >= 390 && flat >= 450 && lowerWarm <= 5
+  fun isGrayscalePanel() = neutral >= 600 && flat >= 600 && lowerWarm <= 40
+  fun isMutedDarkPanel() = black >= 90 && flat >= 500 && neutral >= 300 && vividRed <= 24
+  fun isMostlyDarkPanel() = black >= 250 && flat >= 390
+  fun isNearlyBlank() = white >= 660 && flat >= 600
+  fun hasWarmForeground() = white > 150 && lowerWarm > 100 && flat >= 350
+  fun hasFlatHighlights() = flat >= 392 && white >= 80
+  fun hasDarkBackground() = black >= 180 && flat >= 350
 }
 
 /** 画像ごとに必要な場合だけ走査し、通常判定と追加判定で集計値を共有する。 */
 internal class BloodEvidence(private val pixels: IntArray, private val checkBackground: Boolean = false) {
+  private var colors: SafetyPalette? = null
+
+  fun palette(): SafetyPalette = colors ?: SafetyPalette(pixels).also { colors = it }
+
+  fun hasDarkPanel(): Boolean {
+    measure()
+    return red < 300 && palette().hasDarkBackground()
+  }
+
   private var red = -1
   private var dark = 0
   private var edges = 0

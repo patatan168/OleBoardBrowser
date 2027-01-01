@@ -10,7 +10,7 @@ import * as mediaHttpFailure from "../../functions/media/mediaHttpFailure.ts";
 import * as mediaThumbnailLayout from "../../functions/media/mediaThumbnailLayout.ts";
 import { classifyMediaUrl, countNegativeMediaWarnings } from "../../functions/media/mediaUrl.ts";
 import * as thumbnailFit from "../../functions/media/thumbnailFit.ts";
-import { ThreadPreviewRequests } from "../media/ThreadPreviewRequests.ts";
+import { PreviewReveals, ThreadPreviewRequests } from "../media/ThreadPreviewRequests.ts";
 
 const image = (url) => ({ url, previewUrl: url, type: "image", previewType: "image", openInApp: true });
 const album = { ...image("album"), openInApp: false, previewResolver: "imgurAlbum" };
@@ -62,6 +62,10 @@ function fixture(props, refreshHook, requests = null) {
     return gesture;
   };
   Object.assign(dependencies, {
+    "@/components/media/ThreadPreviewRequests": {
+      PreviewReveals,
+      ThreadPreviewRequestsContext: "ThreadPreviewRequestsContext",
+    },
     "@/constants/contrastColors": contrastColors,
     "@/functions/media/thumbnailFit": thumbnailFit,
     react: {
@@ -304,7 +308,21 @@ test("横送りで先頭カードを破棄して戻っても同じ列の手動�
   row.scrollTo(0);
   assert.equal(row.activePreviews()[0].props.reveals, reveals);
   row.render({ mediaLinks: [...mediaLinks] });
-  assert.equal(row.activePreviews()[0].props.reveals.size, 0);
+  assert.equal(row.activePreviews()[0].props.reveals.get("0"), undefined);
+});
+
+test("同じスレッドの本文とポップアップだけで手動解除を共有する", () => {
+  const requests = new ThreadPreviewRequests();
+  const row = (store) =>
+    fixture({ mediaLinks: [image("a")], settings: { hideGore: true } }, undefined, store).activePreviews()[0].props;
+  const body = row(requests);
+  const reveal = { url: "a", reason: "グロ画像の可能性", version: 0 };
+  body.reveals.set("a", reveal);
+  const popup = row(requests);
+  assert.equal(popup.reveals.get("a"), reveal);
+  assert.notEqual(body.allowedImages, popup.allowedImages);
+  assert.equal(row(new ThreadPreviewRequests()).reveals.get("a"), undefined);
+  assert.equal(requests.observe([{ url: "a" }]).snapshot().size, 0);
 });
 
 test("同じURLを2回貼った場合も押された位置を渡す", () => {

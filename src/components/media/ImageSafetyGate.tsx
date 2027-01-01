@@ -1,13 +1,22 @@
 import type { ImageSource } from "expo-image";
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { hiddenImageReason, type SafetyResult } from "@/functions/media/imageSafety";
 import { inspectThumbnail, prepareImageSafety } from "@/functions/media/imageSafetyNative";
 import type { MediaDisplaySettings } from "@/functions/media/mediaSettings";
 import { MediaPreviewPressContext } from "./MediaPreviewPressable";
+import type { PreviewReveals } from "./ThreadPreviewRequests";
 
-/** 同じ画像列で手動解除した警告だけを、横送りによる再マウント後も識別する。 */
-export type PreviewReveals = Map<string, { url: string; reason: string; version: number }>;
+const unsubscribeNothing = () => {};
 
 type Props = {
   reveals?: PreviewReveals;
@@ -43,8 +52,15 @@ export function ImageSafetyGate({
   const request = useRef<{ controller: AbortController; source: string | ImageSource; hideGore: boolean } | null>(null);
   const isVideo = video || videoPoster;
   const reason = result === undefined ? null : hiddenImageReason(result, settings, isVideo);
-  const previous = reveals?.get(mediaUrl);
-  const restored = previous?.url === url && previous.version === refreshVersion && previous.reason === reason;
+  const subscribe = useCallback(
+    (notify: () => void) => (reason && reveals ? reveals.subscribe(mediaUrl, notify) : unsubscribeNothing),
+    [mediaUrl, reason, reveals],
+  );
+  const snapshot = () => reveals?.get(mediaUrl);
+  const previous = useSyncExternalStore(subscribe, snapshot, snapshot);
+  // 同じ動画のポスターは表示幅によって配信サイズだけが変わる。
+  const revealUrl = videoPoster ? mediaUrl : url;
+  const restored = previous?.url === revealUrl && previous.version === refreshVersion && previous.reason === reason;
   const hidden = !revealed && !restored && !!reason;
   const visible = result !== undefined && !hidden;
   useLayoutEffect(() => {
@@ -68,12 +84,12 @@ export function ImageSafetyGate({
       hint: hidden ? "タップして表示" : "長押しで再取得",
       onPress: hidden
         ? () => {
-            reveals?.set(mediaUrl, { url, reason, version: refreshVersion });
+            reveals?.set(mediaUrl, { url: revealUrl, reason, version: refreshVersion });
             setRevealed(true);
           }
         : undefined,
     });
-  }, [register, hidden, result, reason, isVideo, reveals, mediaUrl, url, refreshVersion]);
+  }, [register, hidden, result, reason, isVideo, reveals, mediaUrl, revealUrl, refreshVersion]);
 
   const loaded = useCallback(
     (source: string | ImageSource) => {
