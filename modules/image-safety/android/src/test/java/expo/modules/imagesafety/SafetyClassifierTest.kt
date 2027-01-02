@@ -5,6 +5,103 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun redClothingDiscountRequiresWeakWoundShapeAndSimilarity() {
+    val scores = FloatArray(22).apply {
+      this[3] = -0.2f
+      this[7] = 0.75f
+      this[9] = 0.45f
+      this[13] = -1f
+      this[14] = -5f
+      this[15] = -1f
+      this[16] = -5f
+      this[17] = -1f
+      this[19] = -1f
+    }
+    val red = BloodEvidence(IntArray(224 * 224) { 0x770909 })
+    fun matches() = matchesNonWoundColors(scores, 0.05f, 2f, red)
+    assertEquals(true, matches())
+    scores[7] = 0.9f
+    assertEquals(false, matches())
+    scores[7] = 0.75f
+    scores[3] = 2f
+    assertEquals(false, matches())
+  }
+
+  @Test fun warmObjectNeedsSparseStainsAndWeakBloodEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.04f
+      this[3] = 1f
+      this[6] = 4f
+      this[7] = 0.92f
+      this[13] = -5f
+      this[15] = -5f
+      this[17] = 3f
+      this[18] = -8f
+      this[19] = -4f
+    }
+    val warm = BloodEvidence(IntArray(224 * 224) { 0xd99c72 })
+    val stained = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 20) 0x880909 else 0xd99c72 })
+    assertEquals(true, hasAdditionalGoreEvidence(scores, 2f, warm))
+    assertEquals(false, guaranteedGore(scores, 2f, warm))
+    assertEquals(true, matchesNonWoundColors(scores, 0.1f, 2f, warm))
+    assertEquals(false, matchesWarmObject(scores, 0.1f, 2f, stained))
+    assertEquals(false, matchesWarmObject(scores, 0.4f, 2f, warm))
+    scores[13] = 2f
+    assertEquals(false, matchesWarmObject(scores, 0.1f, 2f, warm))
+  }
+
+  @Test fun darkFabricAndCaptionsKeepIndependentWoundEvidence() {
+    val scores = FloatArray(22).apply {
+      this[13] = -5f
+      this[15] = -6f
+      this[16] = -3f
+      this[17] = -6f
+      this[19] = -5f
+    }
+    val fabric = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 70) 0x780e0e else 0 })
+    val caption = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 50) 0xffffff else 0x888888 })
+    assertEquals(true, matchesNonWoundColors(scores, 0.03f, -1f, fabric))
+    assertEquals(true, matchesNonWoundColors(scores, 0.07f, 3f, caption))
+    scores[17] = 4f
+    assertEquals(false, matchesNonWoundColors(scores, 0.03f, -1f, fabric))
+    assertEquals(false, matchesNonWoundColors(scores, 0.07f, 3f, caption))
+  }
+
+  @Test fun whiteColorPanelDoesNotSuppressMonochromeDrawings() {
+    val scores = FloatArray(22).apply {
+      this[12] = 0.9f
+      this[16] = 4f
+      this[21] = -2.5f
+    }
+    fun matches(color: Int) = matchesNonExplicitPanel(
+      scores, 0.42f, 0.81f, 1f, 2f,
+      BloodEvidence(IntArray(224 * 224) { if (it % 224 < 120) 0xffffff else color }),
+    )
+    assertEquals(true, matches(0x3050aa))
+    assertEquals(false, matches(0x444444))
+    scores[21] = 3f
+    assertEquals(false, matches(0x3050aa))
+  }
+
+  @Test fun portraitHighlightsNeedFaceAndContradictoryFraming() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.45f
+      this[11] = 0.94f
+      this[14] = -3f
+      this[16] = -1f
+      this[20] = 3f
+      this[21] = -5f
+    }
+    val panel = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 112) 0xd99c72 else 0xffffff })
+    fun matches() = matchesNonExplicitPanel(scores, 0.94f, 0.94f, 0.2f, -1f, panel)
+    assertEquals(true, matches())
+    scores[9] = 0.1f
+    assertEquals(false, matches())
+    scores[9] = 0.45f
+    scores[21] = 4f
+    assertEquals(false, matches())
+  }
+
   @Test fun captionDiscountKeepsStrongCenterOrWoundEvidence() {
     val scores = FloatArray(22).apply {
       this[0] = 0.05f
