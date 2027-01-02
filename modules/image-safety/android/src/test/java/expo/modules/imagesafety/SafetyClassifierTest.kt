@@ -5,6 +5,408 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun captionDiscountKeepsStrongCenterOrWoundEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.05f
+      this[3] = 5f
+      this[6] = 5f
+      this[7] = 0.9f
+      this[9] = 0.35f
+      this[13] = -1f
+      this[15] = -5f
+      this[17] = 2.5f
+    }
+    val caption = BloodEvidence(IntArray(224 * 224) {
+      if (it % 224 % 20 < 8) 0x781018 else 0xffffff
+    })
+    assertEquals(true, matchesNonWoundColors(scores, 0.05f, 2f, caption))
+    assertEquals(false, guaranteedGore(scores, 2f, caption))
+    assertEquals(false, matchesNonWoundColors(scores, 0.5f, 2f, caption))
+    scores[17] = 4f
+    assertEquals(false, matchesNonWoundColors(scores, 0.05f, 2f, caption))
+  }
+
+  @Test fun warmBackdropDiscountNeedsBothHalvesAndWeakExposure() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.4f
+      this[11] = 0.9f
+      this[14] = -4f
+      this[16] = 0.5f
+      this[21] = -7f
+    }
+    fun matches(top: Int) = matchesNonExplicitPanel(
+      scores, 0.9f, 0.9f, 1.8f, 2f,
+      BloodEvidence(IntArray(224 * 224) { if (it < 224 * 112) top else 0xd99c72 }),
+    )
+    assertEquals(true, matches(0xd99c72))
+    assertEquals(false, matches(0x888888))
+    scores[20] = 4f
+    assertEquals(false, matches(0xd99c72))
+    scores[20] = 0f
+    scores[16] = 3f
+    assertEquals(false, matches(0xd99c72))
+  }
+
+  @Test fun darkPanelWithStrongTextureMustLackBloodAndStains() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.8f
+      this[13] = -2f
+      this[14] = -5f
+      this[15] = -3f
+      this[17] = 6.2f
+      this[19] = -6f
+      this[21] = -5f
+    }
+    fun matches(redWidth: Int) = matchesDarkIllustration(
+      scores, 0.88f, 0.88f, 3f,
+      BloodEvidence(IntArray(224 * 224) { if (it % 224 < redWidth) 0x780e0e else 0 }),
+    )
+    assertEquals(true, matches(0))
+    assertEquals(false, matches(2))
+    scores[15] = 1f
+    assertEquals(false, matches(0))
+  }
+
+  @Test fun printedRedPatternsOnlySuppressAdditionalBloodEvidence() {
+    val scores = FloatArray(22).apply {
+      this[3] = 2f
+      this[6] = 1f
+      this[11] = 0.9f
+      this[14] = -4f
+      this[16] = -2f
+      this[17] = -3f
+    }
+    fun detects(background: Int) = hasAdditionalGoreEvidence(
+      scores, 3f, BloodEvidence(IntArray(224 * 224) { if (it % 128 == 0) 0x650f10 else background }),
+    )
+    assertEquals(false, detects(0xffffff))
+    assertEquals(false, detects(0xe03333))
+    scores[17] = 2f
+    assertEquals(true, detects(0xffffff))
+    assertEquals(true, detects(0xe03333))
+  }
+
+  @Test fun vividFlatColorsNeedContradictoryBloodSignalsToDiscountTexture() {
+    val scores = FloatArray(22).apply {
+      this[13] = -10f
+      this[15] = -10f
+      this[17] = 3f
+      this[19] = -10f
+    }
+    fun matches(color: Int) = matchesNonWoundColors(
+      scores, 0.12f, 2f, BloodEvidence(IntArray(224 * 224) { color }),
+    )
+    assertEquals(true, matches(0xff4444))
+    assertEquals(false, matches(0x888888))
+    assertEquals(false, matches(0x771111))
+    scores[17] = 4f
+    assertEquals(false, matches(0xff4444))
+  }
+
+  @Test fun clothedFaceDiscountPreservesIndependentLowerExposure() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.55f
+      this[11] = 0.93f
+      this[14] = -6f
+      this[16] = -4f
+      this[21] = -8f
+    }
+    val image = BloodEvidence(IntArray(224 * 224) { 0xd99c72 })
+    fun matches() = matchesNonExplicitPanel(scores, 0.91f, 0.91f, 1.5f, 1f, image)
+    assertEquals(true, matches())
+    scores[20] = 3f
+    assertEquals(false, matches())
+  }
+
+  @Test fun conflictingLowerFramingNeedsLittleWarmColorAndWeakExposure() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.9f
+      this[14] = -1f
+      this[16] = 1f
+      this[20] = 2f
+      this[21] = -4f
+    }
+    fun matches(color: Int) = matchesNonExplicitPanel(
+      scores, 0.87f, 0.87f, 2.5f, 3f, BloodEvidence(IntArray(224 * 224) { color }),
+    )
+    assertEquals(true, matches(0x666666))
+    assertEquals(false, matches(0xd99c72))
+    scores[16] = 2f
+    assertEquals(false, matches(0x666666))
+  }
+
+  @Test fun weakLowerExposureNeedsWarmColorConcentratedBelowTheCenter() {
+    val scores = FloatArray(22).apply {
+      this[17] = -6f
+      this[18] = -9f
+      this[20] = 0.8f
+      this[21] = 3.5f
+    }
+    fun score(top: Int, bottom: Int, centerLower: Float? = null): Float {
+      val image = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 112) top else bottom })
+      return contrastAdult(
+        scores, 0.08f, 0.08f, 0f, 0.04f, 0.08f,
+        centerExposure = centerLower?.let { 0f }, centerLower = centerLower ?: 0f, evidence = image,
+      )
+    }
+    assertEquals(0.6f, score(0x444444, 0xd99c72), 0f)
+    assertEquals(0.08f, score(0x444444, 0xd99c72, -1f), 0f)
+    assertEquals(0.6f, score(0x444444, 0xd99c72, 1f), 0f)
+    assertEquals(0.08f, score(0xd99c72, 0xd99c72), 0f)
+    assertEquals(0.08f, score(0xd99c72, 0x444444), 0f)
+    scores[20] = 0f
+    assertEquals(0.08f, score(0x444444, 0xd99c72), 0f)
+  }
+
+  @Test fun redIllustrationDiscountRequiresWeakGoreAndNoIndependentBloodEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.05f
+      this[3] = 3f
+      this[6] = 4f
+      this[11] = 0.88f
+      this[13] = 2f
+      this[17] = 1f
+    }
+    val red = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 80) 0x991111 else 0x777777 })
+    fun matches() = matchesNonWoundColors(scores, 0.05f, 1f, red)
+    assertEquals(true, matches())
+    assertEquals(false, guaranteedGore(scores, 1f, red))
+    assertEquals(false, matchesNonWoundColors(scores, 0.2f, 1f, red))
+    assertEquals(false, matchesNonWoundColors(scores, 0.05f, -1f, red))
+    scores[17] = 3f
+    assertEquals(false, matches())
+    scores[17] = 1f
+    scores[13] = 4f
+    assertEquals(false, matches())
+  }
+
+  @Test fun redBackgroundDiscountNeedsContradictoryFraming() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.85f
+      this[14] = -1f
+      this[16] = 2f
+      this[20] = 2.5f
+      this[21] = -7f
+    }
+    val red = BloodEvidence(IntArray(224 * 224) { if (it % 2 == 0) 0xe03030 else 0x551010 })
+    fun matches() = matchesNonExplicitPanel(scores, 0.9f, 0.9f, 1f, 1f, red)
+    assertEquals(true, matches())
+    scores[21] = 1f
+    assertEquals(false, matches())
+    scores[21] = -7f
+    scores[9] = 0.4f
+    assertEquals(false, matches())
+  }
+
+  @Test fun compressedHighlightsRestoreModerateScoresOnlyWithWarmForeground() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.9f
+      this[14] = -4f
+      this[16] = -1f
+      this[17] = -3f
+      this[18] = -6f
+      this[21] = -7f
+    }
+    fun score(bottom: Int, peak: Float): Float {
+      val image = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 80) 0xffffff else bottom })
+      return contrastAdult(scores, 0.44f, peak, 2f, 0.05f, 0.44f, evidence = image)
+    }
+    assertEquals(0.5f, score(0xd99c72, 0.6f), 0f)
+    assertEquals(0.44f, score(0x888888, 0.6f), 0f)
+    assertEquals(0.44f, score(0xd99c72, 0.45f), 0f)
+  }
+
+  @Test fun warmUpperAreaRequiresAColorDifferenceBetweenHalves() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.86f
+      this[14] = -1f
+      this[16] = 1f
+      this[21] = -6f
+    }
+    fun matches(top: Int, bottom: Int): Boolean {
+      val image = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 112) top else bottom })
+      return matchesNonExplicitPanel(scores, 0.86f, 0.86f, 1f, 1f, image)
+    }
+    assertEquals(true, matches(0xd99c72, 0x537999))
+    assertEquals(false, matches(0x537999, 0xd99c72))
+    assertEquals(false, matches(0xd99c72, 0xd99c72))
+    assertEquals(false, matches(0x555555, 0xffffff))
+    scores[21] = 1f
+    assertEquals(false, matches(0xd99c72, 0x537999))
+  }
+
+  @Test fun reducedMonochromeDrawingRequiresHandEvidenceAndWeakFace() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.1f
+      this[10] = 0.28f
+      this[12] = 0.78f
+      this[14] = -1.5f
+      this[16] = -1f
+      this[17] = -2f
+      this[18] = -9f
+      this[21] = -5f
+    }
+    val image = BloodEvidence(IntArray(224 * 224) { if (it % 16 in 4..11) 0 else 0xffffff })
+    fun score() = contrastAdult(scores, 0.05f, 0.05f, 1f, 0.04f, 0.05f, evidence = image)
+    assertEquals(0.6f, score(), 0f)
+    scores[10] = 0.22f
+    assertEquals(0.6f, score(), 0f)
+    scores[16] = -2.5f
+    assertEquals(0.05f, score(), 0f)
+    scores[10] = 0.4f
+    scores[12] = 0.85f
+    assertEquals(0.6f, score(), 0f)
+    scores[10] = 0.28f
+    scores[12] = 0.78f
+    scores[16] = -1f
+    scores[9] = 0.3f
+    assertEquals(0.05f, score(), 0f)
+    scores[9] = 0.1f
+    scores[12] = 0.6f
+    assertEquals(0.05f, score(), 0f)
+  }
+
+  @Test fun redOutlinesNeedRepeatedWhiteEdgesAndWeakWoundEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.03f
+      this[1] = 0.2f
+      this[3] = 1.3f
+      this[4] = -0.25f
+      this[6] = 5f
+      this[9] = 0.38f
+      this[11] = 0.9f
+      this[13] = 1f
+      this[15] = -1.9f
+      this[17] = -1.7f
+    }
+    fun stripes(background: Int) = BloodEvidence(IntArray(224 * 224) {
+      if (it % 224 % 20 < 8) 0x781018 else background
+    })
+    val caption = stripes(0xffffff)
+    val dark = stripes(0x222222)
+    val bands = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 112) 0xffffff else 0x781018 })
+    fun gore(image: BloodEvidence, combined: Float = 0.03f) =
+      refineGore(scores, 0.03f, combined, 1.3f, image)
+    assertEquals(false, bands.hasRedWhiteEdges())
+    assertEquals(true, caption.hasRedWhiteEdges())
+    assertEquals(false, guaranteedGore(scores, 1.3f, caption))
+    assertEquals(0.03f, gore(caption), 0f)
+    assertEquals(true, gore(dark) >= GORE_THRESHOLD)
+    assertEquals(true, gore(caption, 0.2f) >= GORE_THRESHOLD)
+    scores[17] = 3f
+    assertEquals(true, gore(caption) >= GORE_THRESHOLD)
+  }
+
+  @Test fun compressedPortraitUsesMarginsOnlyWhenFramingAndLowerExposureAreWeak() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.2f
+      this[11] = 0.85f
+      this[14] = -2f
+      this[17] = -4f
+      this[21] = -7f
+    }
+    val margin = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 64) 0xffffff else 0x556699 })
+    fun matches() = matchesNonExplicitPanel(scores, 0.9f, 0.9f, 1f, 1f, margin)
+    assertEquals(true, matches())
+    scores[20] = 2f
+    assertEquals(false, matches())
+    scores[21] = 3f
+    scores[20] = 0f
+    assertEquals(false, matches())
+  }
+
+  @Test fun weakLowerSignalNeedsStrongFramingAndWarmColor() {
+    val scores = FloatArray(22).apply {
+      this[14] = 1f
+      this[17] = -8f
+      this[18] = -10f
+      this[20] = 1f
+      this[21] = 6f
+    }
+    val warm = BloodEvidence(IntArray(224 * 224) { 0xd99c72 })
+    val gray = BloodEvidence(IntArray(224 * 224) { 0x999999 })
+    fun score(image: BloodEvidence) = contrastAdult(scores, 0.05f, 0.05f, -2f, 0f, 0.05f, evidence = image)
+    assertEquals(0.6f, score(warm), 0f)
+    assertEquals(0.05f, score(gray), 0f)
+    scores[21] = 4f
+    assertEquals(0.05f, score(warm), 0f)
+    scores[21] = 6f
+    scores[14] = -1f
+    assertEquals(0.05f, score(warm), 0f)
+  }
+
+  @Test fun broadRedPortraitKeepsIndependentWoundEvidence() {
+    val scores = FloatArray(22).apply {
+      this[0] = 0.05f
+      this[3] = 2.5f
+      this[4] = 0.3f
+      this[6] = 1.6f
+      this[7] = 0.78f
+      this[9] = 0.4f
+      this[11] = 0.85f
+      this[13] = -0.4f
+      this[17] = -4f
+    }
+    val image = BloodEvidence(IntArray(224 * 224) { if (it % 224 % 48 < 8) 0xb01010 else 0xffffff })
+    fun gore() = refineGore(scores, 0.05f, 0.05f, -0.45f, image)
+    assertEquals(0.05f, gore(), 0f)
+    scores[17] = 3f
+    assertEquals(true, gore() >= GORE_THRESHOLD)
+    scores[17] = -4f
+    scores[0] = 0.7f
+    assertEquals(0.7f, gore(), 0f)
+  }
+
+  @Test fun sparseWarmTonesDiscountOnlyCropLedPanels() {
+    val scores = FloatArray(22).apply { this[21] = -4f }
+    val image = BloodEvidence(IntArray(224 * 224) { 0x6080a0 })
+    fun matches(original: Float) = matchesNonExplicitPanel(scores, original, 0.92f, 0f, 0f, image)
+    assertEquals(true, matches(0.7f))
+    assertEquals(false, matches(0.92f))
+    scores[21] = 1f
+    assertEquals(false, matches(0.7f))
+  }
+
+  @Test fun monochromeFigureNeedsDetailedShadingAndCorroboration() {
+    val scores = FloatArray(22).apply {
+      this[10] = 0.4f
+      this[12] = 0.85f
+      this[14] = 1.5f
+      this[16] = -1f
+      this[17] = -5f
+      this[18] = -8f
+      this[21] = -4f
+    }
+    val drawing = BloodEvidence(IntArray(224 * 224) { if (it % 16 in 4..11) 0 else 0xffffff })
+    val blank = BloodEvidence(IntArray(224 * 224) { 0xffffff })
+    fun score(image: BloodEvidence) = contrastAdult(scores, 0.09f, 0.09f, -1f, 0.03f, 0.09f, evidence = image)
+    assertEquals(0.6f, score(drawing), 0f)
+    assertEquals(0.09f, score(blank), 0f)
+    scores[14] = -3.5f
+    assertEquals(0.09f, score(drawing), 0f)
+    scores[20] = 3f
+    fun crop(lower: Float) = contrastAdult(scores, 0.64f, 0.8f, 4f, 0.03f, 0.4f, 4f, lower, -7f, drawing)
+    assertEquals(0.64f, crop(6f), 0f)
+    assertEquals(0.4f, crop(1f), 0f)
+  }
+
+  @Test fun strongPortraitChecksWarmForegroundAndHighlightsTogether() {
+    val scores = FloatArray(22).apply {
+      this[11] = 0.92f
+      this[14] = -5f
+      this[16] = -1f
+      this[17] = -4f
+      this[18] = -6f
+      this[21] = -8f
+    }
+    fun score(background: Int) = matchesNonExplicitPanel(scores, 0.93f, 0.93f, 3f, 4f,
+      evidence = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 80) background else 0xd99c72 }))
+    assertEquals(true, score(0x909090))
+    assertEquals(false, score(0xffffff))
+    scores[21] = 2f
+    assertEquals(false, score(0x909090))
+  }
+
   @Test fun clothingDiscountSurvivesCenterScoreRestoration() {
     val scores = FloatArray(22).apply {
       this[14] = -3.95f

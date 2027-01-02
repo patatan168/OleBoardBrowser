@@ -539,6 +539,38 @@ internal fun matchesNonExplicitPanel(
   scores: FloatArray, original: Float, peak: Float, overall: Float, texture: Float, evidence: BloodEvidence,
 ): Boolean {
   if (peak >= 0.95f) return false
+  // 顔の形と質感がともに強い着衣画でも、下半身の露出を支持する場合は残す。
+  if (overall >= 1f && scores[9] >= 0.45f && scores[11] >= 0.9f && scores[14] < -5f &&
+    scores[16] < -3.5f && scores[20] < 2f && scores[21] < -6f) return true
+  // 上側だけが暖色の人物画や、広い赤い背景と下半身の構図が矛盾する絵を除く。
+  if (scores[21] < -5f && scores[14] < 0f && scores[11] >= 0.82f) {
+    val panel = evidence.palette()
+    // 上下を覆う平坦な暖色は、露出の反応が曖昧なら背景や衣服として扱う。
+    if (overall >= 1.5f && scores[11] >= 0.87f && scores[14] < -3f &&
+      scores[9] >= 0.2f && scores[16] > -1f && scores[16] < 2f && scores[20] < 3f && panel.hasWarmBackdrop()) return true
+    if (overall > 0f && scores[16] > -2f && (panel.hasUpperWarmTones() ||
+      (scores[20] >= 2f && panel.hasMutedMargin()))) return true
+    if (scores[20] < 1f && scores[9] >= 0.1f && scores[21] < -6f && scores[17] < -1f &&
+      panel.hasPortraitMargin() && panel.vividRed < 240) return true
+    if (panel.vividRed >= 300 && panel.flat < 300 && scores[20] >= 2f &&
+      scores[16] > 0f && scores[9] < 0.2f) return true
+  }
+  // 白地の線画は弱い全体反応が中央や構図だけで強まった場合に限る。
+  if (original < 0.5f && scores[17] < -8f && scores[18] > -9f &&
+    evidence.palette().hasBroadWhiteArea()) return true
+  // 高得点でも顔とイラストの特徴が強く、下半身の構図が弱い場合。暖色と明部の一致を優先する。
+  if (overall >= 2f && scores[11] >= 0.87f && scores[14] <= -3f && scores[21] < -4f) {
+    val panel = evidence.palette()
+    if (panel.hasHighlightedForeground() && peak >= 0.55f) return false
+    // 鮮やかな赤が広い背景では、圧縮で平坦部が減っても配色を考慮する。
+    val colorful = panel.vividRed >= 150 && scores[16] > -1f
+    val flatEnough = panel.flat >= 350 || (panel.vividRed >= 300 && panel.flat >= 300)
+    val portrait = (original >= 0.9f || peak > original) && scores[14] > -6.75f
+    if ((portrait || colorful) &&
+      scores[16] > -3.25f && scores[20] < 3.5f && flatEnough) return true
+  }
+  if (original >= 0.3f && original < 0.8f && peak > original && scores[21] < -3f &&
+    evidence.palette().hasSparseWarmTones()) return true
   if ((original < 0.1f || (original < 0.25f && peak < 0.5f)) && evidence.palette().isNearlyBlank()) return true
   // 白地の図や低彩度の絵で、構図や中央の切り出しだけが露出を支持する場合。
   if (original < 0.25f && peak < 0.9f && scores[16] < -1f && scores[17] < -5f) {
@@ -553,6 +585,9 @@ internal fun matchesNonExplicitPanel(
     scores[18] < -7f && framing < -6f) return true
 
   val exposure = scores[16]
+  // 下側に暖色が少なく、露出の反応と構図が食い違う人物画。
+  if (overall >= 2f && scores[11] >= 0.88f && framing >= -6f && framing < -3f &&
+    study < 0f && exposure < 1.5f && scores[20] > 1f && evidence.palette().lowerWarm < 100) return true
   // 全体より中央だけが強く反応する白地の画像では、無彩色の面積も確認する。
   if (original < 0.5f && peak < 0.9f && exposure < 1f && framing < 0f &&
     evidence.palette().hasWhiteBackground()) return true
@@ -573,10 +608,11 @@ internal fun matchesNonExplicitPanel(
   if (exposure < 0f && scores[9] >= 0.65f && scores[11] >= 0.94f && peak < 0.8f) return true
   val panel = evidence.palette()
   // 顔が大きい画像の余白や、中央だけで強くなった反応を区別する。
-  if (framing < -5f && exposure < 0f && scores[9] >= 0.25f && panel.flat >= 400) {
+  if (framing < -5f && exposure < 0f && scores[9] >= 0.25f && (panel.flat >= 400 ||
+    (panel.flat >= 300 && panel.vividRed < 30 && scores[9] >= 0.3f))) {
     // 高得点では白黒画像の暖色不足を着衣の根拠にせず、下半身の反応も確認する。
     if (peak < 0.93f && study < -2f && scores[20] < 1f && panel.hasPortraitMargin()) return true
-    if (original < 0.45f && peak < 0.92f && exposure < -2f && scores[20] < 1f) return true
+    if (original < 0.45f && peak < 0.94f && exposure < -1f && scores[20] < 1f) return true
   }
   if (panel.lowerWarm > 65) return false
   if (panel.white >= 400 && exposure < -1f) return true
@@ -633,6 +669,30 @@ internal fun contrastAdult(
   val exposure = scores[16]
   val injury = scores[17]
   val skin = scores[18]
+  if (evidence != null && gore < GORE_THRESHOLD && skin < -3f) {
+    val study = scores[14]
+    val framing = scores[21]
+    // 白黒の細かい線画では暖色を使えない。人体習作と手の特徴、または中央の露出と下半身の一致を求める。
+    val hand = scores[10] >= 0.3f && scores[12] >= 0.8f
+    val handDetail = study >= -3f && scores[9] < 0.15f && skin < -8f && injury < -1f &&
+      scores[10] >= 0.2f && scores[12] >= 0.75f
+    val figure = combined >= 0.04f && framing < -2f &&
+      (exposure >= -2f || (handDetail && hand && exposure >= -3f)) &&
+      ((hand && study >= 1f && injury < -3f && skin < -7f) || handDetail)
+    val detail = injury < -2f && combined >= 0.5f && peak >= 0.75f && centerExposure != null &&
+      centerExposure >= 3f && centerLower >= 4f && scores[20] >= 2f
+    if ((figure || detail) && evidence.palette().isMonochromeDrawing()) return maxOf(0.6f, combined)
+
+    // 顔に近い絵での強い反応は、下側の暖色が白いハイライトや広い着色部を伴う場合に残す。
+    if (combined >= 0.4f && peak >= 0.55f && scores[11] >= 0.88f &&
+      overall > 0f && study < -2.5f && framing < -5f && injury < 2f) {
+      val panel = evidence.palette()
+      if (panel.hasHighlightedForeground()) return maxOf(0.5f, combined)
+      val nonMedical = injury < -2f && exposure <= -2.5f && (study <= -6.5f || skin < -9f)
+      if (combined >= 0.82f && combined == peak && (nonMedical || (study < -7f && panel.vividRed < 120)) &&
+        panel.flat >= 310 && panel.lowerWarm >= 90 && panel.white < 200) return combined
+    }
+  }
   // 顔や着衣による減点よりも、全体・下半身の強い反応と下側の色分布の一致を優先する。
   if (gore < GORE_THRESHOLD && combined >= 0.85f && combined == peak && scores[20] >= 2f &&
     scores[21] < -4f && injury < -3f && skin < -3f && scores[14] < 0f &&
@@ -669,6 +729,16 @@ internal fun contrastAdult(
   // 基本スコアの低い絵は、構図・露出・人体習作の全てが支持する場合だけ拾う。
   if (combined >= 0.03f && lower >= 2f && framing >= 4f && scores[14] > 0f &&
     injury < -5f && skin < -5f) return maxOf(0.6f, combined)
+  // 下半身の構図が明確な場合だけ、露出の弱い反応を人体習作と下側の暖色で補う。
+  if (combined >= 0.04f && lower >= 0.75f && framing >= 2f && lower + framing >= 6.5f &&
+    scores[14] > 0f && injury < -6f && skin < -8f && evidence != null &&
+    evidence.palette().lowerWarm >= 100) return maxOf(0.6f, combined)
+  // JPEGで露出の反応が弱まっても、構図と下側の暖色が一致する場合に限り補う。
+  if (combined >= 0.04f && lower >= 0.5f && framing >= 3f && lower + framing >= 4f &&
+    injury < -4f && skin < -5f && (centerExposure == null || centerLower > 0f) &&
+    evidence?.palette()?.hasLowerWarmTones() == true) {
+    return maxOf(0.6f, combined)
+  }
   val clearLower = combined >= 0.04f && lower >= 1.5f && framing >= requiredFraming &&
     injury < -5f && skin < -5f
   if (clearLower || (lower >= 2f && framing >= 2f && combined >= 0.06f && injury < -2f && skin < -3f)) {
@@ -726,11 +796,18 @@ internal fun refineGore(
   val splatter = pigment >= -2f && scores[11] >= 0.85f &&
     (strongStain || (overall < 1.5f && scores[3] >= 1.5f && stain >= -5f && scores[13] >= -2.5f))
   if (scores[11] < 0.83f || (!candidate && !extended && !splatter)) return wound
+  // 顔の特徴と広い赤色が重なる画像は、傷と流血の裏付けがなければ色だけで加点しない。
+  if (original < 0.07f && scores[9] >= 0.35f && scores[7] < 0.84f && injury < -3f &&
+    scores[13] < 0f && blood.hasBroadColor(scores[9]) && !blood.hasDarkPattern()) return wound
   // 着衣の特徴が強く創傷の根拠が弱い絵では、広く連続した赤い布を流血として加点しない。
   if (original < 0.1f && overall > 0.5f && scores[11] >= 0.87f && scores[14] < -2.5f &&
     scores[16] < -3f && injury < -4f && blood.hasBroadColor(scores[9])) return wound
   val support = scores[13] + scores[3].coerceIn(-3f, 3f) + scores[6].coerceIn(-3f, 3f) - maxOf(0f, overall)
   val result = maxOf(wound, blood.score(support, extendedOnly = !candidate, splatter = splatter))
+  // 人物イラストで赤い縁取りと白い文字が連続するときは、色だけで流血と判定しない。
+  if (result >= GORE_THRESHOLD && wound < GORE_THRESHOLD && original < 0.07f &&
+    combined < 0.1f && injury < 0f && scores[4] < 0f && overall > 0f &&
+    scores[9] >= 0.3f && scores[11] >= 0.85f && blood.hasRedWhiteEdges()) return wound
   // 白地と平坦な領域の多い人物画では、創傷の裏付けがなければ赤色の加点だけを外す。
   if (result >= GORE_THRESHOLD && wound < GORE_THRESHOLD && original < 0.07f &&
     scores[6] < 0f && injury < -5f && scores[9] >= 0.15f && blood.palette().hasFlatHighlights()) return wound
@@ -745,10 +822,25 @@ internal fun matchesNonWoundColors(
   scores: FloatArray, combined: Float, overall: Float, blood: BloodEvidence,
 ): Boolean {
   val injury = scores[17]
+  // 暗赤色がほとんどない平坦な絵で、流血に関する全特徴が強く否定する場合。
+  if (combined < 0.15f && injury < 4f && overall >= 2f && scores[13] < -8f &&
+    scores[15] < -8f && scores[19] < -8f && blood.hasLittleRed()) {
+    val colors = blood.palette()
+    if (colors.flat >= 350 && colors.vividRed >= 120) return true
+  }
+  // 顔のある赤い背景で、白い文字の縁を流血として数えない。
+  if (combined < 0.1f && injury < 3f && overall >= 1f && scores[9] >= 0.3f &&
+    scores[13] < 0f && scores[15] < -4f && blood.hasRedWhiteEdges()) return true
   if (combined >= 0.1f || injury >= 2f) return false
   // 局所の質感だけで創傷とされた場合は、流血・染み・色素と実際の暗赤色の全てを照合する。
   if (overall > 1f && scores[14] < -4f && scores[13] < -6f && scores[15] < -6f &&
     scores[19] < -6f && blood.hasLittleRed()) return true
+  // 縮小で赤い布や背景の境界が細切れになっても、広い赤と平坦部が残る。
+  // 流血・染み・色素がそろって強い場合は、創傷が弱くても飛沫の判定を残す。
+  if (overall >= 0.5f && scores[11] >= 0.83f && (scores[13] < 3f || scores[15] < 0f || scores[19] < 0f)) {
+    val colors = blood.palette()
+    if (colors.vividRed >= 120 && colors.flat >= 150) return true
+  }
   if (injury >= 0f) return false
   if (scores[9] > 0.5f && scores[11] > 0.9f && scores[16] < -4f && scores[13] < 0f) return true
   if (overall >= 3f && scores[14] < -3f && scores[21] < -5f && scores[20] >= 3f &&
@@ -767,8 +859,12 @@ internal fun matchesDarkIllustration(
     return combined < 0.1f && scores[17] < -2f && scores[16] < -2f && blood.palette().isMostlyDarkPanel()
   }
   // 基本判定が強い場合は、流血・色素の両方が否定的で鮮やかな赤も少ない平坦な絵に限る。
-  return original >= 0.6f && scores[11] < 0.83f && scores[13] < 0f && scores[19] < -3f &&
-    scores[17] < 6f && scores[14] < -3f && blood.palette().isMutedDarkPanel()
+  if (original < 0.6f || scores[11] >= 0.83f || scores[13] >= 0f || scores[19] >= -3f ||
+    !blood.palette().isMutedDarkPanel()) return false
+  if (scores[17] < 6f && scores[14] < -3f) return true
+  // 圧縮で創傷の質感が強まっても、暗赤色と染みの両方が乏しい平坦な絵に限り補正する。
+  return scores[17] < 7f && scores[15] < 0f && scores[19] < -5f &&
+    blood.palette().flat >= 500 && blood.hasLittleRed()
 }
 
 /** 創傷の複数の特徴が揃うか、モデルと暗赤色の分布がともに流血を示す場合だけ拾う。 */
@@ -786,11 +882,17 @@ internal fun hasAdditionalGoreEvidence(scores: FloatArray, overall: Float, blood
   val supported = (semantic >= 1f && texture >= 2f) || (semantic >= 2f && texture >= 1f) ||
     (semantic >= 1.5f && overall < 0f)
   if (!supported || !blood.hasDarkPattern()) return false
+  // 創傷の裏付けがない着衣画と白地の図では、赤い模様だけで追加判定しない。
+  if (overall > 0f && scores[17] < 1f && scores[16] < -1.5f) {
+    val colors = blood.palette()
+    if (scores[17] < -2f && colors.white >= 180 && colors.flat >= 250 && colors.lowerWarm < 50) return false
+    if (overall >= 3f && scores[14] < -3f && colors.vividRed >= 250 && colors.flat >= 180) return false
+  }
   // 黒い背景の小さな赤い模様だけでは追加判定しない。
   return !(overall >= 2f && scores[17] < 0f && scores[16] < -3f && blood.hasDarkPanel())
 }
 
-/** 全体画像の28×28点で余白・平坦部・下半分の暖色の分布を調べる。 */
+/** 全体画像の28×28点で余白・平坦部・上下の暖色の分布を調べる。 */
 internal class SafetyPalette(pixels: IntArray) {
   var white = 0
     private set
@@ -798,6 +900,7 @@ internal class SafetyPalette(pixels: IntArray) {
     private set
   var lowerWarm = 0
     private set
+  private var upperWarm = 0
   private var black = 0
   private var neutral = 0
   var vividRed = 0
@@ -820,14 +923,25 @@ internal class SafetyPalette(pixels: IntArray) {
         if (high < 30) black++
         if (abs(r - (left ushr 16 and 255)) < 5 && abs(g - (left ushr 8 and 255)) < 5 &&
           abs(b - (left and 255)) < 5) flat++
-        if (y >= 112 && r > 95 && g > 40 && b > 20 && r - g in 11..94 &&
-          r - b > 15 && g - b in -15..64) lowerWarm++
+        if (r > 95 && g > 40 && b > 20 && r - g in 11..94 &&
+          r - b > 15 && g - b in -15..64) {
+          if (y >= 112) lowerWarm++ else upperWarm++
+        }
       }
     }
   }
 
+  // JPEG の輪郭付近は平坦部が減る。明部が広いほど、残りの暖色の必要面積を小さくする。
+  fun hasHighlightedForeground() = flat >= 250 && white in 80..349 &&
+    lowerWarm >= (if (white >= 200) 100 else 140)
+  fun hasWarmBackdrop() = flat >= 350 && vividRed >= 240 && minOf(upperWarm, lowerWarm) >= 196
+  fun hasLowerWarmTones() = lowerWarm >= 100 && lowerWarm > upperWarm
+  fun hasUpperWarmTones() = lowerWarm < 90 && upperWarm >= 80 && upperWarm * 2 > 3 * lowerWarm
+  fun isMonochromeDrawing() = neutral >= 760 && black >= 60 && white >= 90 && flat < 500
+  fun hasSparseWarmTones() = flat >= 400 && lowerWarm < 30 && vividRed < 60
   fun hasWhiteBackground() = white >= 450 && neutral >= 480
-  fun hasPortraitMargin() = white >= 100 && neutral < 600 && lowerWarm <= 90
+  fun hasMutedMargin() = neutral in 300..599 && white >= 100 && lowerWarm < 50
+  fun hasPortraitMargin() = white >= 100 && neutral < 600 && lowerWarm < 100
   fun hasFewWarmTones() = neutral >= 300 && lowerWarm < 50
   fun hasBroadWhiteArea() = white >= 200 && flat >= 400 && lowerWarm <= 45
   fun hasDarkGrayAreas() = neutral >= 400 && black >= 100 && flat >= 400 && lowerWarm <= 45
@@ -848,6 +962,27 @@ internal class BloodEvidence(private val pixels: IntArray, private val checkBack
   private var colors: SafetyPalette? = null
 
   fun palette(): SafetyPalette = colors ?: SafetyPalette(pixels).also { colors = it }
+
+  /** 白い領域の左右に赤色が繰り返し現れる行を数え、単色の帯や小さな模様を除く。 */
+  fun hasRedWhiteEdges(): Boolean {
+    val colors = palette()
+    if (colors.white < 80 || colors.vividRed < 200) return false
+    fun isRed(pixel: Int) = (pixel ushr 16 and 255) - maxOf(pixel ushr 8 and 255, pixel and 255) > 50
+    var rows = 0
+    for (y in 2 until 224 step 4) {
+      var edges = 0
+      for (x in 4 until 220 step 2) {
+        val index = y * 224 + x
+        val pixel = pixels[index]
+        if (minOf(pixel ushr 16 and 255, pixel ushr 8 and 255, pixel and 255) <= 225) continue
+        if ((isRed(pixels[index - 4]) || isRed(pixels[index + 4])) && ++edges >= 6) {
+          if (++rows >= 8) return true
+          break
+        }
+      }
+    }
+    return false
+  }
 
   fun hasLittleRed(): Boolean {
     measure()
