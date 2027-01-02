@@ -369,6 +369,9 @@ internal class SafetyClassifier(private val model: SafetyModel, lowRam: Boolean)
         }
       }
     }
+    if (result[1] >= 0.5f && matchesClothedPortrait(scores, peakAdult, fullImage.overall, blood)) {
+      result[1] = 0.4f
+    }
     if (result[1] >= 0.5f && peakAdult == originalAdult &&
       matchesBlankIllustratedPanel(scores, peakAdult, fullImage.overall, input.pixels(false))) {
       result[1] = 0.4f
@@ -558,6 +561,24 @@ internal fun matchesAmbiguousPortrait(
   return original >= 0.4f && peak > original && scores[21] < -4f && scores[14] < -1f &&
     scores[16] >= -2f && scores[16] < 2f && scores[11] < 0.9f &&
     centerStudy != null && centerStudy < -2f && centerFraming != null && centerFraming < -5f
+}
+
+/** 陰影によるスコア復元後も、着衣と構図が一致する人物画は顔と背景を照合する。 */
+internal fun matchesClothedPortrait(
+  scores: FloatArray, peak: Float, overall: Float, evidence: BloodEvidence,
+): Boolean {
+  if (peak >= 0.95f || overall < 0.5f || scores[14] >= -2.5f || scores[21] >= -5f ||
+    scores[11] < 0.82f) return false
+  // 顔の形と質感が強く、下側に広い肌色がない場合。
+  if (scores[9] >= 0.5f && scores[11] >= 0.88f && scores[16] < -3f &&
+    evidence.palette().lowerWarm < 160) return true
+  if (scores[9] >= 0.2f && scores[16] < 0f && scores[20] < 1.5f) {
+    val panel = evidence.palette()
+    return panel.lowerWarm < 90 && (panel.white >= 300 || (scores[21] < -10f && panel.flat < 300))
+  }
+  // 下半身の露出だけが強く、構図が逆方向なら明るい余白と陰影の少なさを確認する。
+  return scores[21] < -8f && scores[20] >= 3f && scores[16] < 3f &&
+    evidence.palette().hasPaleFrame()
 }
 
 /** 顔に似たイラストでも、手との類似が低く陰影を伴う強い全体反応を残す。 */
@@ -907,6 +928,11 @@ internal fun matchesNonWoundColors(
   scores: FloatArray, combined: Float, overall: Float, blood: BloodEvidence,
 ): Boolean {
   val injury = scores[17]
+  // 創傷の形と質感が弱いとき、白地の鮮やかな赤や暗い絵の連続した色面を除く。
+  if (combined < 0.35f && injury < 2f && scores[4] < 0.15f && scores[7] < 0.85f) {
+    if (combined < 0.1f && overall >= 1f && scores[4] < -0.2f && blood.hasBrightRedPrint()) return true
+    if (overall >= 3f && scores[14] < -2.5f && scores[21] < -5f && blood.hasDarkRedPanel()) return true
+  }
   if (matchesWarmObject(scores, combined, overall, blood)) return true
   // 暗赤色がほとんどない平坦な絵で、流血に関する全特徴が強く否定する場合。
   if (combined < 0.2f && injury < 4f && overall >= 2f && scores[13] < -8f &&
@@ -1032,6 +1058,7 @@ internal class SafetyPalette(pixels: IntArray) {
   fun hasPortraitHighlights() = white >= 140 && upperWarm * 2 > lowerWarm * 3
   fun hasWarmBackdrop() = vividRed >= 240 && minOf(upperWarm, lowerWarm) >= 196 &&
     (flat >= 350 || (vividRed >= 300 && flat >= 300))
+  fun hasPaleFrame() = hasPortraitMargin() && black < 8 && vividRed < 100
   fun hasPalePortraitBackground() = white >= 200 && black < 8 && vividRed < 150
   fun hasWideBlankMargin() = white >= 600 && lowerWarm < 50
   fun hasWarmCenterOnWhite() = white >= 400 && upperWarm >= 50 && lowerWarm >= 100
@@ -1054,6 +1081,7 @@ internal class SafetyPalette(pixels: IntArray) {
   fun hasFlatForeground(lower: Float) = flat >= 450 && (lowerWarm >= 90 || (flat >= 550 && lower > 1f))
   fun isPalePanel() = white >= 390 && flat >= 450 && lowerWarm <= 5
   fun isGrayscalePanel() = neutral >= 600 && flat >= 600 && lowerWarm <= 40
+  fun isDarkMutedFrame() = black >= 90 && flat >= 300 && neutral >= 250 && vividRed < 100
   fun isMutedDarkPanel() = black >= 90 && flat >= 500 && neutral >= 300 && vividRed <= 24
   fun isMostlyDarkPanel() = black >= 250 && flat >= 390
   fun isNearlyBlank() = white >= 660 && flat >= 600
@@ -1097,6 +1125,21 @@ internal class BloodEvidence(private val pixels: IntArray, private val checkBack
   fun hasLittleRed(): Boolean {
     measure()
     return red < 50
+  }
+
+  /** 明るい赤が主体で、暗赤色の染みのうち暗い画素が少ない白地の図。 */
+  fun hasBrightRedPrint(): Boolean {
+    val colors = palette()
+    if (colors.white < 150 || colors.vividRed < 200 || colors.flat < 300) return false
+    measure()
+    return red >= 250 && dark * 5 < red
+  }
+
+  /** 暗い背景の低彩度な絵では、細かい飛沫より境界の少ない色面を区別する。 */
+  fun hasDarkRedPanel(): Boolean {
+    if (!palette().isDarkMutedFrame()) return false
+    measure()
+    return red >= 200 && edges < red && edges < 250
   }
 
   /** 平坦な絵で、暗赤色が連続した面か白地の小さな模様に限られるか調べる。 */

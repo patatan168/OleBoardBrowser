@@ -5,6 +5,62 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun clothedPortraitRequiresConsistentFaceOrMarginEvidence() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.6f
+      this[11] = 0.89f
+      this[14] = -4f
+      this[16] = -4f
+      this[21] = -7f
+    }
+    fun matches(color: Int, peak: Float = 0.9f) =
+      matchesClothedPortrait(scores, peak, 2f, BloodEvidence(IntArray(224 * 224) { color }))
+    assertEquals(true, matches(0x888888))
+    assertEquals(false, matches(0xd99c72))
+    assertEquals(false, matches(0x888888, 0.95f))
+    scores[9] = 0.3f
+    assertEquals(false, matches(0x888888))
+    assertEquals(true, matches(0xffffff))
+    scores[20] = 4f
+    scores[16] = 1f
+    assertEquals(false, matches(0xffffff))
+    scores[21] = -9f
+    val margin = BloodEvidence(IntArray(224 * 224) { if (it < 224 * 48) 0xffffff else 0x668899 })
+    assertEquals(true, matchesClothedPortrait(scores, 0.94f, 2f, margin))
+    scores[16] = 3f
+    assertEquals(false, matchesClothedPortrait(scores, 0.94f, 2f, margin))
+  }
+
+  @Test fun brightRedPrintRequiresLightPigmentAndWeakWoundShape() {
+    val scores = FloatArray(22).apply { this[4] = -0.25f }
+    fun matches(color: Int): Boolean {
+      val image = BloodEvidence(IntArray(224 * 224) { if (it % 224 < 80) color else 0xffffff })
+      return matchesNonWoundColors(scores, 0.04f, 1.5f, image)
+    }
+    assertEquals(true, matches(0xaf1010))
+    assertEquals(false, matches(0x651010))
+    scores[4] = 0.25f
+    assertEquals(false, matches(0xaf1010))
+  }
+
+  @Test fun darkPanelDiscountPreservesSplatterAndStrongWoundEvidence() {
+    val scores = FloatArray(22).apply {
+      this[14] = -5f
+      this[21] = -6f
+    }
+    fun matches(spacing: Int, combined: Float = 0.25f): Boolean {
+      val image = BloodEvidence(IntArray(224 * 224) {
+        if (it % 224 < 16 && it % spacing == 0) 0x651010 else 0x101010
+      })
+      return matchesNonWoundColors(scores, combined, 4f, image)
+    }
+    assertEquals(true, matches(1))
+    assertEquals(false, matches(2))
+    assertEquals(false, matches(1, 0.4f))
+    scores[17] = 3f
+    assertEquals(false, matches(1))
+  }
+
   @Test fun brightPortraitPreservesStrongExposureAndFraming() {
     val scores = FloatArray(22).apply {
       this[9] = 0.35f
