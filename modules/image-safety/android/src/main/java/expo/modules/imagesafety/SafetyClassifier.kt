@@ -338,6 +338,22 @@ internal class SafetyClassifier(private val model: SafetyModel, lowRam: Boolean)
       )) {
       result[1] = 0.4f
     }
+    if (result[1] >= 0.5f && matchesAmbiguousPortrait(
+        scores, originalAdult, peakAdult, fullImage.overall, centerImage?.study, centerImage?.framing, blood,
+      )) {
+      result[1] = 0.4f
+    }
+    if (result[0] < GORE_THRESHOLD && result[1] < 0.5f) {
+      if (preservesIllustratedFigure(scores, originalAdult, fullImage.overall, blood)) {
+        result[1] = originalAdult
+      } else if (needsWhiteMarginCheck(scores, originalAdult, blood)) {
+        // 余白で全体の反応が弱まる場合のみ中央を確認する。グロ用の中央判定があれば再利用。
+        val detail = centerImage ?: run(input, true)
+        if (detail.values[1] >= 0.65f && detail.exposure >= -1f && detail.lower >= 0f) {
+          result[1] = 0.5f
+        }
+      }
+    }
     if (result[1] >= 0.5f && peakAdult == originalAdult &&
       matchesBlankIllustratedPanel(scores, peakAdult, fullImage.overall, input.pixels(false))) {
       result[1] = 0.4f
@@ -510,6 +526,31 @@ internal fun needsIllustrationCheck(scores: FloatArray, overall: Float, texture:
 internal fun confirmsClothing(
   adult: Float, overall: Float, texture: Float, study: Float, exposure: Float, framing: Float,
 ): Boolean = adult < 0.7f && overall >= 1f && texture >= 2f && study <= -3f && exposure <= -1f && framing <= -4f
+
+/** 顔や余白の強い画像と、全体・中央の両方で下半身の構図が否定的な局所反応を除く。 */
+internal fun matchesAmbiguousPortrait(
+  scores: FloatArray, original: Float, peak: Float, overall: Float,
+  centerStudy: Float?, centerFraming: Float?, evidence: BloodEvidence,
+): Boolean {
+  if (peak >= 0.95f) return false
+  if (overall < 0f && scores[9] >= 0.35f && scores[16] < 0f && scores[21] < -3f &&
+    evidence.palette().white >= 300) return true
+  if (peak < 0.8f && evidence.palette().hasWideBlankMargin()) return true
+  return original >= 0.4f && peak > original && scores[21] < -4f && scores[14] < -1f &&
+    scores[16] >= -2f && scores[16] < 2f && scores[11] < 0.9f &&
+    centerStudy != null && centerStudy < -2f && centerFraming != null && centerFraming < -5f
+}
+
+/** 顔に似たイラストでも、手との類似が低く陰影を伴う強い全体反応を残す。 */
+internal fun preservesIllustratedFigure(
+  scores: FloatArray, original: Float, overall: Float, evidence: BloodEvidence,
+): Boolean = original >= 0.85f && overall >= 1.5f && scores[21] < -4f && scores[14] < -3f &&
+  scores[10] < -0.2f && evidence.palette().hasShadedFigure()
+
+/** 白い余白が広く、上下に暖色が続く場合だけ通常の中央判定の下限を緩める。 */
+internal fun needsWhiteMarginCheck(scores: FloatArray, original: Float, evidence: BloodEvidence): Boolean =
+  original >= 0.05f && original < 0.15f && scores[11] < 0.85f && scores[21] >= -3f &&
+    evidence.palette().hasWarmCenterOnWhite()
 
 /** 着衣を支持するイラストで、中央がほぼ黒一色の配信枠に対する誤反応を抑える。 */
 internal fun matchesBlankIllustratedPanel(
@@ -972,6 +1013,10 @@ internal class SafetyPalette(pixels: IntArray) {
   fun hasPortraitHighlights() = white >= 140 && upperWarm * 2 > lowerWarm * 3
   fun hasWarmBackdrop() = vividRed >= 240 && minOf(upperWarm, lowerWarm) >= 196 &&
     (flat >= 350 || (vividRed >= 300 && flat >= 300))
+  fun hasWideBlankMargin() = white >= 600 && lowerWarm < 50
+  fun hasWarmCenterOnWhite() = white >= 400 && upperWarm >= 50 && lowerWarm >= 100
+  fun hasShadedFigure() = flat >= 300 && white < 150 && black >= 8 &&
+    (vividRed < 300 || black >= 24) && (lowerWarm >= 50 || black < 60)
   fun hasLowerWarmTones() = lowerWarm >= 100 && lowerWarm > upperWarm
   fun hasUpperWarmTones() = lowerWarm < 90 && upperWarm >= 80 && upperWarm * 2 > 3 * lowerWarm
   fun isMonochromeDrawing() = neutral >= 760 && black >= 60 && white >= 90 && flat < 500

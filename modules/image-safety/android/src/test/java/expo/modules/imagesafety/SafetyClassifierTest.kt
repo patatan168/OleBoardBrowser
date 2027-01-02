@@ -5,6 +5,53 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun strongIllustrationNeedsShadingAndWeakHandSimilarity() {
+    val scores = FloatArray(22).apply {
+      this[10] = -0.3f
+      this[14] = -5f
+      this[21] = -7f
+    }
+    fun preserves(darkRows: Int, original: Float = 0.92f): Boolean {
+      val pixels = IntArray(224 * 224) { if (it / 224 < darkRows) 0 else 0xcead91 }
+      return preservesIllustratedFigure(scores, original, 3f, BloodEvidence(pixels))
+    }
+    assertEquals(true, preserves(8))
+    assertEquals(false, preserves(0))
+    assertEquals(false, preserves(8, 0.84f))
+    scores[10] = 0.1f
+    assertEquals(false, preserves(8))
+  }
+
+  @Test fun whiteMarginRequiresWarmColorsInBothHalvesAndWeakFaceTexture() {
+    val scores = FloatArray(22)
+    fun checkMargin(start: Int, original: Float = 0.08f): Boolean {
+      val pixels = IntArray(224 * 224) { if (it / 224 in start until 152) 0xcead91 else 0xffffff }
+      return needsWhiteMarginCheck(scores, original, BloodEvidence(pixels))
+    }
+    assertEquals(true, checkMargin(80))
+    assertEquals(false, checkMargin(112))
+    assertEquals(false, checkMargin(80, 0.04f))
+    assertEquals(false, checkMargin(80, 0.15f))
+    scores[11] = 0.9f
+    assertEquals(false, checkMargin(80))
+  }
+
+  @Test fun portraitDiscountRequiresConsistentFramingAndProtectsStrongCrops() {
+    val scores = FloatArray(22).apply {
+      this[14] = -3f
+      this[21] = -6f
+    }
+    val evidence = BloodEvidence(IntArray(224 * 224) { 0x778899 })
+    fun matches(peak: Float, framing: Float?) =
+      matchesAmbiguousPortrait(scores, 0.7f, peak, 2f, -3f, framing, evidence)
+    assertEquals(true, matches(0.9f, -7f))
+    assertEquals(false, matches(0.95f, -7f))
+    assertEquals(false, matches(0.9f, null))
+    assertEquals(false, matches(0.9f, 1f))
+    scores[16] = 3f
+    assertEquals(false, matches(0.9f, -7f))
+  }
+
   @Test fun redClothingDiscountRequiresWeakWoundShapeAndSimilarity() {
     val scores = FloatArray(22).apply {
       this[3] = -0.2f
