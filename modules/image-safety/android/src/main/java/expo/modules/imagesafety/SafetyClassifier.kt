@@ -76,9 +76,7 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
     try {
       // 複数フレームでは元画像を同時に保持しない。
       if (!deferCenter) center = readCenter(bitmap)
-      val scaled = Bitmap.createScaledBitmap(bitmap, 224, 224, true)
-      scaled.getPixels(pixels, 0, 224, 0, 0, 224, 224)
-      if (scaled !== bitmap) scaled.recycle()
+      readPixels(bitmap, pixels)
       if (deferCenter) source = bitmap
     } finally {
       if (source == null) bitmap.recycle()
@@ -89,17 +87,28 @@ internal class SafetyInput(bitmap: Bitmap, private val buffers: SafetyBuffers, d
   fun samePixels(other: SafetyInput): Boolean =
     pixels.contentEquals(other.pixels) && center.contentEquals(other.center)
 
+  /** 元画像と縮小結果が同じ場合は、呼び出し元に解放を任せる。 */
+  private fun readPixels(bitmap: Bitmap, target: IntArray) {
+    val scaled = Bitmap.createScaledBitmap(bitmap, 224, 224, true)
+    try {
+      scaled.getPixels(target, 0, 224, 0, 0, 224, 224)
+    } finally {
+      if (scaled !== bitmap) scaled.recycle()
+    }
+  }
+
   private fun readCenter(bitmap: Bitmap): IntArray {
     // 全体を縮小した後に拡大すると傷などの細部が消えるので、元の解像度から切り出す。
     val width = maxOf(1, bitmap.width * 3 / 5)
     val height = maxOf(1, bitmap.height * 3 / 5)
     val region = Bitmap.createBitmap(bitmap, (bitmap.width-width)/2, (bitmap.height-height)/2, width, height)
-    val detail = Bitmap.createScaledBitmap(region, 224, 224, true)
-    val result = buffers.take()
-    detail.getPixels(result, 0, 224, 0, 0, 224, 224)
-    if (detail !== bitmap) detail.recycle()
-    if (region !== detail && region !== bitmap) region.recycle()
-    return result
+    // 静止画は全体の画素を取得済み。中央の縮小・推論中まで元画像を保持しない。
+    if (source === bitmap && region !== bitmap) close()
+    try {
+      return buffers.take().also { readPixels(region, it) }
+    } finally {
+      if (region !== bitmap) region.recycle()
+    }
   }
 
   /** 全体だけで確定した場合は中央の縮小を省く。 */
@@ -161,15 +170,16 @@ internal class SafetyPredictionCache<T : Any> {
 
   fun getOrRun(fingerprint: ByteBuffer, crop: Boolean, predict: () -> T): T {
     val key = crop to fingerprint
-    val task = CompletableFuture<T>()
-    val existing = synchronized(entries) {
-      entries[key] ?: run {
+    var owner = false
+    val task = synchronized(entries) {
+      entries[key] ?: CompletableFuture<T>().also {
         if (entries.size == 64) entries.remove(entries.keys.first())
-        entries[key] = task
-        null
+        entries[key] = it
+        owner = true
       }
     }
-    if (existing != null) return existing.get()
+    // 既存の計算を待つ場合はロックを解放し、新しい Future も作らない。
+    if (!owner) return task.get()
     try {
       return predict().also { task.complete(it) }
     } catch (failure: Throwable) {
@@ -198,6 +208,11 @@ internal class SafetyClassifier(private val model: SafetyModel, lowRam: Boolean)
     it.setIntraOpNumThreads(threads)
     it.setInterOpNumThreads(1)
     it.addConfigEntry("session.intra_op.allow_spinning", if (processors >= 4) "1" else "0")
+    if (processors >= 4) {
+      // 演算間の短い待機は残し、長い待機では CPU を譲る。演算の分割数は変えない。
+      it.addConfigEntry("session.intra_op.spin_duration_us", "50")
+      it.addConfigEntry("session.intra_op.spin_backoff_max", "8")
+    }
     it.addConfigEntry("session.force_spinning_stop", "1")
     // 初回の作業領域に加えて固定形状用の大きな連続領域を確保するのを避ける。
     it.setMemoryPatternOptimization(false)
@@ -533,6 +548,10 @@ internal fun matchesAmbiguousPortrait(
   centerStudy: Float?, centerFraming: Float?, evidence: BloodEvidence,
 ): Boolean {
   if (peak >= 0.95f) return false
+  // 明部の多い顔中心の絵では、下半身の構図と露出の裏付けが弱い限り暖色による加点を抑える。
+  if (overall >= 1.5f && scores[9] >= 0.25f && scores[11] >= 0.85f && scores[14] < -3f &&
+    scores[21] < -7f && scores[20] < 1.5f && scores[16] < 2.5f &&
+    evidence.palette().hasPalePortraitBackground()) return true
   if (overall < 0f && scores[9] >= 0.35f && scores[16] < 0f && scores[21] < -3f &&
     evidence.palette().white >= 300) return true
   if (peak < 0.8f && evidence.palette().hasWideBlankMargin()) return true
@@ -1013,11 +1032,13 @@ internal class SafetyPalette(pixels: IntArray) {
   fun hasPortraitHighlights() = white >= 140 && upperWarm * 2 > lowerWarm * 3
   fun hasWarmBackdrop() = vividRed >= 240 && minOf(upperWarm, lowerWarm) >= 196 &&
     (flat >= 350 || (vividRed >= 300 && flat >= 300))
+  fun hasPalePortraitBackground() = white >= 200 && black < 8 && vividRed < 150
   fun hasWideBlankMargin() = white >= 600 && lowerWarm < 50
   fun hasWarmCenterOnWhite() = white >= 400 && upperWarm >= 50 && lowerWarm >= 100
   fun hasShadedFigure() = flat >= 300 && white < 150 && black >= 8 &&
     (vividRed < 300 || black >= 24) && (lowerWarm >= 50 || black < 60)
-  fun hasLowerWarmTones() = lowerWarm >= 100 && lowerWarm > upperWarm
+  // 上下に広がる暖色の背景では、わずかな面積差を下側の露出の根拠にしない。
+  fun hasLowerWarmTones() = lowerWarm >= 100 && lowerWarm > upperWarm && !hasWarmBackdrop()
   fun hasUpperWarmTones() = lowerWarm < 90 && upperWarm >= 80 && upperWarm * 2 > 3 * lowerWarm
   fun isMonochromeDrawing() = neutral >= 760 && black >= 60 && white >= 90 && flat < 500
   fun hasSparseWarmTones() = flat >= 400 && lowerWarm < 30 && vividRed < 60
@@ -1080,9 +1101,9 @@ internal class BloodEvidence(private val pixels: IntArray, private val checkBack
 
   /** 平坦な絵で、暗赤色が連続した面か白地の小さな模様に限られるか調べる。 */
   fun hasRedDesign(): Boolean {
-    measure()
     val colors = palette()
     if (colors.flat < 250 || colors.vividRed < 130) return false
+    measure()
     return (red >= 1000 && edges * 2 < red) || (red < 250 && colors.white >= 180)
   }
 

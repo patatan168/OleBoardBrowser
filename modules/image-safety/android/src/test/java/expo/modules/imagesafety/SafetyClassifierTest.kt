@@ -5,6 +5,49 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SafetyClassifierTest {
+  @Test fun brightPortraitPreservesStrongExposureAndFraming() {
+    val scores = FloatArray(22).apply {
+      this[9] = 0.35f
+      this[11] = 0.9f
+      this[14] = -4f
+      this[16] = -1f
+      this[20] = 1f
+      this[21] = -8f
+    }
+    fun matches(whiteRows: Int = 72, peak: Float = 0.9f, background: Int = 0xd9c1af): Boolean {
+      val pixels = IntArray(224 * 224) { if (it / 224 < whiteRows) 0xffffff else background }
+      return matchesAmbiguousPortrait(scores, peak, peak, 2f, null, null, BloodEvidence(pixels))
+    }
+    assertEquals(true, matches())
+    assertEquals(false, matches(whiteRows = 32))
+    assertEquals(false, matches(background = 0xd99c72))
+    assertEquals(false, matches(background = 0x101010))
+    assertEquals(false, matches(peak = 0.95f))
+    scores[16] = 2.5f
+    assertEquals(false, matches())
+    scores[16] = -1f
+    scores[20] = 1.5f
+    assertEquals(false, matches())
+    scores[20] = 1f
+    scores[21] = -5f
+    assertEquals(false, matches())
+  }
+
+  @Test fun warmBackdropDoesNotBoostWeakLowerExposure() {
+    val scores = FloatArray(22).apply {
+      this[17] = -8f
+      this[18] = -10f
+      this[20] = 1f
+      this[21] = 4.5f
+    }
+    val pixels = IntArray(224 * 224) { if (it / 224 < 8) 0xffffff else 0xd99c72 }
+    fun score() = contrastAdult(scores, 0.05f, 0.05f, -2f, 0.03f, 0.05f, evidence = BloodEvidence(pixels))
+    assertEquals(0.05f, score(), 0f)
+    scores[20] = 2f
+    scores[21] = 5f
+    assertEquals(0.6f, score(), 0f)
+  }
+
   @Test fun strongIllustrationNeedsShadingAndWeakHandSimilarity() {
     val scores = FloatArray(22).apply {
       this[10] = -0.3f
